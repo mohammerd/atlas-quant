@@ -2,7 +2,7 @@
 from __future__ import annotations
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -27,7 +27,7 @@ def _download_csv(params: dict[str, str], api_key: str, timeout: float) -> list[
     return list(reader)
 
 def _date_label(value: str) -> datetime:
-    return datetime.strptime(value.strip(), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    return datetime.strptime(value.strip(), "%Y-%m-%d").replace(tzinfo=UTC)
 
 def fetch_alpha_vantage_equity_daily(
     symbol: str, *, currency: str, api_key: str, outputsize: str = "compact",
