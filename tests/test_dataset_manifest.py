@@ -97,6 +97,35 @@ def test_manifest_rejects_mixed_instruments(tmp_path):
         )
 
 
+def test_manifest_rejects_bars_that_do_not_match_the_csv(tmp_path):
+    csv_path = tmp_path / "equity.csv"
+    bars = make_bars()
+    write_bars(csv_path, bars)
+    mismatched = [*bars[:-1], replace(bars[-1], volume=Decimal("999"))]
+
+    with pytest.raises(ValueError, match="do not exactly match"):
+        create_dataset_manifest(
+            csv_path,
+            mismatched,
+            provider="test_provider",
+            endpoint="local_file",
+        )
+
+
+def test_manifest_rejects_endpoint_credentials(tmp_path):
+    csv_path = tmp_path / "equity.csv"
+    bars = make_bars()
+    write_bars(csv_path, bars)
+
+    with pytest.raises(ValueError, match="embedded credentials"):
+        create_dataset_manifest(
+            csv_path,
+            bars,
+            provider="test_provider",
+            endpoint="https://user:password@example.test/history",
+        )
+
+
 def test_manifest_rejects_secret_request_parameters(tmp_path):
     csv_path = tmp_path / "equity.csv"
     bars = make_bars()
