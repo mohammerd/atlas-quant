@@ -126,7 +126,11 @@ def test_manifest_rejects_endpoint_credentials(tmp_path):
         )
 
 
-def test_manifest_rejects_secret_request_parameters(tmp_path):
+@pytest.mark.parametrize(
+    "secret_key",
+    ["api_key", "api-key", "auth", "Authorization", "access_key", "client_secret"],
+)
+def test_manifest_rejects_secret_request_parameter_aliases(tmp_path, secret_key):
     csv_path = tmp_path / "equity.csv"
     bars = make_bars()
     write_bars(csv_path, bars)
@@ -137,7 +141,7 @@ def test_manifest_rejects_secret_request_parameters(tmp_path):
             bars,
             provider="test_provider",
             endpoint="local_file",
-            request_parameters={"api_key": "must-not-be-stored"},
+            request_parameters={secret_key: "must-not-be-stored"},
         )
 
 
