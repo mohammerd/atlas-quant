@@ -1,7 +1,7 @@
 """CSV market-data adapter for reproducible local experiments."""
 from __future__ import annotations
 import csv
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
@@ -30,7 +30,7 @@ def _timestamp(value: str, row: int) -> datetime:
         raise ValueError(f"row {row}: timestamp must be ISO-8601") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"row {row}: timestamp must include timezone")
-    return parsed.astimezone(timezone.utc)
+    return parsed.astimezone(UTC)
 
 def read_bars(path: str | Path) -> list[MarketBar]:
     with Path(path).open("r", encoding="utf-8-sig", newline="") as stream:
@@ -74,7 +74,7 @@ def write_bars(path: str | Path, bars: list[MarketBar]) -> None:
             writer.writerow({
                 "instrument_id": bar.instrument_id, "asset_class": bar.asset_class.value,
                 "venue": bar.venue,
-                "timestamp": bar.timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "timestamp": bar.timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z"),
                 "timeframe": bar.timeframe, "open": str(bar.open), "high": str(bar.high),
                 "low": str(bar.low), "close": str(bar.close), "volume": str(bar.volume),
                 "volume_unit": bar.volume_unit, "currency": bar.currency,
