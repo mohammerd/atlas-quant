@@ -183,7 +183,7 @@ def split_walk_forward(
             "provide more historical data or reduce the window ratios"
         )
 
-    for previous, current in zip(folds, folds[1:]):
+    for previous, current in zip(folds, folds[1:], strict=False):
         if previous.test[-1].label_end_timestamp >= current.test[0].timestamp:
             raise AssertionError("walk-forward test labels overlap or are out of order")
 
