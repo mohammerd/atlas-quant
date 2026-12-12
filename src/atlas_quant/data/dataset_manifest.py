@@ -12,6 +12,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.models import MarketBar
@@ -75,6 +76,30 @@ def _single_value(bars: Sequence[MarketBar], field_name: str) -> str:
     return value
 
 
+def _validate_endpoint(value: str) -> str:
+    endpoint = value.strip()
+    if not endpoint:
+        raise ValueError("endpoint must not be empty")
+    parts = urlsplit(endpoint)
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("endpoint must not contain embedded credentials")
+    if parts.query or parts.fragment:
+        raise ValueError("endpoint must be a base URL without query or fragment")
+    if any(part in endpoint.casefold() for part in _SECRET_KEY_PARTS):
+        raise ValueError("endpoint must not contain credential-like text")
+    return endpoint
+
+
+def _validate_timestamp(value: str, field_name: str) -> None:
+    candidate = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError as exc:
+        raise ValueError(f"manifest {field_name} must be an ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"manifest {field_name} must include a timezone")
+
+
 def _safe_parameters(parameters: Mapping[str, str] | None) -> dict[str, str]:
     result: dict[str, str] = {}
     for key, value in (parameters or {}).items():
@@ -106,19 +131,22 @@ def create_dataset_manifest(
         raise FileNotFoundError(f"dataset CSV does not exist: {path}")
     if not bars:
         raise ValueError("cannot create a manifest for an empty dataset")
-    report = validate_bars(list(bars))
+
+    from atlas_quant.data.csv_provider import read_bars
+
+    csv_bars = read_bars(path)
+    if list(bars) != csv_bars:
+        raise ValueError("provided bars do not exactly match the CSV contents")
+    report = validate_bars(csv_bars)
     if not report.is_valid:
         raise ValueError(f"cannot manifest invalid data: {len(report.issues)} issue(s)")
+    bars = csv_bars
 
     provider_name = provider.strip()
-    endpoint_value = endpoint.strip()
+    endpoint_value = _validate_endpoint(endpoint)
     coverage = corporate_action_coverage.strip()
-    if not provider_name or not endpoint_value or not coverage:
-        raise ValueError("provider, endpoint and corporate_action_coverage are required")
-    if "?" in endpoint_value or any(
-        part in endpoint_value.casefold() for part in _SECRET_KEY_PARTS
-    ):
-        raise ValueError("endpoint must be a base URL without credentials or query parameters")
+    if not provider_name or not coverage:
+        raise ValueError("provider and corporate_action_coverage are required")
 
     instrument_id = _single_value(bars, "instrument_id")
     asset_class = _single_value(bars, "asset_class")
@@ -198,8 +226,13 @@ def read_dataset_manifest(manifest_path: str | Path) -> DatasetManifest:
         for field in string_fields
     ):
         raise ValueError("manifest text fields must be non-empty strings")
-    if payload["retrieved_at"] is not None and not isinstance(payload["retrieved_at"], str):
-        raise ValueError("manifest retrieved_at must be an ISO timestamp or null")
+    timestamp_fields = ("created_at", "start_timestamp", "end_timestamp")
+    for field_name in timestamp_fields:
+        _validate_timestamp(payload[field_name], field_name)
+    if payload["retrieved_at"] is not None:
+        if not isinstance(payload["retrieved_at"], str):
+            raise ValueError("manifest retrieved_at must be an ISO timestamp or null")
+        _validate_timestamp(payload["retrieved_at"], "retrieved_at")
     if not isinstance(payload["request_parameters"], dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in payload["request_parameters"].items()
@@ -208,9 +241,7 @@ def read_dataset_manifest(manifest_path: str | Path) -> DatasetManifest:
     safe_parameters = _safe_parameters(payload["request_parameters"])
     if safe_parameters != payload["request_parameters"]:
         raise ValueError("manifest request parameters are not in canonical order")
-    endpoint = payload["endpoint"]
-    if "?" in endpoint or any(part in endpoint.casefold() for part in _SECRET_KEY_PARTS):
-        raise ValueError("manifest endpoint must not contain credentials or query parameters")
+    _validate_endpoint(payload["endpoint"])
     return DatasetManifest(**payload)
 
 
