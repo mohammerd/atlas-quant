@@ -13,7 +13,8 @@ Establish whether a strategy contains a reproducible statistical edge after real
 
 ## Required research controls
 1. Validate the dataset; use one instrument, venue, timeframe and currency per run.
-2. Preserve provider, retrieval date, raw/adjusted status and license/entitlement notes.
+2. Verify the dataset manifest before analysis; retain the CSV checksum, provider, retrieval date, request parameters and data-rights review notes.
+3. Preserve raw/adjusted status and corporate-action coverage. Do not use unadjusted equity OHLCV for return/performance conclusions across splits and cash distributions.
 3. Use chronological splits. Never random-shuffle time-series observations.
 4. Use walk-forward validation and keep a final holdout period untouched until strategy selection is complete.
 5. Calculate features from information available at the decision timestamp; shift labels and positions correctly.
