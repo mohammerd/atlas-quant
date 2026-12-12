@@ -1,4 +1,4 @@
-# Open-source inventory — Phase 1 / Research v0.3
+# Open-source inventory — Phase 1 / Research v0.5
 
 This inventory distinguishes dependencies already used from upstream projects evaluated as candidates. Re-check exact versions, transitive dependencies and licences before adopting or commercially distributing any dependency.
 
@@ -6,7 +6,7 @@ This inventory distinguishes dependencies already used from upstream projects ev
 
 | Project | Role | Status |
 |---|---|---|
-| Python standard library | Data contracts, CSV, HTTP, Decimal arithmetic, feature construction, chronological split logic and baseline backtester | Used |
+| Python standard library | Data contracts, CSV, HTTP, Decimal arithmetic, feature construction, chronological split logic, baseline backtester and dataset manifest/checksum support | Used |
 | LightGBM 4.7.x | Optional binary classifier for the next-period direction research experiment | Optional research dependency; MIT |
 | NumPy | LightGBM numeric dependency and future quantitative analysis | Optional research dependency; BSD |
 | pytest | Unit tests, including optional LightGBM integration | Development dependency |
