@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite, sqrt
 from statistics import mean, stdev
-from typing import Sequence
+from collections.abc import Sequence
 
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.models import MarketBar
