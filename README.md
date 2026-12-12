@@ -6,7 +6,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
 
-## Phase 1 and Research v0.4 scope
+## Phase 1, Research v0.4 and Data v0.5 scope
 
 - Compare equities, spot FX and crypto research data through one canonical daily-bar schema.
 - Build point-in-time features and next-period labels with separate label-end timestamps.
