@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
@@ -26,7 +27,7 @@ from atlas_quant.data.dataset_manifest import (
 from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
-from atlas_quant.models import AssetClass
+from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.research.backtest import BacktestConfig, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
 
@@ -175,7 +176,7 @@ def _manifest_payload(input_path: str) -> dict[str, object]:
     }
 
 
-def _adjustment_notes(bars: list) -> list[str]:
+def _adjustment_notes(bars: Sequence[MarketBar]) -> list[str]:
     notes: list[str] = []
     if bars and bars[0].asset_class is AssetClass.EQUITY:
         policies = {bar.adjustment.casefold() for bar in bars}
