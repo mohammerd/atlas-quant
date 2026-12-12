@@ -10,7 +10,7 @@ import {
   ShieldAlert
 } from "lucide-react";
 import Link from "next/link";
-import { AtlasChart } from "@/components/dashboard-chart";
+import { DashboardChart } from "@/components/dashboard-chart";
 import { EmptyState, MetricCard, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
 const connectors = [
@@ -92,7 +92,7 @@ export default function OverviewPage() {
       </div>
 
       <div className="overview-grid">
-        <AtlasChart />
+        <DashboardChart />
 
         <div className="stack">
           <Panel
