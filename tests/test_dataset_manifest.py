@@ -128,7 +128,10 @@ def test_manifest_rejects_endpoint_credentials(tmp_path):
 
 @pytest.mark.parametrize(
     "secret_key",
-    ["api_key", "api-key", "auth", "Authorization", "access_key", "client_secret"],
+    [
+        "api_key", "api-key", "auth", "Authorization", "access_key",
+        "client_secret", "key", "apiKey", "privateKey",
+    ],
 )
 def test_manifest_rejects_secret_request_parameter_aliases(tmp_path, secret_key):
     csv_path = tmp_path / "equity.csv"

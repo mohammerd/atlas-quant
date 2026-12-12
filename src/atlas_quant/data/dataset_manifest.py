@@ -110,8 +110,16 @@ def _safe_parameters(parameters: Mapping[str, str] | None) -> dict[str, str]:
         normalized_key = str(key).strip()
         if not normalized_key:
             raise ValueError("request parameter names must not be empty")
-        normalized_compact = re.sub(r"[^a-z0-9]", "", normalized_key.casefold())
-        if any(part in normalized_compact for part in _SECRET_PARAMETER_PARTS):
+        normalized_name = re.sub(
+            r"([a-z0-9])([A-Z])", r"\1_\2", normalized_key
+        ).casefold()
+        normalized_parts = tuple(
+            part for part in re.split(r"[^a-z0-9]+", normalized_name) if part
+        )
+        normalized_compact = "".join(normalized_parts)
+        if any(part in normalized_compact for part in _SECRET_PARAMETER_PARTS) or (
+            "key" in normalized_parts
+        ):
             raise ValueError(f"secret-like request parameter is not allowed: {normalized_key}")
         if not isinstance(value, str):
             raise ValueError("request parameter values must be strings")
