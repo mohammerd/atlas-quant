@@ -1,12 +1,12 @@
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from atlas_quant.compliance.policy import (
     ReviewStatus, ShariahPolicy, ShariahReview, Side, TradeProposal,
     TransactionKind, evaluate_trade,
 )
 from atlas_quant.models import AssetClass
 
-NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
 def review():
     return ShariahReview("ABC", ReviewStatus.APPROVED, "Test adviser", "Test method",
