@@ -72,6 +72,20 @@ def _build_parser() -> argparse.ArgumentParser:
     train.add_argument("--rounds", type=int, default=200)
     train.add_argument("--early-stopping-rounds", type=int, default=20)
     train.add_argument("--seed", type=int, default=17)
+    walk_forward = research_commands.add_parser(
+        "walk-forward-lightgbm",
+        help="Evaluate LightGBM over multiple chronological out-of-sample windows",
+    )
+    walk_forward.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    walk_forward.add_argument("--lookback", type=int, default=20)
+    walk_forward.add_argument("--horizon", type=int, default=1)
+    walk_forward.add_argument("--initial-train-ratio", type=float, default=0.50)
+    walk_forward.add_argument("--validation-ratio", type=float, default=0.15)
+    walk_forward.add_argument("--test-ratio", type=float, default=0.10)
+    walk_forward.add_argument("--rounds", type=int, default=200)
+    walk_forward.add_argument("--early-stopping-rounds", type=int, default=20)
+    walk_forward.add_argument("--min-data-in-leaf", type=int, default=10)
+    walk_forward.add_argument("--seed", type=int, default=17)
     return parser
 
 
@@ -151,6 +165,33 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
+    bars = read_bars(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+
+    from atlas_quant.research.walk_forward import (
+        WalkForwardLightGBMConfig,
+        run_walk_forward_lightgbm_experiment,
+    )
+
+    config = WalkForwardLightGBMConfig(
+        lookback=args.lookback,
+        horizon=args.horizon,
+        initial_train_ratio=args.initial_train_ratio,
+        validation_ratio=args.validation_ratio,
+        test_ratio=args.test_ratio,
+        num_boost_round=args.rounds,
+        early_stopping_rounds=args.early_stopping_rounds,
+        min_data_in_leaf=args.min_data_in_leaf,
+        seed=args.seed,
+    )
+    result = run_walk_forward_lightgbm_experiment(bars, config)
+    print(json.dumps(result, indent=2, allow_nan=False))
+    return 0
+
+
 def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
@@ -161,7 +202,9 @@ def main() -> int:
         if args.command == "research":
             if args.research_command == "backtest":
                 return _run_research_backtest(args)
-            return _run_lightgbm_research(args)
+            if args.research_command == "train-lightgbm":
+                return _run_lightgbm_research(args)
+            return _run_walk_forward_lightgbm(args)
         if args.data_command == "fetch-binance":
             bars = fetch_binance_spot_bars(
                 args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit

@@ -6,11 +6,12 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
 
-## Phase 1 and Research v0.3 scope
+## Phase 1 and Research v0.4 scope
 
 - Compare equities, spot FX and crypto research data through one canonical daily-bar schema.
 - Build point-in-time features and next-period labels with separate label-end timestamps.
 - Train an optional LightGBM classifier with chronological validation/test partitions and boundary purging.
+- Evaluate it with expanding-window walk-forward validation and consecutive, disjoint out-of-sample periods.
 - Import local CSVs and fetch read-only public/market-data endpoints.
 - Preserve provider provenance and distinguish traded volume from FX volume unavailability.
 - Validate timestamps, duplicates, OHLC ranges and non-negative volume.
@@ -66,6 +67,18 @@ atlas research train-lightgbm \
 ```
 
 The model predicts whether the next bar closes above the decision bar's close. The pipeline computes features through the decision bar only, keeps labels separate, purges boundary-overlapping labels, chooses model iterations on validation data and reports metrics once on the final chronological test partition. It compares with a majority-class baseline. This is not a trading signal, expected return or evidence of profitability. Use real, properly licensed and correctly adjusted data; synthetic fixtures are for software tests only. See docs/RESEARCH_PROTOCOL.md.
+
+## Run expanding-window walk-forward evaluation
+
+Run the classifier over multiple consecutive out-of-sample periods:
+
+~~~bash
+atlas research walk-forward-lightgbm --input datasets/your-instrument.csv --lookback 20 --horizon 1 --initial-train-ratio 0.50 --validation-ratio 0.15 --test-ratio 0.10
+~~~
+
+Each fold expands the historical training window, chooses the boosting iteration using only that fold's validation data, and evaluates on a new test window. Test windows do not overlap; labels that reach a later test window are purged at the boundary. The report includes pooled out-of-sample metrics, per-fold metrics, fold-to-fold dispersion, and a training-period positive-rate baseline. Use enough historical data to produce at least two folds.
+
+Do not repeatedly tune parameters against the same walk-forward periods and then treat those periods as independent confirmation. Preserve a separate final locked holdout for the final model assessment. This command is a classification research tool, not a strategy backtest, expected-return model, transaction instruction, or evidence of profitability.
 
 ## Optional read-only data connectors
 
