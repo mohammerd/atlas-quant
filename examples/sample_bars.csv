@@ -1,0 +1,7 @@
+instrument_id,asset_class,venue,timestamp,timeframe,open,high,low,close,volume,volume_unit,currency,volume_type,source,adjustment
+DEMO-EQUITY,equity,DEMO,2026-01-05T00:00:00Z,1d,100,104,99,103,1200,shares,USD,traded,illustrative_fixture,unadjusted
+DEMO-EQUITY,equity,DEMO,2026-01-06T00:00:00Z,1d,103,105,101,102,980,shares,USD,traded,illustrative_fixture,unadjusted
+DEMO-FX,fx,DEMO,2026-01-05T00:00:00Z,1d,1.10,1.11,1.09,1.105,500,ticks,USD,tick,illustrative_fixture,unadjusted
+DEMO-FX,fx,DEMO,2026-01-06T00:00:00Z,1d,1.105,1.12,1.10,1.115,610,ticks,USD,tick,illustrative_fixture,unadjusted
+DEMO-CRYPTO,crypto,DEMO,2026-01-05T00:00:00Z,1d,90000,91500,89500,91000,1250,units,USDT,traded,illustrative_fixture,unadjusted
+DEMO-CRYPTO,crypto,DEMO,2026-01-06T00:00:00Z,1d,91000,92000,90500,91800,1180,units,USDT,traded,illustrative_fixture,unadjusted
