@@ -19,6 +19,10 @@ from atlas_quant.models import MarketBar
 
 MANIFEST_SCHEMA = "atlas.dataset-manifest.v1"
 _SECRET_KEY_PARTS = ("api_key", "apikey", "token", "secret", "authorization", "signature")
+_SECRET_PARAMETER_PARTS = (
+    "apikey", "auth", "token", "secret", "authorization", "signature",
+    "password", "passwd", "passphrase", "credential", "accesskey", "privatekey", "bearer",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +110,8 @@ def _safe_parameters(parameters: Mapping[str, str] | None) -> dict[str, str]:
         normalized_key = str(key).strip()
         if not normalized_key:
             raise ValueError("request parameter names must not be empty")
-        if any(part in normalized_key.casefold() for part in _SECRET_KEY_PARTS):
+        normalized_compact = re.sub(r"[^a-z0-9]", "", normalized_key.casefold())
+        if any(part in normalized_compact for part in _SECRET_PARAMETER_PARTS):
             raise ValueError(f"secret-like request parameter is not allowed: {normalized_key}")
         if not isinstance(value, str):
             raise ValueError("request parameter values must be strings")
