@@ -5,15 +5,29 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 
-from atlas_quant.data.alpha_vantage import fetch_alpha_vantage_equity_daily, fetch_alpha_vantage_fx_daily
-from atlas_quant.data.binance_public import fetch_binance_spot_bars
+from atlas_quant.data.alpha_vantage import (
+    BASE_URL as ALPHA_VANTAGE_BASE_URL,
+    fetch_alpha_vantage_equity_daily,
+    fetch_alpha_vantage_fx_daily,
+)
+from atlas_quant.data.binance_public import (
+    BASE_URL as BINANCE_PUBLIC_BASE_URL,
+    fetch_binance_spot_bars,
+)
 from atlas_quant.data.csv_provider import read_bars, write_bars
+from atlas_quant.data.dataset_manifest import (
+    create_dataset_manifest,
+    default_manifest_path,
+    verify_dataset_manifest,
+)
 from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
-from atlas_quant.models import AssetClass
+from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.research.backtest import BacktestConfig, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
 
@@ -47,6 +61,29 @@ def _build_parser() -> argparse.ArgumentParser:
     fx.add_argument("--quote", required=True)
     fx.add_argument("--outputsize", choices=["compact", "full"], default="compact")
     fx.add_argument("--output", required=True)
+
+    create_manifest = commands.add_parser(
+        "create-manifest", help="Create a provenance sidecar for an existing CSV"
+    )
+    create_manifest.add_argument("--input", required=True)
+    create_manifest.add_argument("--provider", required=True)
+    create_manifest.add_argument("--endpoint", default="not_recorded")
+    create_manifest.add_argument(
+        "--retrieved-at",
+        help="ISO-8601 timestamp with timezone; omit when the retrieval time is unknown",
+    )
+    create_manifest.add_argument(
+        "--request-parameter", action="append", default=[], metavar="KEY=VALUE"
+    )
+    create_manifest.add_argument(
+        "--corporate-action-coverage", default="not_assessed",
+        help="Describe known corporate-action coverage; defaults to not_assessed",
+    )
+
+    verify_manifest = commands.add_parser(
+        "verify-manifest", help="Verify the CSV against its provenance sidecar checksum"
+    )
+    verify_manifest.add_argument("--input", required=True)
 
     research = sub.add_parser("research", help="Quantitative research utilities")
     research_commands = research.add_subparsers(dest="research_command", required=True)
@@ -89,11 +126,112 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse_optional_timestamp(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    candidate = value.strip()
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError as exc:
+        raise ValueError("--retrieved-at must be an ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("--retrieved-at must include a timezone")
+    return parsed.astimezone(UTC)
+
+
+def _parse_request_parameters(values: list[str]) -> dict[str, str]:
+    parameters: dict[str, str] = {}
+    for item in values:
+        key, separator, value = item.partition("=")
+        if not separator or not key.strip():
+            raise ValueError("--request-parameter values must use KEY=VALUE")
+        normalized_key = key.strip()
+        if normalized_key in parameters:
+            raise ValueError(f"duplicate request parameter: {normalized_key}")
+        parameters[normalized_key] = value
+    return parameters
+
+
+def _manifest_payload(input_path: str) -> dict[str, object]:
+    sidecar = default_manifest_path(input_path)
+    if not sidecar.exists():
+        return {
+            "status": "missing",
+            "manifest_path": str(sidecar),
+            "warning": "No manifest found; dataset provenance and checksum are not verified.",
+        }
+    manifest = verify_dataset_manifest(input_path)
+    return {
+        "status": "verified",
+        "manifest_path": str(sidecar),
+        "sha256": manifest.sha256,
+        "provider": manifest.provider,
+        "retrieved_at": manifest.retrieved_at,
+        "data_rights_status": manifest.data_rights_status,
+        "adjustment_policy": manifest.adjustment_policy,
+        "corporate_action_coverage": manifest.corporate_action_coverage,
+    }
+
+
+def _adjustment_notes(bars: Sequence[MarketBar]) -> list[str]:
+    notes: list[str] = []
+    if bars and bars[0].asset_class is AssetClass.EQUITY:
+        policies = {bar.adjustment.casefold() for bar in bars}
+        if policies == {"unadjusted"}:
+            notes.append(
+                "Equity OHLC is unadjusted; splits and cash distributions may distort "
+                "historical price/return analysis."
+            )
+        elif len(policies) > 1:
+            notes.append("Equity bars contain mixed adjustment policies.")
+        elif any("unknown" in policy for policy in policies):
+            notes.append("Equity corporate-action adjustment status is unknown.")
+    return notes
+
+
+def _run_create_manifest(args: argparse.Namespace) -> int:
+    bars = read_bars(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    manifest = create_dataset_manifest(
+        args.input,
+        bars,
+        provider=args.provider,
+        endpoint=args.endpoint,
+        retrieved_at=_parse_optional_timestamp(args.retrieved_at),
+        request_parameters=_parse_request_parameters(args.request_parameter),
+        corporate_action_coverage=args.corporate_action_coverage,
+    )
+    print(json.dumps(asdict(manifest), indent=2, allow_nan=False))
+    return 0
+
+
+def _run_verify_manifest(args: argparse.Namespace) -> int:
+    manifest = verify_dataset_manifest(args.input)
+    print(json.dumps({
+        "verified": True,
+        "file_name": manifest.file_name,
+        "sha256": manifest.sha256,
+        "row_count": manifest.row_count,
+        "provider": manifest.provider,
+        "retrieved_at": manifest.retrieved_at,
+        "data_rights_status": manifest.data_rights_status,
+        "adjustment_policy": manifest.adjustment_policy,
+        "corporate_action_coverage": manifest.corporate_action_coverage,
+    }, indent=2, allow_nan=False))
+    return 0
+
+
 def _run_research_backtest(args: argparse.Namespace) -> int:
     bars = read_bars(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
     strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
     periods_per_year = args.periods_per_year or (
         365 if bars[0].asset_class is AssetClass.CRYPTO else 252
@@ -122,6 +260,8 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
             "source": bars[0].source,
             "adjustment": bars[0].adjustment,
         },
+        "data_provenance": data_provenance,
+        "data_adjustment_notes": adjustment_notes,
         "assumptions": asdict(config),
         "strategy": {"name": strategy_result.strategy_name, "metrics": asdict(strategy_result.metrics)},
         "buy_and_hold_benchmark": {
@@ -145,6 +285,8 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.lightgbm_experiment import (
         LightGBMExperimentConfig,
@@ -161,6 +303,8 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     result = run_lightgbm_experiment(bars, config)
+    result["data_provenance"] = data_provenance
+    result["data_adjustment_notes"] = adjustment_notes
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
@@ -170,6 +314,8 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.walk_forward import (
         WalkForwardLightGBMConfig,
@@ -188,6 +334,8 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     result = run_walk_forward_lightgbm_experiment(bars, config)
+    result["data_provenance"] = data_provenance
+    result["data_adjustment_notes"] = adjustment_notes
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
@@ -205,12 +353,33 @@ def main() -> int:
             if args.research_command == "train-lightgbm":
                 return _run_lightgbm_research(args)
             return _run_walk_forward_lightgbm(args)
+        if args.data_command == "create-manifest":
+            return _run_create_manifest(args)
+        if args.data_command == "verify-manifest":
+            return _run_verify_manifest(args)
         if args.data_command == "fetch-binance":
             bars = fetch_binance_spot_bars(
                 args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit
             )
             write_bars(args.output, bars)
-            print(f"Fetched {len(bars)} public Binance spot bars into {args.output}")
+            manifest = create_dataset_manifest(
+                args.output,
+                bars,
+                provider="binance_public_spot",
+                endpoint=BINANCE_PUBLIC_BASE_URL,
+                retrieved_at=datetime.now(UTC),
+                request_parameters={
+                    "symbol": args.symbol.strip().upper(),
+                    "interval": args.interval,
+                    "limit": str(args.limit),
+                },
+                corporate_action_coverage="not_assessed",
+            )
+            print(
+                f"Fetched {len(bars)} public Binance spot bars into {args.output}; "
+                f"manifest: {default_manifest_path(args.output)} "
+                f"(sha256={manifest.sha256})"
+            )
             return 0
         if args.data_command in {"fetch-av-equity", "fetch-av-fx"}:
             key = os.environ.get("ALPHAVANTAGE_API_KEY", "")
@@ -218,12 +387,39 @@ def main() -> int:
                 bars = fetch_alpha_vantage_equity_daily(
                     args.symbol, currency=args.currency, api_key=key, outputsize=args.outputsize
                 )
+                request_parameters = {
+                    "function": "TIME_SERIES_DAILY",
+                    "symbol": args.symbol.strip().upper(),
+                    "outputsize": args.outputsize,
+                    "datatype": "csv",
+                }
+                corporate_action_coverage = "not_included_unadjusted_ohlcv"
             else:
                 bars = fetch_alpha_vantage_fx_daily(
                     args.base, args.quote, api_key=key, outputsize=args.outputsize
                 )
+                request_parameters = {
+                    "function": "FX_DAILY",
+                    "from_symbol": args.base.strip().upper(),
+                    "to_symbol": args.quote.strip().upper(),
+                    "outputsize": args.outputsize,
+                }
+                corporate_action_coverage = "not_applicable"
             write_bars(args.output, bars)
-            print(f"Fetched {len(bars)} Alpha Vantage bars into {args.output}")
+            manifest = create_dataset_manifest(
+                args.output,
+                bars,
+                provider="alpha_vantage",
+                endpoint=ALPHA_VANTAGE_BASE_URL,
+                retrieved_at=datetime.now(UTC),
+                request_parameters=request_parameters,
+                corporate_action_coverage=corporate_action_coverage,
+            )
+            print(
+                f"Fetched {len(bars)} Alpha Vantage bars into {args.output}; "
+                f"manifest: {default_manifest_path(args.output)} "
+                f"(sha256={manifest.sha256})"
+            )
             return 0
         bars = read_bars(args.input)
         if args.data_command == "report":

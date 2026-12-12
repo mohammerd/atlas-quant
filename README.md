@@ -6,7 +6,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
 
-## Phase 1 and Research v0.4 scope
+## Phase 1, Research v0.4 and Data v0.5 scope
 
 - Compare equities, spot FX and crypto research data through one canonical daily-bar schema.
 - Build point-in-time features and next-period labels with separate label-end timestamps.
@@ -90,6 +90,16 @@ atlas data fetch-av-fx --base EUR --quote USD --output datasets/raw/eurusd.csv
 ```
 
 Binance uses public spot klines only. Alpha Vantage requires an API key. Check current quotas, availability, licensing and commercial-use terms. The Alpha Vantage equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
+
+## Dataset provenance and corporate actions
+
+Provider download commands also create a `.csv.manifest.json` sidecar with a SHA-256 checksum, retrieval metadata, non-secret request parameters, adjustment label and corporate-action coverage. Verify the snapshot before research:
+
+```bash
+atlas data verify-manifest --input datasets/your-instrument.csv
+```
+
+For an existing local CSV, use `atlas data create-manifest`; omit `--retrieved-at` when the time is unknown rather than inventing one. Manifests default data rights to `unverified` and do not authenticate the provider or grant redistribution rights. Research output warns when a manifest is missing and stops if an existing manifest checksum no longer matches. The Alpha Vantage equity adapter currently fetches raw, unadjusted OHLCV; it does not include split/dividend adjustments. See docs/DATASET_MANIFESTS.md before drawing conclusions from real historical data.
 
 ## Structure
 
