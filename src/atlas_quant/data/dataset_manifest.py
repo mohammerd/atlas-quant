@@ -192,11 +192,25 @@ def read_dataset_manifest(manifest_path: str | Path) -> DatasetManifest:
         raise ValueError("manifest row_count must be an integer")
     if payload["row_count"] < 1:
         raise ValueError("manifest row_count must be positive")
+    string_fields = expected - {"row_count", "retrieved_at", "request_parameters"}
+    if not all(
+        isinstance(payload[field], str) and payload[field].strip()
+        for field in string_fields
+    ):
+        raise ValueError("manifest text fields must be non-empty strings")
+    if payload["retrieved_at"] is not None and not isinstance(payload["retrieved_at"], str):
+        raise ValueError("manifest retrieved_at must be an ISO timestamp or null")
     if not isinstance(payload["request_parameters"], dict) or not all(
         isinstance(key, str) and isinstance(value, str)
         for key, value in payload["request_parameters"].items()
     ):
         raise ValueError("manifest request_parameters must map strings to strings")
+    safe_parameters = _safe_parameters(payload["request_parameters"])
+    if safe_parameters != payload["request_parameters"]:
+        raise ValueError("manifest request parameters are not in canonical order")
+    endpoint = payload["endpoint"]
+    if "?" in endpoint or any(part in endpoint.casefold() for part in _SECRET_KEY_PARTS):
+        raise ValueError("manifest endpoint must not contain credentials or query parameters")
     return DatasetManifest(**payload)
 
 
@@ -215,4 +229,25 @@ def verify_dataset_manifest(
     actual_hash = sha256(path.read_bytes()).hexdigest()
     if actual_hash != manifest.sha256:
         raise ValueError("dataset checksum mismatch; CSV changed after manifest creation")
+
+    from atlas_quant.data.csv_provider import read_bars
+
+    bars = read_bars(path)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"dataset no longer passes validation: {len(report.issues)} issue(s)")
+    if len(bars) != manifest.row_count:
+        raise ValueError("manifest row_count does not match the CSV")
+    for field_name in (
+        "instrument_id", "asset_class", "venue", "timeframe", "currency", "source", "adjustment"
+    ):
+        if _single_value(bars, field_name) != getattr(manifest, {
+            "adjustment": "adjustment_policy",
+        }.get(field_name, field_name)):
+            raise ValueError(f"manifest {field_name} does not match the CSV")
+    timestamps = [bar.timestamp.astimezone(UTC) for bar in bars]
+    start = min(timestamps).isoformat().replace("+00:00", "Z")
+    end = max(timestamps).isoformat().replace("+00:00", "Z")
+    if start != manifest.start_timestamp or end != manifest.end_timestamp:
+        raise ValueError("manifest time range does not match the CSV")
     return manifest
