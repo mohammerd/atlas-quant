@@ -60,6 +60,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--periods-per-year", type=int, default=None,
         help="Override annualization periods (defaults to 365 for crypto, 252 otherwise)",
     )
+
+    train = research_commands.add_parser(
+        "train-lightgbm", help="Train and evaluate a chronological next-period classifier"
+    )
+    train.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    train.add_argument("--lookback", type=int, default=20)
+    train.add_argument("--horizon", type=int, default=1)
+    train.add_argument("--train-ratio", type=float, default=0.60)
+    train.add_argument("--validation-ratio", type=float, default=0.20)
+    train.add_argument("--rounds", type=int, default=200)
+    train.add_argument("--early-stopping-rounds", type=int, default=20)
+    train.add_argument("--seed", type=int, default=17)
     return parser
 
 
@@ -114,6 +126,31 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_lightgbm_research(args: argparse.Namespace) -> int:
+    bars = read_bars(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+
+    from atlas_quant.research.lightgbm_experiment import (
+        LightGBMExperimentConfig,
+        run_lightgbm_experiment,
+    )
+
+    config = LightGBMExperimentConfig(
+        lookback=args.lookback,
+        horizon=args.horizon,
+        train_ratio=args.train_ratio,
+        validation_ratio=args.validation_ratio,
+        num_boost_round=args.rounds,
+        early_stopping_rounds=args.early_stopping_rounds,
+        seed=args.seed,
+    )
+    result = run_lightgbm_experiment(bars, config)
+    print(json.dumps(result, indent=2, allow_nan=False))
+    return 0
+
+
 def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
@@ -122,7 +159,9 @@ def main() -> int:
         return 0
     try:
         if args.command == "research":
-            return _run_research_backtest(args)
+            if args.research_command == "backtest":
+                return _run_research_backtest(args)
+            return _run_lightgbm_research(args)
         if args.data_command == "fetch-binance":
             bars = fetch_binance_spot_bars(
                 args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit
