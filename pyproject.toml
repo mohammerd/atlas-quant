@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atlas-quant"
+version = "0.1.0"
+description = "Shariah-first quantitative research and paper-investment foundation"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "UNLICENSED - private project" }
+authors = [{ name = "Project Atlas contributors" }]
+dependencies = []
+
+[project.optional-dependencies]
+data = ["polars>=1.0", "duckdb>=1.0", "pyarrow>=18.0"]
+crypto = ["ccxt>=4.0"]
+research = ["numpy>=2.0", "lightgbm>=4.0"]
+dev = ["pytest>=8.0", "ruff>=0.8", "mypy>=1.13"]
+
+[project.scripts]
+atlas = "atlas_quant.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/atlas_quant"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "UP", "B"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
