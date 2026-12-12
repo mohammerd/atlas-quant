@@ -1,0 +1,218 @@
+"""Dataset provenance manifests with checksum verification.
+
+Manifests describe a local CSV snapshot. They do not authenticate a provider,
+grant data rights, validate market data, or prove Shariah permissibility.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+from atlas_quant.data.validation import validate_bars
+from atlas_quant.models import MarketBar
+
+MANIFEST_SCHEMA = "atlas.dataset-manifest.v1"
+_SECRET_KEY_PARTS = ("api_key", "apikey", "token", "secret", "authorization", "signature")
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetManifest:
+    """Provenance metadata for one immutable-by-checksum CSV snapshot."""
+
+    schema_version: str
+    file_name: str
+    sha256: str
+    row_count: int
+    created_at: str
+    retrieved_at: str | None
+    provider: str
+    endpoint: str
+    request_parameters: dict[str, str]
+    instrument_id: str
+    asset_class: str
+    venue: str
+    timeframe: str
+    currency: str
+    source: str
+    start_timestamp: str
+    end_timestamp: str
+    adjustment_policy: str
+    corporate_action_coverage: str
+    data_rights_status: str
+
+
+def default_manifest_path(data_path: str | Path) -> Path:
+    """Return the sidecar path used for a data CSV."""
+    path = Path(data_path)
+    return path.with_name(f"{path.name}.manifest.json")
+
+
+def _timestamp_text(value: datetime | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _single_value(bars: Sequence[MarketBar], field_name: str) -> str:
+    values = {
+        str(getattr(bar, field_name).value)
+        if field_name == "asset_class"
+        else str(getattr(bar, field_name))
+        for bar in bars
+    }
+    if len(values) != 1:
+        raise ValueError(f"dataset must contain one {field_name}; found {len(values)}")
+    value = next(iter(values))
+    if not value.strip():
+        raise ValueError(f"dataset {field_name} must not be empty")
+    return value
+
+
+def _safe_parameters(parameters: Mapping[str, str] | None) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for key, value in (parameters or {}).items():
+        normalized_key = str(key).strip()
+        if not normalized_key:
+            raise ValueError("request parameter names must not be empty")
+        if any(part in normalized_key.casefold() for part in _SECRET_KEY_PARTS):
+            raise ValueError(f"secret-like request parameter is not allowed: {normalized_key}")
+        if not isinstance(value, str):
+            raise ValueError("request parameter values must be strings")
+        result[normalized_key] = value
+    return dict(sorted(result.items()))
+
+
+def create_dataset_manifest(
+    data_path: str | Path,
+    bars: Sequence[MarketBar],
+    *,
+    provider: str,
+    endpoint: str,
+    retrieved_at: datetime | None = None,
+    request_parameters: Mapping[str, str] | None = None,
+    corporate_action_coverage: str = "not_assessed",
+    manifest_path: str | Path | None = None,
+) -> DatasetManifest:
+    """Create a sidecar manifest for a CSV that has already been written."""
+    path = Path(data_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"dataset CSV does not exist: {path}")
+    if not bars:
+        raise ValueError("cannot create a manifest for an empty dataset")
+    report = validate_bars(list(bars))
+    if not report.is_valid:
+        raise ValueError(f"cannot manifest invalid data: {len(report.issues)} issue(s)")
+
+    provider_name = provider.strip()
+    endpoint_value = endpoint.strip()
+    coverage = corporate_action_coverage.strip()
+    if not provider_name or not endpoint_value or not coverage:
+        raise ValueError("provider, endpoint and corporate_action_coverage are required")
+    if "?" in endpoint_value or any(
+        part in endpoint_value.casefold() for part in _SECRET_KEY_PARTS
+    ):
+        raise ValueError("endpoint must be a base URL without credentials or query parameters")
+
+    instrument_id = _single_value(bars, "instrument_id")
+    asset_class = _single_value(bars, "asset_class")
+    venue = _single_value(bars, "venue")
+    timeframe = _single_value(bars, "timeframe")
+    currency = _single_value(bars, "currency")
+    source = _single_value(bars, "source")
+    adjustment_policy = _single_value(bars, "adjustment")
+
+    timestamps = [bar.timestamp.astimezone(UTC) for bar in bars]
+    data_hash = sha256(path.read_bytes()).hexdigest()
+    manifest = DatasetManifest(
+        schema_version=MANIFEST_SCHEMA,
+        file_name=path.name,
+        sha256=data_hash,
+        row_count=len(bars),
+        created_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        retrieved_at=_timestamp_text(retrieved_at, "retrieved_at"),
+        provider=provider_name,
+        endpoint=endpoint_value,
+        request_parameters=_safe_parameters(request_parameters),
+        instrument_id=instrument_id,
+        asset_class=asset_class,
+        venue=venue,
+        timeframe=timeframe,
+        currency=currency,
+        source=source,
+        start_timestamp=min(timestamps).isoformat().replace("+00:00", "Z"),
+        end_timestamp=max(timestamps).isoformat().replace("+00:00", "Z"),
+        adjustment_policy=adjustment_policy,
+        corporate_action_coverage=coverage,
+        data_rights_status="unverified",
+    )
+    destination = Path(manifest_path) if manifest_path is not None else default_manifest_path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(f"{destination.name}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(asdict(manifest), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(destination)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    return manifest
+
+
+def read_dataset_manifest(manifest_path: str | Path) -> DatasetManifest:
+    """Read and validate the supported manifest schema."""
+    path = Path(manifest_path)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot read dataset manifest: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("dataset manifest must be a JSON object")
+
+    expected = set(DatasetManifest.__dataclass_fields__)
+    if set(payload) != expected:
+        missing = sorted(expected - set(payload))
+        extra = sorted(set(payload) - expected)
+        raise ValueError(f"manifest fields mismatch; missing={missing}, extra={extra}")
+    if payload["schema_version"] != MANIFEST_SCHEMA:
+        raise ValueError(f"unsupported manifest schema: {payload['schema_version']}")
+    if not isinstance(payload["sha256"], str) or not re.fullmatch(
+        r"[0-9a-f]{64}", payload["sha256"]
+    ):
+        raise ValueError("manifest sha256 must be a lowercase 64-character hex digest")
+    if isinstance(payload["row_count"], bool) or not isinstance(payload["row_count"], int):
+        raise ValueError("manifest row_count must be an integer")
+    if payload["row_count"] < 1:
+        raise ValueError("manifest row_count must be positive")
+    if not isinstance(payload["request_parameters"], dict) or not all(
+        isinstance(key, str) and isinstance(value, str)
+        for key, value in payload["request_parameters"].items()
+    ):
+        raise ValueError("manifest request_parameters must map strings to strings")
+    return DatasetManifest(**payload)
+
+
+def verify_dataset_manifest(
+    data_path: str | Path,
+    manifest_path: str | Path | None = None,
+) -> DatasetManifest:
+    """Verify that a CSV still matches its manifest checksum and filename."""
+    path = Path(data_path)
+    sidecar = Path(manifest_path) if manifest_path is not None else default_manifest_path(path)
+    manifest = read_dataset_manifest(sidecar)
+    if manifest.file_name != path.name:
+        raise ValueError("manifest file_name does not match the dataset CSV")
+    if not path.is_file():
+        raise FileNotFoundError(f"dataset CSV does not exist: {path}")
+    actual_hash = sha256(path.read_bytes()).hexdigest()
+    if actual_hash != manifest.sha256:
+        raise ValueError("dataset checksum mismatch; CSV changed after manifest creation")
+    return manifest
