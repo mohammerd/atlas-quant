@@ -1,40 +1,40 @@
 # Atlas Research Dashboard
 
-A responsive, research-first dashboard shell for Project Atlas.
+The analyst-facing workspace for Project Atlas. It is designed for dataset preparation, quantitative research review and governance evidence—not transaction execution.
 
 ## Stack
 
-- Next.js 16.5.1 App Router and React 19.3
+- Next.js App Router and React
 - TypeScript
-- Tailwind CSS 4 with shadcn/ui-compatible local component conventions
+- Tailwind CSS 4 with repository-owned UI components and design tokens
 - Lucide icons
-- TradingView Lightweight Charts 5.4 for the financial chart surface
+- Lightweight Charts retained for future verified-data visualisations
 
 ## Run locally
 
 Use Node.js 22.3 or newer.
 
-```bash
-cd apps/dashboard
-npm install
-npm run dev
-```
+    cd apps/dashboard
+    npm install
+    npm run dev
 
 Open http://localhost:3000.
 
 ## Current integration boundary
 
-This is a dashboard interface preview, not a connected trading terminal.
+This is a local interface preview, not a connected financial terminal.
 
-- The chart data is explicitly synthetic and exists only to demonstrate the chart layout.
-- No broker, exchange account, live market feed, user authentication or order endpoint is connected.
-- Dataset and experiment pages describe the Python CLI capabilities; they do not claim that runs are persisted in the dashboard.
-- Transaction execution remains out of scope and disabled.
-- Compliance text describes Atlas's current draft software policy. It is not a fatwa or instrument approval.
-- The application should remain behind authenticated access before any deployment containing private research or user data.
+- The primary overview does not display synthetic prices or invented investment performance.
+- No live market feed, broker, exchange account, authentication or order endpoint is connected.
+- Dataset and experiment pages describe Python CLI capabilities; they do not claim that local files or run histories are persisted in the dashboard.
+- Transaction execution remains disabled and out of scope.
+- Compliance text describes the current draft software policy. It is not a fatwa or instrument approval.
+- Keep the application behind authenticated access before deployment with private research or user data.
 
-The dashboard will connect to authenticated, read-only Atlas research APIs in a later integration milestone. Do not replace the synthetic preview with real prices until provider entitlement, data rights, adjustment policy and provenance are confirmed.
+## Product design
+
+See [DASHBOARD_DESIGN_RESEARCH.md](../../docs/DASHBOARD_DESIGN_RESEARCH.md) for the benchmark review, UI audit, design principles and roadmap. See [DASHBOARD_ARCHITECTURE.md](../../docs/DASHBOARD_ARCHITECTURE.md) for the application and integration boundaries.
 
 ## Financial chart attribution
 
-The chart uses TradingView Lightweight Charts, distributed under Apache-2.0. The required notice and TradingView link are displayed in the chart workspace.
+The Lightweight Charts package is retained for a later verified-data result view. The current primary dashboard does not mount a financial chart. When the chart component is used in a public page or application, display the required TradingView creator notice and link in accordance with the upstream licence and notice.
