@@ -1,6 +1,6 @@
 """Data-quality checks independent of trading strategies."""
 from __future__ import annotations
-from datetime import timezone
+from datetime import UTC
 from decimal import Decimal
 from atlas_quant.models import DatasetIssue, MarketBar, ValidationReport
 
@@ -10,7 +10,7 @@ def validate_bars(bars: list[MarketBar]) -> ValidationReport:
         return ValidationReport(0, 0, (DatasetIssue("empty_dataset", "Dataset contains no bars"),))
     seen: set[tuple[str, str, str, str]] = set()
     for row_number, bar in enumerate(bars, start=1):
-        stamp = bar.timestamp.astimezone(timezone.utc)
+        stamp = bar.timestamp.astimezone(UTC)
         identity = (bar.instrument_id, bar.venue, bar.timeframe, stamp.isoformat())
         if identity in seen:
             issues.append(DatasetIssue("duplicate_bar", "Duplicate instrument/venue/timeframe timestamp", row_number))
