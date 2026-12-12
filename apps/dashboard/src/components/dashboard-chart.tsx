@@ -12,6 +12,8 @@ import {
 
 type RangeKey = "1W" | "1M" | "3M";
 
+// Synthetic bars are retained only as a local component-development fixture.
+// This component is not mounted by the primary dashboard overview.
 const previewBars: CandlestickData<Time>[] = Array.from({ length: 90 }, (_, index) => {
   const date = new Date(Date.UTC(2026, 0, 1 + index));
   const open = 100 + Math.sin(index * 0.17) * 2.7 + index * 0.035;
@@ -41,29 +43,28 @@ export function DashboardChart() {
     if (!container) return;
 
     const chart = createChart(container, {
-      width: Math.max(300, container.clientWidth),
-      height: Math.max(200, container.clientHeight),
+      autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#8795a3",
+        textColor: "#526876",
         attributionLogo: true,
         fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
-        fontSize: 10
+        fontSize: 12
       },
       grid: {
-        vertLines: { color: "#f2f5f7" },
-        horzLines: { color: "#edf1f4" }
+        vertLines: { color: "#edf1f3" },
+        horzLines: { color: "#e8edf0" }
       },
-      rightPriceScale: { borderColor: "#e7edf0" },
+      rightPriceScale: { borderColor: "#dfe6ea" },
       timeScale: {
-        borderColor: "#e7edf0",
+        borderColor: "#dfe6ea",
         rightOffset: 3,
         timeVisible: false
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#afc4c0", labelBackgroundColor: "#356d65" },
-        horzLine: { color: "#afc4c0", labelBackgroundColor: "#356d65" }
+        vertLine: { color: "#9db8b2", labelBackgroundColor: "#356d65" },
+        horzLine: { color: "#9db8b2", labelBackgroundColor: "#356d65" }
       },
       handleScroll: true,
       handleScale: true
@@ -71,44 +72,32 @@ export function DashboardChart() {
 
     const series = chart.addSeries(CandlestickSeries, {
       upColor: "#238578",
-      downColor: "#c96e73",
+      downColor: "#bd6268",
       borderVisible: false,
       wickUpColor: "#238578",
-      wickDownColor: "#c96e73"
+      wickDownColor: "#bd6268"
     });
     series.setData(visibleBars);
     chart.timeScale().fitContent();
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) {
-        chart.applyOptions({
-          width: Math.max(300, Math.floor(entry.contentRect.width)),
-          height: Math.max(200, Math.floor(entry.contentRect.height))
-        });
-      }
-    });
-    observer.observe(container);
-
     return () => {
-      observer.disconnect();
       chart.remove();
     };
   }, [visibleBars]);
 
   return (
-    <section className="panel chart-panel" aria-label="Synthetic price chart preview">
+    <section className="panel chart-panel" aria-label="Synthetic chart component development fixture">
       <div className="chart-header">
         <div>
           <div className="chart-heading">Illustrative price series</div>
-          <div className="chart-disclaimer">Synthetic UI preview · not market data</div>
+          <div className="chart-disclaimer">Synthetic development fixture · not market data</div>
         </div>
         <div className="range-switch" role="group" aria-label="Preview chart range">
           {(["1W", "1M", "3M"] as const).map((item) => (
             <button
               type="button"
               key={item}
-              className={`range-button${range === item ? " selected" : ""}`}
+              className={"range-button" + (range === item ? " selected" : "")}
               aria-pressed={range === item}
               onClick={() => setRange(item)}
             >
@@ -119,7 +108,7 @@ export function DashboardChart() {
       </div>
       <div ref={containerRef} className="chart-canvas" />
       <div className="chart-footer">
-        <span>Static generated series for layout testing only</span>
+        <span>Generated values for component development only</span>
         <a
           className="chart-attribution"
           href="https://www.tradingview.com/"

@@ -1,37 +1,97 @@
 import {
-  Activity,
   ArrowRight,
-  CalendarClock,
   CheckCircle2,
   Database,
   FileCheck2,
   FlaskConical,
   GitBranch,
+  LockKeyhole,
   ShieldAlert
 } from "lucide-react";
 import Link from "next/link";
-import { DashboardChart } from "@/components/dashboard-chart";
-import { EmptyState, MetricCard, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
+import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
-const connectors = [
+const workspaceStatus = [
   {
-    name: "Local CSV",
-    detail: "Canonical OHLC import and validation",
+    label: "Dataset inventory",
+    value: "Not connected",
+    description: "Local CLI datasets are not yet listed in this interface.",
+    icon: Database
+  },
+  {
+    label: "Experiment history",
+    value: "Not persisted",
+    description: "Run metadata and result artefacts are not yet stored here.",
+    icon: FlaskConical
+  },
+  {
+    label: "Provenance checks",
+    value: "CLI available",
+    description: "SHA-256 manifests can be verified in the Python package.",
+    icon: FileCheck2
+  },
+  {
+    label: "Transaction access",
+    value: "Disabled",
+    description: "No broker, order endpoint or fund movement capability.",
+    icon: LockKeyhole
+  }
+];
+
+const workflowSteps = [
+  {
+    number: "01",
+    title: "Prepare a dataset",
+    description: "Import canonical OHLC data and validate timestamps, price ranges, duplicates and volume semantics.",
+    status: "Python CLI available",
+    href: "/datasets",
+    action: "Review data requirements"
+  },
+  {
+    number: "02",
+    title: "Verify data provenance",
+    description: "Check the dataset checksum, source metadata, retrieval details and corporate-action coverage.",
+    status: "Python CLI available",
+    href: "/datasets",
+    action: "Review provenance controls"
+  },
+  {
+    number: "03",
+    title: "Run historical research",
+    description: "Use the baseline backtester, LightGBM experiment or expanding walk-forward evaluation.",
+    status: "Python CLI available",
+    href: "/experiments",
+    action: "Explore research methods"
+  },
+  {
+    number: "04",
+    title: "Review governance evidence",
+    description: "Keep instrument-specific approval separate from software checks and require qualified review.",
+    status: "Adviser review required",
+    href: "/compliance",
+    action: "Review policy boundaries"
+  }
+];
+
+const dataSources = [
+  {
     mark: "CSV",
-    status: "Implemented",
-    tone: "success" as const
+    name: "Canonical CSV",
+    description: "Local OHLC import and schema validation.",
+    status: "CLI only",
+    tone: "neutral" as const
   },
   {
-    name: "Binance public spot",
-    detail: "Read-only public spot candles",
     mark: "BN",
-    status: "Implemented",
-    tone: "success" as const
+    name: "Binance public spot",
+    description: "Public spot candles only; no account or order endpoints.",
+    status: "CLI only",
+    tone: "neutral" as const
   },
   {
-    name: "Alpha Vantage",
-    detail: "Daily equity and FX · API key required",
     mark: "AV",
+    name: "Alpha Vantage",
+    description: "Daily equity and FX data; provider credentials required.",
     status: "Credentials required",
     tone: "warning" as const
   }
@@ -43,155 +103,168 @@ export default function OverviewPage() {
       <PageHeader
         eyebrow="Workspace / Overview"
         title="Research overview"
-        description="A single view of Atlas data readiness, quantitative research and governance controls."
-        action={<StatusChip tone="neutral">Private research instance</StatusChip>}
+        description="A controlled workspace for preparing market data, evaluating quantitative methods and reviewing governance evidence."
+        action={<StatusChip tone="neutral">Local preview</StatusChip>}
       />
 
-      <div className="notice-banner">
+      <section className="notice-banner" aria-label="Research environment boundary">
         <div className="notice-main">
-          <div className="notice-icon"><ShieldAlert size={17} /></div>
+          <div className="notice-icon"><ShieldAlert size={18} /></div>
           <div>
             <div className="notice-title">Research-only environment</div>
             <div className="notice-copy">
-              No broker is connected. This workspace cannot place orders or move funds.
+              This dashboard is not connected to live market data, a broker or an order execution service.
             </div>
           </div>
         </div>
         <div className="notice-side">
-          <StatusChip tone="success"><CheckCircle2 size={11} /> Order routing disabled</StatusChip>
-          <StatusChip tone="warning">Shariah review required</StatusChip>
+          <StatusChip tone="neutral"><LockKeyhole size={12} /> Execution disabled</StatusChip>
+          <StatusChip tone="warning">Qualified review required</StatusChip>
         </div>
-      </div>
+      </section>
 
-      <div className="metrics-grid">
-        <MetricCard
-          label="Data adapters"
-          value="03"
-          caption="CSV · Binance · Alpha Vantage"
-          icon={Database}
-          accent
-        />
-        <MetricCard
-          label="Research workflows"
-          value="03"
-          caption="Backtest · LightGBM · Walk-forward"
-          icon={FlaskConical}
-        />
-        <MetricCard
-          label="Transaction access"
-          value="Disabled"
-          caption="No broker or order execution layer"
-          icon={ShieldAlert}
-        />
-        <MetricCard
-          label="Shariah governance"
-          value="Review required"
-          caption="Draft charter; adviser review pending"
-          icon={FileCheck2}
-        />
-      </div>
+      <section className="overview-status-grid" aria-label="Workspace integration status">
+        {workspaceStatus.map((item) => {
+          const Icon = item.icon;
+          return (
+            <article className="overview-status-card" key={item.label}>
+              <div className="overview-status-topline">
+                <span>{item.label}</span>
+                <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
+              </div>
+              <div className="overview-status-value">{item.value}</div>
+              <p className="overview-status-copy">{item.description}</p>
+            </article>
+          );
+        })}
+      </section>
 
-      <div className="overview-grid">
-        <DashboardChart />
+      <div className="overview-main-grid">
+        <Panel
+          title="Research workflow"
+          subtitle="The intended sequence from raw data to independently reviewed research."
+        >
+          <ol className="workflow-list">
+            {workflowSteps.map((step) => (
+              <li className="workflow-step" key={step.number}>
+                <span className="workflow-index">{step.number}</span>
+                <div className="workflow-content">
+                  <div className="workflow-heading">
+                    <h3 className="workflow-title">{step.title}</h3>
+                    <span className="workflow-status">{step.status}</span>
+                  </div>
+                  <p className="workflow-description">{step.description}</p>
+                  <Link href={step.href} className="workflow-action">
+                    {step.action}
+                    <ArrowRight size={14} />
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Panel>
 
         <div className="stack">
           <Panel
-            title="Data connections"
-            subtitle="Adapter availability · not live connection status"
-            action={<Link className="text-link" href="/datasets">View all <ArrowRight size={12} /></Link>}
+            title="Data source adapters"
+            subtitle="Available in the Python package, not connected to this dashboard."
+            action={<Link className="text-link" href="/datasets">Data details <ArrowRight size={13} /></Link>}
           >
-            <div className="connector-list">
-              {connectors.map((connector) => (
-                <div className="connector-row" key={connector.name}>
-                  <div className="connector-main">
-                    <div className="connector-mark">{connector.mark}</div>
-                    <div>
-                      <div className="connector-name">{connector.name}</div>
-                      <div className="connector-caption">{connector.detail}</div>
+            <div className="source-list">
+              {dataSources.map((source) => (
+                <div className="source-row" key={source.name}>
+                  <div className="source-main">
+                    <span className="source-mark">{source.mark}</span>
+                    <div className="source-content">
+                      <div className="source-name">{source.name}</div>
+                      <p className="source-description">{source.description}</p>
                     </div>
                   </div>
-                  <StatusChip tone={connector.tone}>{connector.status}</StatusChip>
+                  <StatusChip tone={source.tone}>{source.status}</StatusChip>
                 </div>
               ))}
             </div>
           </Panel>
 
-          <Panel title="Governance controls" subtitle="Current default policy posture">
-            <div className="governance-list">
-              <div className="governance-item">
-                <div className="governance-icon"><ShieldAlert size={14} /></div>
+          <Panel title="Research guardrails" subtitle="Current software policy posture">
+            <div className="guardrail-list">
+              <div className="guardrail-row">
+                <span className="guardrail-icon"><LockKeyhole size={15} /></span>
                 <div>
-                  <div className="governance-label">Execution gate</div>
-                  <div className="governance-description">No broker, order API or live execution path.</div>
+                  <div className="guardrail-title">No transaction execution</div>
+                  <p className="guardrail-description">No broker credentials, order APIs or funds movement.</p>
                 </div>
-                <StatusChip tone="success">Disabled</StatusChip>
+                <CheckCircle2 className="guardrail-state" size={16} />
               </div>
-              <div className="governance-item">
-                <div className="governance-icon"><FileCheck2 size={14} /></div>
+              <div className="guardrail-row">
+                <span className="guardrail-icon"><FileCheck2 size={15} /></span>
                 <div>
-                  <div className="governance-label">Instrument review</div>
-                  <div className="governance-description">Current, instrument-specific qualified review required.</div>
+                  <div className="guardrail-title">Instrument review remains separate</div>
+                  <p className="guardrail-description">Software checks do not issue a religious ruling.</p>
                 </div>
+                <ShieldAlert className="guardrail-state pending" size={16} />
               </div>
-              <div className="governance-item">
-                <div className="governance-icon"><Database size={14} /></div>
+              <div className="guardrail-row">
+                <span className="guardrail-icon"><Database size={15} /></span>
                 <div>
-                  <div className="governance-label">Data rights</div>
-                  <div className="governance-description">Dataset manifests default to unverified rights.</div>
+                  <div className="guardrail-title">Data rights require verification</div>
+                  <p className="guardrail-description">Provider access does not establish redistribution rights.</p>
                 </div>
+                <ShieldAlert className="guardrail-state pending" size={16} />
               </div>
             </div>
-            <Link href="/compliance" className="text-link">Review policy posture <ArrowRight size={12} /></Link>
+            <Link href="/compliance" className="text-link">View governance controls <ArrowRight size={13} /></Link>
           </Panel>
         </div>
       </div>
 
-      <div className="bottom-grid">
+      <div className="overview-lower-grid">
         <Panel
           title="Research activity"
-          subtitle="Runs are not yet stored or displayed in the dashboard"
-          action={<Link className="text-link" href="/experiments">Research methods <ArrowRight size={12} /></Link>}
+          subtitle="The dashboard does not yet persist experiment runs or display result artefacts."
+          action={<Link className="text-link" href="/experiments">Research methods <ArrowRight size={13} /></Link>}
         >
           <EmptyState
-            icon={Activity}
-            title="No experiment runs recorded"
-            description="The Python CLI supports the baseline backtester, LightGBM classification and expanding-window walk-forward evaluation. Dashboard run history is a later integration."
-            link={{ href: "/experiments", label: "Explore research workflows" }}
+            icon={FlaskConical}
+            title="No experiment history connected"
+            description="Run history, performance charts and diagnostic tables will appear here after the authenticated read-only research API is implemented."
+            link={{ href: "/experiments", label: "Review available methods" }}
           />
         </Panel>
-        <Panel title="Data integrity" subtitle="Dataset controls available in the Python research package">
-          <div className="governance-list">
-            <div className="governance-item">
-              <div className="governance-icon"><CheckCircle2 size={14} /></div>
+
+        <Panel title="Integrity controls" subtitle="Implemented in the Python research package">
+          <div className="integrity-list">
+            <div className="integrity-row">
+              <span className="integrity-icon"><CheckCircle2 size={15} /></span>
               <div>
-                <div className="governance-label">CSV validation</div>
-                <div className="governance-description">Timestamp, duplicate and OHLC checks.</div>
+                <div className="integrity-title">CSV schema validation</div>
+                <p className="integrity-description">Timestamp, duplicate, price-range and OHLC checks.</p>
               </div>
-              <StatusChip tone="success">Available</StatusChip>
+              <StatusChip tone="neutral">CLI available</StatusChip>
             </div>
-            <div className="governance-item">
-              <div className="governance-icon"><GitBranch size={14} /></div>
+            <div className="integrity-row">
+              <span className="integrity-icon"><GitBranch size={15} /></span>
               <div>
-                <div className="governance-label">Provenance manifests</div>
-                <div className="governance-description">SHA-256 checksum and dataset metadata.</div>
+                <div className="integrity-title">Dataset provenance manifests</div>
+                <p className="integrity-description">SHA-256 checksum and retrieval metadata.</p>
               </div>
-              <StatusChip tone="success">Available</StatusChip>
+              <StatusChip tone="neutral">CLI available</StatusChip>
             </div>
-            <div className="governance-item">
-              <div className="governance-icon"><CalendarClock size={14} /></div>
+            <div className="integrity-row">
+              <span className="integrity-icon"><FileCheck2 size={15} /></span>
               <div>
-                <div className="governance-label">Corporate actions</div>
-                <div className="governance-description">Adjustment coverage must be assessed separately.</div>
+                <div className="integrity-title">Corporate-action coverage</div>
+                <p className="integrity-description">Adjustment quality must be assessed independently.</p>
               </div>
-              <StatusChip tone="warning">Not assessed</StatusChip>
+              <StatusChip tone="warning">Review required</StatusChip>
             </div>
           </div>
         </Panel>
       </div>
 
       <footer className="page-footer">
-        <span><strong>Atlas Quant</strong> · Research interface preview</span>
-        <span>Illustrative chart data only · No live feed</span>
+        <span><strong>Atlas Quant</strong> · Quantitative research workspace</span>
+        <span>Illustrative interface only · No live feed or execution service</span>
       </footer>
     </>
   );

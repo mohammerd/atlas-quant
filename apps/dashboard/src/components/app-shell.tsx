@@ -4,11 +4,11 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Activity,
   ChartNoAxesCombined,
   Database,
   FlaskConical,
   LayoutDashboard,
+  LockKeyhole,
   Menu,
   ScrollText,
   ShieldCheck,
@@ -27,7 +27,7 @@ const navigation = [
   {
     label: "Governance",
     items: [
-      { href: "/compliance", label: "Compliance", icon: ShieldCheck },
+      { href: "/compliance", label: "Shariah review", icon: ShieldCheck },
       { href: "/audit", label: "Audit trail", icon: ScrollText }
     ]
   }
@@ -43,18 +43,28 @@ function Sidebar({
   onNavigate: () => void;
 }) {
   return (
-    <aside className={`sidebar${open ? " open" : ""}`} aria-label="Main navigation">
+    <aside className={"sidebar" + (open ? " open" : "")} aria-label="Main navigation">
       <Link href="/" className="brand" onClick={onNavigate}>
-        <span className="brand-mark"><ChartNoAxesCombined size={19} strokeWidth={2.1} /></span>
-        <span>
+        <span className="brand-mark">
+          <ChartNoAxesCombined size={19} strokeWidth={1.9} />
+        </span>
+        <span className="brand-lockup">
           <span className="brand-name">ATLAS</span>
           <span className="brand-subtitle">QUANTITATIVE RESEARCH</span>
         </span>
       </Link>
 
-      <nav aria-label="Primary">
+      <div className="workspace-switcher" aria-label="Current workspace">
+        <span className="workspace-avatar">AQ</span>
+        <span className="workspace-switcher-copy">
+          <span className="workspace-switcher-name">Atlas Quant</span>
+          <span className="workspace-switcher-meta">Private research workspace</span>
+        </span>
+      </div>
+
+      <nav id="atlas-primary-navigation" className="primary-navigation" aria-label="Primary">
         {navigation.map((group) => (
-          <div key={group.label}>
+          <div className="navigation-group" key={group.label}>
             <div className="nav-section">{group.label}</div>
             <div className="nav-list">
               {group.items.map((item) => {
@@ -62,16 +72,16 @@ function Sidebar({
                 const active =
                   item.href === "/"
                     ? pathname === "/"
-                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    : pathname === item.href || pathname.startsWith(item.href + "/");
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
                     onClick={onNavigate}
-                    className={`nav-link${active ? " active" : ""}`}
+                    className={"nav-link" + (active ? " active" : "")}
                     aria-current={active ? "page" : undefined}
                   >
-                    <Icon size={16} strokeWidth={1.8} />
+                    <Icon size={17} strokeWidth={1.8} />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -83,21 +93,21 @@ function Sidebar({
 
       <div className="sidebar-spacer" />
 
-      <div className="execution-card">
+      <section className="execution-card" aria-label="Execution boundary">
         <div className="execution-title">
-          <span className="execution-dot" />
-          Research environment
+          <LockKeyhole size={14} />
+          Research-only access
         </div>
         <p className="execution-copy">
-          Order execution is unavailable. Market data and model output remain research-only.
+          No broker connection, order routing or movement of funds is available in this workspace.
         </p>
-      </div>
+      </section>
 
       <div className="sidebar-footer">
         <div className="avatar" aria-hidden="true">AT</div>
-        <div>
+        <div className="sidebar-user-copy">
           <div className="sidebar-user-name">Atlas workspace</div>
-          <div className="sidebar-user-role">Private research instance</div>
+          <div className="sidebar-user-role">Local research instance</div>
         </div>
       </div>
     </aside>
@@ -107,6 +117,10 @@ function Sidebar({
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const currentPage =
+    navigation.flatMap((group) => group.items).find((item) =>
+      item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/")
+    )?.label ?? "Workspace";
 
   return (
     <div className="app-frame">
@@ -115,13 +129,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         open={menuOpen}
         onNavigate={() => setMenuOpen(false)}
       />
+
       <button
         type="button"
-        className={`mobile-scrim${menuOpen ? " visible" : ""}`}
+        className={"mobile-scrim" + (menuOpen ? " visible" : "")}
         aria-label="Close navigation"
         onClick={() => setMenuOpen(false)}
         tabIndex={menuOpen ? 0 : -1}
       />
+
       <div className="main-column">
         <header className="topbar">
           <div className="topbar-left">
@@ -130,23 +146,24 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="mobile-menu-button"
               aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
               aria-expanded={menuOpen}
+              aria-controls="atlas-primary-navigation"
               onClick={() => setMenuOpen((value) => !value)}
             >
-              {menuOpen ? <X size={17} /> : <Menu size={17} />}
+              {menuOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
-            <span className="breadcrumb">Atlas workspace</span>
+            <span className="breadcrumb">Atlas Quant</span>
             <span className="topbar-divider" />
-            <span className="breadcrumb-current">
-              {pathname === "/" ? "Overview" : pathname.slice(1).replaceAll("-", " ")}
-            </span>
+            <span className="breadcrumb-current">{currentPage}</span>
           </div>
+
           <div className="topbar-right">
             <span className="environment-label">
-              <Activity size={13} strokeWidth={2} />
+              <span className="environment-dot" />
               Local preview
             </span>
           </div>
         </header>
+
         <main className="main-content">{children}</main>
       </div>
     </div>
