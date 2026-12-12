@@ -1,4 +1,4 @@
-import { BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch } from "lucide-react";
+import { ArrowRight, BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch } from "lucide-react";
 import Link from "next/link";
 import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
