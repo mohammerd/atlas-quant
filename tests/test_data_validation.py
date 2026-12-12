@@ -1,11 +1,11 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 
 def bar(**overrides):
     values = dict(instrument_id="TEST", asset_class=AssetClass.EQUITY, venue="TEST",
-                  timestamp=datetime(2026, 1, 5, tzinfo=timezone.utc), timeframe="1d",
+                  timestamp=datetime(2026, 1, 5, tzinfo=UTC), timeframe="1d",
                   open=Decimal("10"), high=Decimal("12"), low=Decimal("9"), close=Decimal("11"),
                   volume=Decimal("100"), volume_unit="shares", currency="USD",
                   volume_type=VolumeType.TRADED, source="test", adjustment="unadjusted")
