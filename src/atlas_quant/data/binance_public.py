@@ -1,7 +1,7 @@
 """Read-only Binance public spot klines; no private or order API."""
 from __future__ import annotations
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -38,7 +38,7 @@ def fetch_binance_spot_bars(
             raise RuntimeError("Malformed Binance kline row")
         bars.append(MarketBar(
             instrument_id=f"{base}/{quote}", asset_class=AssetClass.CRYPTO,
-            venue="BINANCE_SPOT", timestamp=datetime.fromtimestamp(int(row[0]) / 1000, tz=timezone.utc),
+            venue="BINANCE_SPOT", timestamp=datetime.fromtimestamp(int(row[0]) / 1000, tz=UTC),
             timeframe=interval, open=Decimal(str(row[1])), high=Decimal(str(row[2])),
             low=Decimal(str(row[3])), close=Decimal(str(row[4])), volume=Decimal(str(row[5])),
             volume_unit=base, currency=quote, volume_type=VolumeType.TRADED,
