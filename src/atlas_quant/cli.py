@@ -175,7 +175,7 @@ def _manifest_payload(input_path: str) -> dict[str, object]:
     }
 
 
-def _adjustment_notes(bars) -> list[str]:
+def _adjustment_notes(bars: list) -> list[str]:
     notes: list[str] = []
     if bars and bars[0].asset_class is AssetClass.EQUITY:
         policies = {bar.adjustment.casefold() for bar in bars}
@@ -229,6 +229,8 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
     strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
     periods_per_year = args.periods_per_year or (
         365 if bars[0].asset_class is AssetClass.CRYPTO else 252
@@ -257,8 +259,8 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
             "source": bars[0].source,
             "adjustment": bars[0].adjustment,
         },
-        "data_provenance": _manifest_payload(args.input),
-        "data_adjustment_notes": _adjustment_notes(bars),
+        "data_provenance": data_provenance,
+        "data_adjustment_notes": adjustment_notes,
         "assumptions": asdict(config),
         "strategy": {"name": strategy_result.strategy_name, "metrics": asdict(strategy_result.metrics)},
         "buy_and_hold_benchmark": {
@@ -282,6 +284,8 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.lightgbm_experiment import (
         LightGBMExperimentConfig,
@@ -298,8 +302,8 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     result = run_lightgbm_experiment(bars, config)
-    result["data_provenance"] = _manifest_payload(args.input)
-    result["data_adjustment_notes"] = _adjustment_notes(bars)
+    result["data_provenance"] = data_provenance
+    result["data_adjustment_notes"] = adjustment_notes
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
@@ -309,6 +313,8 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input)
+    adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.walk_forward import (
         WalkForwardLightGBMConfig,
@@ -327,8 +333,8 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     result = run_walk_forward_lightgbm_experiment(bars, config)
-    result["data_provenance"] = _manifest_payload(args.input)
-    result["data_adjustment_notes"] = _adjustment_notes(bars)
+    result["data_provenance"] = data_provenance
+    result["data_adjustment_notes"] = adjustment_notes
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
@@ -384,6 +390,7 @@ def main() -> int:
                     "function": "TIME_SERIES_DAILY",
                     "symbol": args.symbol.strip().upper(),
                     "outputsize": args.outputsize,
+                    "datatype": "csv",
                 }
                 corporate_action_coverage = "not_included_unadjusted_ohlcv"
             else:
