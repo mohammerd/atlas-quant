@@ -1,7 +1,7 @@
 """Fail-closed policy checks; this module does not issue fatwas."""
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from atlas_quant.models import AssetClass
 
@@ -80,7 +80,7 @@ def evaluate_trade(
     policy: ShariahPolicy = ShariahPolicy(), *, now: datetime | None = None,
 ) -> ComplianceDecision:
     """Check local policy conditions; a pass is not a religious ruling."""
-    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
 
     def block(code: str, message: str) -> ComplianceDecision:
         return ComplianceDecision(False, code, message, policy.policy_version)
@@ -118,9 +118,9 @@ def evaluate_trade(
         return block("incomplete_review_evidence", "Reviewer, methodology and decision reference are required.")
     if review.reviewed_at.tzinfo is None or review.expires_at.tzinfo is None:
         return block("invalid_review_dates", "Review dates must be timezone-aware.")
-    if review.reviewed_at.astimezone(timezone.utc) > now_utc:
+    if review.reviewed_at.astimezone(UTC) > now_utc:
         return block("future_review_date", "The review cannot be dated in the future.")
-    if review.expires_at.astimezone(timezone.utc) <= now_utc:
+    if review.expires_at.astimezone(UTC) <= now_utc:
         return block("expired_shariah_review", "The Shariah review has expired.")
 
     if proposal.asset_class is AssetClass.FX:
