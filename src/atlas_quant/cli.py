@@ -1,41 +1,118 @@
-"""Command-line interface for Project Atlas Phase 1."""
+"""Command-line interface for Project Atlas research workflows."""
 from __future__ import annotations
+
 import argparse
+import json
 import os
 import sys
+from dataclasses import asdict, replace
+
 from atlas_quant.data.alpha_vantage import fetch_alpha_vantage_equity_daily, fetch_alpha_vantage_fx_daily
 from atlas_quant.data.binance_public import fetch_binance_spot_bars
 from atlas_quant.data.csv_provider import read_bars, write_bars
 from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
+from atlas_quant.models import AssetClass
+from atlas_quant.research.backtest import BacktestConfig, run_backtest
+from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atlas", description="Project Atlas research CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="Run local research-only compliance demo")
-    data = sub.add_parser("data", help="Market data utilities")
+
+    data = sub.add_parser("data", help="Market-data utilities")
     commands = data.add_subparsers(dest="data_command", required=True)
     for name, help_text in (("validate", "Validate canonical OHLC CSV"), ("report", "Summarize coverage")):
         cmd = commands.add_parser(name, help=help_text)
         cmd.add_argument("--input", required=True)
+
     binance = commands.add_parser("fetch-binance", help="Fetch public Binance spot candles")
     binance.add_argument("--symbol", required=True)
     binance.add_argument("--quote", default="USDT")
     binance.add_argument("--interval", default="1d")
     binance.add_argument("--limit", type=int, default=100)
     binance.add_argument("--output", required=True)
+
     equity = commands.add_parser("fetch-av-equity", help="Fetch Alpha Vantage daily equity data")
     equity.add_argument("--symbol", required=True)
     equity.add_argument("--currency", required=True)
     equity.add_argument("--outputsize", choices=["compact", "full"], default="compact")
     equity.add_argument("--output", required=True)
+
     fx = commands.add_parser("fetch-av-fx", help="Fetch Alpha Vantage daily FX data")
     fx.add_argument("--base", required=True)
     fx.add_argument("--quote", required=True)
     fx.add_argument("--outputsize", choices=["compact", "full"], default="compact")
     fx.add_argument("--output", required=True)
+
+    research = sub.add_parser("research", help="Quantitative research utilities")
+    research_commands = research.add_subparsers(dest="research_command", required=True)
+    backtest = research_commands.add_parser("backtest", help="Run long-only baseline vs buy-and-hold")
+    backtest.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    backtest.add_argument("--fast-window", type=int, default=20)
+    backtest.add_argument("--slow-window", type=int, default=50)
+    backtest.add_argument("--fee-bps", type=float, default=5.0)
+    backtest.add_argument("--slippage-bps", type=float, default=5.0)
+    backtest.add_argument(
+        "--periods-per-year", type=int, default=None,
+        help="Override annualization periods (defaults to 365 for crypto, 252 otherwise)",
+    )
     return parser
+
+
+def _run_research_backtest(args: argparse.Namespace) -> int:
+    bars = read_bars(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
+    periods_per_year = args.periods_per_year or (
+        365 if bars[0].asset_class is AssetClass.CRYPTO else 252
+    )
+    config = BacktestConfig(
+        fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps,
+        periods_per_year=periods_per_year,
+    )
+    strategy_result = run_backtest(bars, strategy, config)
+    benchmark_result = run_backtest(
+        bars, BuyAndHold(), replace(config, initial_position=1.0)
+    )
+    payload = {
+        "research_only": True,
+        "notice": (
+            "Historical simulation only; not a forecast, recommendation, Shariah ruling, "
+            "or live execution. Cost assumptions are configurable estimates."
+        ),
+        "data": {
+            "instrument_id": bars[0].instrument_id,
+            "asset_class": bars[0].asset_class.value,
+            "venue": bars[0].venue,
+            "timeframe": bars[0].timeframe,
+            "observations": len(bars),
+            "source": bars[0].source,
+            "adjustment": bars[0].adjustment,
+        },
+        "assumptions": asdict(config),
+        "strategy": {"name": strategy_result.strategy_name, "metrics": asdict(strategy_result.metrics)},
+        "buy_and_hold_benchmark": {
+            "name": benchmark_result.strategy_name,
+            "metrics": asdict(benchmark_result.metrics),
+        },
+        "execution_model": strategy_result.execution_model,
+    }
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    if len(bars) < args.slow_window:
+        print(
+            f"WARNING: dataset has {len(bars)} bars, fewer than slow_window={args.slow_window}; "
+            "the moving-average strategy may remain in cash throughout.",
+            file=sys.stderr,
+        )
+    return 0
+
 
 def main() -> int:
     parser = _build_parser()
@@ -44,17 +121,25 @@ def main() -> int:
         print(run_demo())
         return 0
     try:
+        if args.command == "research":
+            return _run_research_backtest(args)
         if args.data_command == "fetch-binance":
-            bars = fetch_binance_spot_bars(args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit)
+            bars = fetch_binance_spot_bars(
+                args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit
+            )
             write_bars(args.output, bars)
             print(f"Fetched {len(bars)} public Binance spot bars into {args.output}")
             return 0
         if args.data_command in {"fetch-av-equity", "fetch-av-fx"}:
             key = os.environ.get("ALPHAVANTAGE_API_KEY", "")
             if args.data_command == "fetch-av-equity":
-                bars = fetch_alpha_vantage_equity_daily(args.symbol, currency=args.currency, api_key=key, outputsize=args.outputsize)
+                bars = fetch_alpha_vantage_equity_daily(
+                    args.symbol, currency=args.currency, api_key=key, outputsize=args.outputsize
+                )
             else:
-                bars = fetch_alpha_vantage_fx_daily(args.base, args.quote, api_key=key, outputsize=args.outputsize)
+                bars = fetch_alpha_vantage_fx_daily(
+                    args.base, args.quote, api_key=key, outputsize=args.outputsize
+                )
             write_bars(args.output, bars)
             print(f"Fetched {len(bars)} Alpha Vantage bars into {args.output}")
             return 0
@@ -69,8 +154,9 @@ def main() -> int:
             print(f"{issue.code}{row}: {issue.message}")
         return 0 if report.is_valid else 1
     except (OSError, ValueError, RuntimeError) as exc:
-        print(f"DATA ERROR: {exc}", file=sys.stderr)
+        print(f"ATLAS ERROR: {exc}", file=sys.stderr)
         return 2
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

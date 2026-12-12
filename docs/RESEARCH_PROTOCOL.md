@@ -1,0 +1,33 @@
+# Atlas quantitative research protocol — v0.1
+
+## Purpose
+Establish whether a strategy contains a reproducible statistical edge after realistic estimated costs. A backtest is a research result, not a forecast, investment recommendation, or evidence of Shariah permissibility.
+
+## Execution contract
+- Strategy signals are calculated after each bar using only the historical prefix available at that timestamp.
+- A signal formed at close t is applied at the next bar close, t+1.
+- The return from close t to close t+1 is earned using the position held immediately after close t.
+- Initial positions, turnover, fees and slippage are explicit configuration inputs.
+- The prototype supports long/cash target weights only, in [0, 1]. No shorts, leverage, borrowing, margin or derivatives.
+- The prototype is a daily-bar approximation, not a market-impact model or broker fill simulator. It does not model intraday execution, queue position, partial fills, taxes, custody, FX conversion or corporate actions.
+
+## Required research controls
+1. Validate the dataset; use one instrument, venue, timeframe and currency per run.
+2. Preserve provider, retrieval date, raw/adjusted status and license/entitlement notes.
+3. Use chronological splits. Never random-shuffle time-series observations.
+4. Use walk-forward validation and keep a final holdout period untouched until strategy selection is complete.
+5. Calculate features from information available at the decision timestamp; shift labels and positions correctly.
+6. Include plausible fees and slippage, then stress-test higher costs.
+7. Compare with buy-and-hold and cash/no-position baselines.
+8. Report total and annualized return, volatility, zero-hurdle Sharpe-like ratio, drawdown, turnover, exposure, rebalance count and costs.
+9. Record dataset version, code commit, parameters, random seeds and evaluation window.
+10. Report negative results, failed experiments and uncertainty; avoid selecting the best run from a large search without multiple-testing controls.
+
+## Metric interpretation
+- The zero-hurdle Sharpe-like statistic uses a zero arithmetic hurdle. It does not assume an interest-bearing risk-free rate and should not be described as a financing return.
+- Annualization periods must match the instrument's actual calendar/trading schedule (e.g. 252 for typical equity/FX sessions; crypto spot often uses 365 daily periods). Atlas CLI defaults to 252 for equity/FX and 365 for crypto daily bars, but the caller must verify the chosen calendar.
+- Fee/slippage defaults are illustrative placeholders. Replace them with venue/broker-specific estimates and stress-test them before drawing conclusions.
+- A high backtest return is not proof of future profitability. Out-of-sample and paper-trading evidence are required.
+
+## Shariah boundary
+Backtesting market data does not make an instrument tradable or halal. FX and crypto transaction authorization remain disabled in Atlas's draft policy. Equity eligibility requires adviser-approved methodology and instrument-specific evidence. The backtest engine does not bypass or replace the separate Shariah governance gate.
