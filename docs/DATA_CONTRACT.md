@@ -17,6 +17,10 @@ Each observation represents one instrument, venue, timeframe and interval label.
 | source | Provider and/or immutable source identifier |
 | adjustment | unadjusted or split_adjusted, etc. |
 
+## Dataset-level provenance
+
+Each fetched CSV has a companion `.csv.manifest.json` sidecar. It records the CSV SHA-256, row count, instrument identity, UTC time range, provider, base endpoint, non-secret request parameters, retrieval timestamp, adjustment label, corporate-action coverage and data-rights status. See [DATASET_MANIFESTS.md](DATASET_MANIFESTS.md). A manifest checksum detects later CSV changes; it does not authenticate the provider or prove legal rights.
+
 ## Invariants
 - low <= min(open, close)
 - high >= max(open, close)
