@@ -33,6 +33,17 @@ Establish whether a strategy contains a reproducible statistical edge after real
 - Do not infer investment returns, trade profitability or Shariah status from classification metrics or feature importance.
 - Synthetic fixtures are for software testing only. They are not evidence of predictive skill and must never be used to claim an edge.
 
+## Expanding-window walk-forward evaluation
+
+- Use the same chronological feature and label contract as the single-split experiment. Never shuffle observations.
+- Start with an initial training window, a later validation window, and a still later test window. Expand training as time advances while keeping validation and test window lengths fixed.
+- Purge training labels that reach or cross the validation boundary and validation labels that reach or cross the test boundary.
+- Keep test windows consecutive and non-overlapping. Purge test labels that reach the next test window so multi-bar label horizons cannot overlap adjacent out-of-sample evaluation periods.
+- Fit each fold independently. Select boosting iterations using only that fold's validation data; do not inspect its test data before prediction.
+- Report pooled out-of-sample metrics as well as per-fold metrics and dispersion. Compare against a baseline estimated from that fold's training labels.
+- Walk-forward test periods can later become historical training/validation data in subsequent folds. Do not repeatedly tune against the same folds and describe them as independent confirmation; keep a separate final locked holdout for the final model assessment.
+- The walk-forward classifier remains a research diagnostic. It does not estimate investable returns, model execution costs, construct a portfolio, or bypass Shariah review.
+
 ## Metric interpretation
 - The zero-hurdle Sharpe-like statistic uses a zero arithmetic hurdle. It does not assume an interest-bearing risk-free rate and should not be described as a financing return.
 - Annualization periods must match the instrument's actual calendar/trading schedule (e.g. 252 for typical equity/FX sessions; crypto spot often uses 365 daily periods). Atlas CLI defaults to 252 for equity/FX and 365 for crypto daily bars, but the caller must verify the chosen calendar.
