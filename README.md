@@ -91,6 +91,20 @@ atlas data fetch-av-fx --base EUR --quote USD --output datasets/raw/eurusd.csv
 
 Binance uses public spot klines only. Alpha Vantage requires an API key. Check current quotas, availability, licensing and commercial-use terms. The Alpha Vantage equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
 
+## Atlas research dashboard
+
+The responsive research interface is under `apps/dashboard`. It uses Next.js App Router, React, TypeScript, Tailwind CSS, shadcn/ui-compatible local components, Lucide icons and TradingView Lightweight Charts.
+
+Run it locally:
+
+```bash
+cd apps/dashboard
+npm install
+npm run dev
+```
+
+This is an interface preview only. Its chart is labelled synthetic; no live feed, Python API, authentication, broker account or order execution is connected. The dashboard reports current CLI capabilities and governance boundaries without inventing live metrics. See [docs/DASHBOARD_ARCHITECTURE.md](docs/DASHBOARD_ARCHITECTURE.md).
+
 ## Dataset provenance and corporate actions
 
 Provider download commands also create a `.csv.manifest.json` sidecar with a SHA-256 checksum, retrieval metadata, non-secret request parameters, adjustment label and corporate-action coverage. Verify the snapshot before research:
