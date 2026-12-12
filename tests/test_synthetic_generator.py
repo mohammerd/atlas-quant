@@ -1,4 +1,4 @@
-from scripts.generate_synthetic_dataset import generate_bars
+from atlas_quant.data.synthetic import generate_bars
 from atlas_quant.data.validation import validate_bars
 
 
