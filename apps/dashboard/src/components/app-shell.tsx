@@ -62,7 +62,7 @@ function Sidebar({
         </span>
       </div>
 
-      <nav className="primary-navigation" aria-label="Primary">
+      <nav id="atlas-primary-navigation" className="primary-navigation" aria-label="Primary">
         {navigation.map((group) => (
           <div className="navigation-group" key={group.label}>
             <div className="nav-section">{group.label}</div>
