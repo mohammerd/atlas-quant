@@ -17,4 +17,6 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Verify quotas, entitlements, regional access, terms and commercial-use rights.
 - Reference: https://www.alphavantage.co/documentation/
 
-Preserve source files where permitted; record retrieval time, symbol, function, interval, parameters, source and adjustment mode. Do not redistribute provider data without a licence review.
+Provider fetch commands create a `.csv.manifest.json` sidecar with a SHA-256 checksum, UTC retrieval timestamp, endpoint, non-secret request parameters and adjustment/corporate-action metadata. The manifest defaults data rights to `unverified`; an accessible public endpoint does not grant redistribution or commercial-use rights. See [DATASET_MANIFESTS.md](DATASET_MANIFESTS.md).
+
+The Alpha Vantage equity adapter currently uses raw, unadjusted daily OHLCV. Split and dividend adjustments are not included. Do not use this series for equity total-return or portfolio-performance conclusions across corporate actions. Review the provider's current adjusted-data offering and licensing before adopting another endpoint.
