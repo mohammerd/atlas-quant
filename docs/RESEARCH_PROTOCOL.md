@@ -23,6 +23,16 @@ Establish whether a strategy contains a reproducible statistical edge after real
 9. Record dataset version, code commit, parameters, random seeds and evaluation window.
 10. Report negative results, failed experiments and uncertainty; avoid selecting the best run from a large search without multiple-testing controls.
 
+## Predictive modelling protocol
+- Define targets explicitly. The first classifier predicts whether the next bar's close is above the decision bar's close; it does not predict a tradable return or issue a transaction instruction.
+- Construct features from bars available at the feature timestamp only. Store each label's ending timestamp separately.
+- Use chronological train/validation/test partitions. Purge training labels that reach or cross the validation boundary, and validation labels that reach or cross the test boundary.
+- Fit model parameters and select iterations using training and validation data only. Evaluate once on the untouched final test partition.
+- Compare against a training-period majority-class probability baseline. Report log loss, Brier score, accuracy and class/prediction rates; do not report only accuracy.
+- Fix random seeds and use deterministic CPU settings where supported. Record model/library version, data source, adjustment policy, period, parameters and code commit.
+- Do not infer investment returns, trade profitability or Shariah status from classification metrics or feature importance.
+- Synthetic fixtures are for software testing only. They are not evidence of predictive skill and must never be used to claim an edge.
+
 ## Metric interpretation
 - The zero-hurdle Sharpe-like statistic uses a zero arithmetic hurdle. It does not assume an interest-bearing risk-free rate and should not be described as a financing return.
 - Annualization periods must match the instrument's actual calendar/trading schedule (e.g. 252 for typical equity/FX sessions; crypto spot often uses 365 daily periods). Atlas CLI defaults to 252 for equity/FX and 365 for crypto daily bars, but the caller must verify the chosen calendar.

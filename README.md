@@ -6,16 +6,18 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
 
-## Phase 1 and Research v0.2 scope
+## Phase 1 and Research v0.3 scope
 
 - Compare equities, spot FX and crypto research data through one canonical daily-bar schema.
+- Build point-in-time features and next-period labels with separate label-end timestamps.
+- Train an optional LightGBM classifier with chronological validation/test partitions and boundary purging.
 - Import local CSVs and fetch read-only public/market-data endpoints.
 - Preserve provider provenance and distinguish traded volume from FX volume unavailability.
 - Validate timestamps, duplicates, OHLC ranges and non-negative volume.
 - Provide a long-only/cash baseline backtester with a one-bar execution delay.
 - Charge configurable fees and slippage; compare a moving-average trend baseline with buy-and-hold.
 - Keep crypto and FX disabled for transaction authorization by default.
-- No live execution, broker credentials or model fine-tuning in this milestone.
+- No live execution, broker credentials or LLM/foundation-model fine-tuning in this milestone.
 
 ## Quick start
 
@@ -43,6 +45,27 @@ atlas research backtest --input datasets/synthetic_equity.csv --fast-window 20 -
 Synthetic data is not historical data and must not be used to claim a strategy has an edge. For actual research, use licensed historical data from a provider and retain the adjustment policy, source, retrieval timestamp and entitlement notes.
 
 The backtester computes each signal using only the history available at that close and applies it at the next bar close. It defaults to 252 annualization periods for equity/FX and 365 for crypto daily bars; override this when your bar calendar requires it. It supports long/cash positions only. Costs are configurable estimates, not executable quotes. Metrics include total/annualized return, annualized volatility, a zero-hurdle Sharpe-like ratio, maximum drawdown, turnover, average exposure and transaction costs. See docs/RESEARCH_PROTOCOL.md for limitations and required validation.
+
+## Run the predictive research experiment
+
+Install the optional LightGBM research dependency:
+
+```bash
+python -m pip install -e ".[dev,research]"
+```
+
+Then run the next-period direction experiment on one instrument's canonical OHLC CSV:
+
+```bash
+atlas research train-lightgbm \
+  --input datasets/your-instrument.csv \
+  --lookback 20 \
+  --horizon 1 \
+  --train-ratio 0.60 \
+  --validation-ratio 0.20
+```
+
+The model predicts whether the next bar closes above the decision bar's close. The pipeline computes features through the decision bar only, keeps labels separate, purges boundary-overlapping labels, chooses model iterations on validation data and reports metrics once on the final chronological test partition. It compares with a majority-class baseline. This is not a trading signal, expected return or evidence of profitability. Use real, properly licensed and correctly adjusted data; synthetic fixtures are for software tests only. See docs/RESEARCH_PROTOCOL.md.
 
 ## Optional read-only data connectors
 
