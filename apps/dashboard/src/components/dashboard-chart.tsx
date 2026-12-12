@@ -41,8 +41,8 @@ export function DashboardChart() {
     if (!container) return;
 
     const chart = createChart(container, {
-      width: container.clientWidth,
-      height: 285,
+      width: Math.max(300, container.clientWidth),
+      height: Math.max(200, container.clientHeight),
       layout: {
         background: { type: ColorType.Solid, color: "#ffffff" },
         textColor: "#8795a3",
@@ -81,7 +81,12 @@ export function DashboardChart() {
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) chart.applyOptions({ width: Math.max(300, Math.floor(entry.contentRect.width)) });
+      if (entry) {
+        chart.applyOptions({
+          width: Math.max(300, Math.floor(entry.contentRect.width)),
+          height: Math.max(200, Math.floor(entry.contentRect.height))
+        });
+      }
     });
     observer.observe(container);
 
