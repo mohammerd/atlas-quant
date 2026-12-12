@@ -116,7 +116,7 @@ def split_walk_forward(
         raise ValueError("validation_ratio must be between 0.05 and 0.25")
     if not 0.05 <= test_ratio <= 0.25:
         raise ValueError("test_ratio must be between 0.05 and 0.25")
-    if initial_train_ratio + validation_ratio + test_ratio >= 1.0:
+    if initial_train_ratio + validation_ratio + test_ratio >= 1.0 - 1e-12:
         raise ValueError("initial train, validation and test ratios must sum to less than 1")
     if len(samples) < 60:
         raise ValueError("at least 60 labelled samples are required for walk-forward evaluation")
