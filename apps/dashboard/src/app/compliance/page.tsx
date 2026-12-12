@@ -46,7 +46,7 @@ export default function CompliancePage() {
 
       <div className="callout" style={{ marginBottom: 18 }}>
         <AlertTriangle size={16} />
-        Atlas's software checks are engineering controls only. They are not a fatwa, do not determine whether an asset is halal, and do not replace a qualified Shariah adviser.
+        The software checks in Atlas are engineering controls only. They are not a fatwa, do not determine whether an asset is halal, and do not replace a qualified Shariah adviser.
       </div>
 
       <div className="overview-grid">
@@ -98,7 +98,7 @@ export default function CompliancePage() {
           </Panel>
           <Panel title="Important distinction" subtitle="What a policy pass means">
             <p className="info-card-copy" style={{ marginTop: 0 }}>
-              A local policy pass means only that the configured software checks passed for the supplied proposal and review record. The system does not authenticate a scholar's signature, independently verify an issuer's financial statements, or issue religious rulings.
+              A local policy pass means only that the configured software checks passed for the supplied proposal and review record. The system does not authenticate a scholar&apos;s signature, independently verify an issuer&apos;s financial statements, or issue religious rulings.
             </p>
           </Panel>
         </div>
