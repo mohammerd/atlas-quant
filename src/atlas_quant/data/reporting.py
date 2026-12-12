@@ -1,7 +1,7 @@
 """Deterministic market-data coverage summaries."""
 from __future__ import annotations
 from collections import defaultdict
-from datetime import timezone
+from datetime import UTC
 from atlas_quant.models import MarketBar
 
 def build_market_report(bars: list[MarketBar]) -> str:
@@ -17,7 +17,7 @@ def build_market_report(bars: list[MarketBar]) -> str:
     ]
     for asset_class in sorted(grouped):
         group = grouped[asset_class]
-        stamps = [bar.timestamp.astimezone(timezone.utc) for bar in group]
+        stamps = [bar.timestamp.astimezone(UTC) for bar in group]
         lines.extend([
             f"{asset_class.upper()}: {len(group)} observations",
             f"  instruments: {', '.join(sorted({b.instrument_id for b in group}))}",
