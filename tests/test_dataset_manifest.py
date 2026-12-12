@@ -85,8 +85,8 @@ def test_manifest_detects_csv_changes_after_creation(tmp_path):
 def test_manifest_rejects_mixed_instruments(tmp_path):
     csv_path = tmp_path / "mixed.csv"
     bars = make_bars()
-    write_bars(csv_path, bars)
     mixed = [*bars[:-1], replace(bars[-1], instrument_id="OTHER-EQUITY")]
+    write_bars(csv_path, mixed)
 
     with pytest.raises(ValueError, match="one instrument_id"):
         create_dataset_manifest(
