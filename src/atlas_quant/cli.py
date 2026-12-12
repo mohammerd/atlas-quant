@@ -79,7 +79,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--corporate-action-coverage", default="not_assessed",
         help="Describe known corporate-action coverage; defaults to not_assessed",
     )
-    create_manifest.add_argument("--output", help="Optional manifest path override")
 
     verify_manifest = commands.add_parser(
         "verify-manifest", help="Verify the CSV against its provenance sidecar checksum"
@@ -185,6 +184,8 @@ def _adjustment_notes(bars: Sequence[MarketBar]) -> list[str]:
                 "Equity OHLC is unadjusted; splits and cash distributions may distort "
                 "historical price/return analysis."
             )
+        elif len(policies) > 1:
+            notes.append("Equity bars contain mixed adjustment policies.")
         elif any("unknown" in policy for policy in policies):
             notes.append("Equity corporate-action adjustment status is unknown.")
     return notes
@@ -203,7 +204,6 @@ def _run_create_manifest(args: argparse.Namespace) -> int:
         retrieved_at=_parse_optional_timestamp(args.retrieved_at),
         request_parameters=_parse_request_parameters(args.request_parameter),
         corporate_action_coverage=args.corporate_action_coverage,
-        manifest_path=args.output,
     )
     print(json.dumps(asdict(manifest), indent=2, allow_nan=False))
     return 0
