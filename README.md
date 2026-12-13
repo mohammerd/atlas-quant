@@ -84,12 +84,17 @@ Do not repeatedly tune parameters against the same walk-forward periods and then
 
 ```bash
 atlas data fetch-binance --symbol BTCUSDT --quote USDT --interval 1d --limit 100 --output datasets/raw/btcusdt.csv
+
+# Optional: use CCXT for other supported spot exchanges.
+python -m pip install -e ".[crypto]"
+atlas data fetch-ccxt --exchange kraken --symbol BTC/USD --timeframe 1d --limit 100 --output datasets/raw/btcusd-kraken.csv
+
 export ALPHAVANTAGE_API_KEY="your-key"
 atlas data fetch-av-equity --symbol SPY --currency USD --output datasets/raw/spy.csv
 atlas data fetch-av-fx --base EUR --quote USD --output datasets/raw/eurusd.csv
 ```
 
-Binance uses public spot klines only. Alpha Vantage requires an API key. Check current quotas, availability, licensing and commercial-use terms. The Alpha Vantage equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
+Binance uses public spot klines only. CCXT is an optional MIT-licensed dependency for public spot OHLCV across supported exchanges; Atlas requires native OHLCV support and rejects derivative markets and emulated candles. The adapter accepts no credentials and does not call private account or order methods. Exchange-specific market availability, quotas, incomplete latest candles, data rights and commercial-use terms still require review. Alpha Vantage requires an API key. Its equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
 
 ## Atlas research dashboard
 
