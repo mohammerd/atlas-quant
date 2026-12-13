@@ -44,7 +44,7 @@ When the Next.js dashboard is started in development mode on localhost, the Expe
 - `GET /api/experiments` for up to the latest 100 run summaries.
 - `GET /api/experiments/{run_id}` for one selected full run artefact.
 
-Both endpoints are disabled unless `NODE_ENV=development` and the request host and any supplied origin are loopback hosts. Run artefacts are size-limited when read by the dashboard. Set `ATLAS_RUNS_DIR` to override the default `.atlas/runs` location (absolute or relative to the dashboard process working directory).
+Both endpoints are disabled unless `NODE_ENV=development`. The supported `npm run dev` script binds Next.js to `127.0.0.1`, so remote machines cannot connect to the run API. The request host and any supplied origin are also checked as defense in depth; those headers are not treated as proof of a local network peer. Do not override the development host to `0.0.0.0` or another network interface. Run artefacts are size-limited when read by the dashboard. Set `ATLAS_RUNS_DIR` to override the default `.atlas/runs` location (absolute or relative to the dashboard process working directory).
 
 These routes are a local developer integration, not a production API. They have no user authentication, role-based authorization or shared persistence. Do not deploy them to expose private research. Before a remote dashboard can read run records, add authenticated read-only endpoints, researcher/reviewer authorization, audit logging, data-entitlement controls, retention and backup.
 
