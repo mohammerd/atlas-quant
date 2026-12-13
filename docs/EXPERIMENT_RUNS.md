@@ -32,6 +32,7 @@ Each `atlas.experiment-run.v1` record contains:
 - Dataset manifest status, manifest checksum/provider where available, and recorded data-rights status.
 - Research configuration or backtest cost assumptions.
 - Summary metrics for the run and the complete JSON research report returned by the Python research workflow.
+- For backtests, deterministic display samples of the strategy and buy-and-hold equity curves, including drawdown at each sampled point; up to 1,500 points per series with both endpoints preserved.
 - Code revision only when `ATLAS_CODE_REVISION` or the CI-provided `GITHUB_SHA` environment variable is set.
 
 The artefact does not embed the source CSV observations, local absolute dataset path, provider endpoint, provider request parameters or credentials. A stored dataset checksum allows later comparison with a CSV snapshot; it does not authenticate the data provider, establish market-data rights, or prove that the underlying market data is correct.
@@ -52,4 +53,4 @@ These routes are a local developer integration, not a production API. They have 
 
 Backtest results are historical simulations with the execution timing and cost assumptions stored in the record. Classification accuracy, log loss and Brier score are model-evaluation metrics, not expected returns. Walk-forward folds are chronological diagnostics and do not replace a separately locked final holdout.
 
-A run is not an investment recommendation, a live trading signal, a Shariah ruling or evidence of profitability. A manifest checksum match is not proof of market-data validity, licence rights or instrument permissibility.
+Backtest headline metrics are computed from the full equity curves. The dashboard charts use a deterministic, evenly spaced sample of up to 1,500 points per series to bound local artefact size; drawdown values at those points are calculated against the full-history high-water mark. A run is not an investment recommendation, a live trading signal, a Shariah ruling or evidence of profitability. A manifest checksum match is not proof of market-data validity, licence rights or instrument permissibility.
