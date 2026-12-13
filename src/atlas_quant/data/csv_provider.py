@@ -40,6 +40,18 @@ def read_bars(path: str | Path) -> list[MarketBar]:
             raise ValueError(f"CSV missing columns: {', '.join(sorted(missing))}")
         bars = []
         for row_number, row in enumerate(reader, start=2):
+            if row.get(None) is not None:
+                raise ValueError(f"row {row_number}: contains unexpected extra CSV fields")
+            missing_values = [
+                column
+                for column in REQUIRED_COLUMNS
+                if not isinstance(row.get(column), str) or not row[column].strip()
+            ]
+            if missing_values:
+                raise ValueError(
+                    f"row {row_number}: missing or empty values for columns: "
+                    f"{', '.join(sorted(missing_values))}"
+                )
             bars.append(MarketBar(
                 instrument_id=row["instrument_id"].strip(),
                 asset_class=AssetClass(row["asset_class"].strip().lower()),
