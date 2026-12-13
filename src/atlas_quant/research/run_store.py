@@ -263,7 +263,7 @@ def persist_portfolio_experiment_run(
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
-        encoded = json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\\n"
+        encoded = json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n"
         temporary.write_text(encoded, encoding="utf-8")
         temporary.replace(destination)
     except (OSError, TypeError, ValueError):
