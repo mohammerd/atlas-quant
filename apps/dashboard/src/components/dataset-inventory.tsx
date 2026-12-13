@@ -84,12 +84,12 @@ function ValidationLabel({ status }: { status: ValidationStatus }) {
 
 function ManifestLabel({ status }: { status: ManifestStatus }) {
   if (status === "verified") {
-    return <StatusChip tone="success"><FileCheck2 size={12} /> Verified</StatusChip>;
+    return <StatusChip tone="success"><FileCheck2 size={12} /> Checksum match</StatusChip>;
   }
   if (status === "invalid") {
     return <StatusChip tone="danger"><ShieldAlert size={12} /> Verification failed</StatusChip>;
   }
-  return <StatusChip tone="warning">Missing</StatusChip>;
+  return <StatusChip tone="warning">No manifest</StatusChip>;
 }
 
 export function DatasetInventory({ localMode }: { localMode: boolean }) {
@@ -243,12 +243,12 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
               <small>{inventory.summary.invalid} need attention</small>
             </div>
             <div className="inventory-summary-item">
-              <span>Manifest verified</span>
+              <span>Manifest checksum match</span>
               <strong>{inventory.summary.manifest_verified}</strong>
               <small>{inventory.summary.manifest_missing + inventory.summary.manifest_invalid} missing or invalid</small>
             </div>
             <div className="inventory-summary-item">
-              <span>Data rights</span>
+              <span>Rights unverified</span>
               <strong>{inventory.summary.data_rights_unverified}</strong>
               <small>Remain unverified</small>
             </div>
@@ -338,9 +338,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                       <td><ValidationLabel status={dataset.validation_status} /></td>
                       <td><ManifestLabel status={dataset.manifest_status} /></td>
                       <td>
-                        <StatusChip tone={dataset.data_rights_status === "verified" ? "success" : "warning"}>
-                          {dataset.data_rights_status}
-                        </StatusChip>
+                        <StatusChip tone="warning">{dataset.data_rights_status}</StatusChip>
                       </td>
                     </tr>
                   ))}
