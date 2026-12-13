@@ -19,6 +19,7 @@ from atlas_quant.data.binance_public import (
     fetch_binance_spot_bars,
 )
 from atlas_quant.data.csv_provider import read_bars, write_bars
+from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_inventory
 from atlas_quant.data.dataset_manifest import (
     create_dataset_manifest,
     default_manifest_path,
@@ -84,6 +85,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify-manifest", help="Verify the CSV against its provenance sidecar checksum"
     )
     verify_manifest.add_argument("--input", required=True)
+
+    inventory = commands.add_parser(
+        "inventory", help="Build a metadata-only inventory of local canonical CSV datasets"
+    )
+    inventory.add_argument("--root", default="datasets", help="Directory to scan recursively")
+    inventory.add_argument(
+        "--output", default=".atlas/dataset-inventory.json", help="JSON inventory output path"
+    )
+    inventory.add_argument("--max-files", type=int, default=1000)
 
     research = sub.add_parser("research", help="Quantitative research utilities")
     research_commands = research.add_subparsers(dest="research_command", required=True)
@@ -357,6 +367,16 @@ def main() -> int:
             return _run_create_manifest(args)
         if args.data_command == "verify-manifest":
             return _run_verify_manifest(args)
+        if args.data_command == "inventory":
+            inventory_payload = build_dataset_inventory(args.root, max_files=args.max_files)
+            destination = write_dataset_inventory(inventory_payload, args.output)
+            print(json.dumps({
+                "output": destination.as_posix(),
+                "dataset_count": inventory_payload["dataset_count"],
+                "summary": inventory_payload["summary"],
+                "truncated": inventory_payload["truncated"],
+            }, indent=2, allow_nan=False))
+            return 0
         if args.data_command == "fetch-binance":
             bars = fetch_binance_spot_bars(
                 args.symbol, quote_asset=args.quote, interval=args.interval, limit=args.limit
