@@ -14,7 +14,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from atlas_quant.compliance.policy import Side, TradeProposal
+from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
 from atlas_quant.models import AssetClass
 
 
@@ -99,6 +99,8 @@ class OrderIntent:
             raise TypeError("proposal.asset_class must be an AssetClass")
         if not isinstance(self.proposal.side, Side):
             raise TypeError("proposal.side must be a Side")
+        if not isinstance(self.proposal.transaction_kind, TransactionKind):
+            raise TypeError("proposal.transaction_kind must be a TransactionKind")
         _require_decimal(self.quantity, "quantity", allow_zero=False)
         _require_currency(self.quote_currency, "quote_currency")
         object.__setattr__(
@@ -172,6 +174,8 @@ class PaperOrder:
             if self.rejection_code is not None:
                 raise ValueError("a filled order cannot have a rejection_code")
         elif self.status is PaperOrderStatus.CANCELLED:
+            if self.filled_quantity == self.intent.quantity:
+                raise ValueError("a fully filled order cannot have cancelled status")
             if self.filled_quantity == 0 and self.average_fill_price is not None:
                 raise ValueError("an unfilled cancelled order cannot have an average_fill_price")
             if self.filled_quantity > 0 and self.average_fill_price is None:
