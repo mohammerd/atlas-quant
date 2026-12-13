@@ -18,6 +18,7 @@ from atlas_quant.data.binance_public import (
     BASE_URL as BINANCE_PUBLIC_BASE_URL,
     fetch_binance_spot_bars,
 )
+from atlas_quant.data.ccxt_public import fetch_ccxt_spot_bars
 from atlas_quant.data.csv_provider import read_bars, read_bars_with_checksum, write_bars
 from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_inventory
 from atlas_quant.data.dataset_manifest import (
@@ -51,6 +52,16 @@ def _build_parser() -> argparse.ArgumentParser:
     binance.add_argument("--interval", default="1d")
     binance.add_argument("--limit", type=int, default=100)
     binance.add_argument("--output", required=True)
+
+    ccxt_data = commands.add_parser(
+        "fetch-ccxt", help="Fetch public OHLCV from a CCXT spot market"
+    )
+    ccxt_data.add_argument("--exchange", required=True, help="CCXT exchange id, e.g. kraken")
+    ccxt_data.add_argument("--symbol", required=True, help="CCXT unified spot symbol, e.g. BTC/USD")
+    ccxt_data.add_argument("--timeframe", default="1d")
+    ccxt_data.add_argument("--limit", type=int, default=100)
+    ccxt_data.add_argument("--timeout", type=float, default=20.0)
+    ccxt_data.add_argument("--output", required=True)
 
     equity = commands.add_parser("fetch-av-equity", help="Fetch Alpha Vantage daily equity data")
     equity.add_argument("--symbol", required=True)
@@ -478,6 +489,40 @@ def main() -> int:
             )
             print(
                 f"Fetched {len(bars)} public Binance spot bars into {args.output}; "
+                f"manifest: {default_manifest_path(args.output)} "
+                f"(sha256={manifest.sha256})"
+            )
+            return 0
+        if args.data_command == "fetch-ccxt":
+            bars = fetch_ccxt_spot_bars(
+                args.exchange,
+                args.symbol,
+                timeframe=args.timeframe,
+                limit=args.limit,
+                timeout=args.timeout,
+            )
+            report = validate_bars(bars)
+            if not report.is_valid:
+                raise ValueError(
+                    f"CCXT returned invalid market data: {len(report.issues)} validation issue(s)"
+                )
+            write_bars(args.output, bars)
+            exchange_id = args.exchange.strip().lower()
+            manifest = create_dataset_manifest(
+                args.output,
+                bars,
+                provider=f"ccxt_{exchange_id}_spot",
+                endpoint="exchange_public_market_data_api",
+                retrieved_at=datetime.now(UTC),
+                request_parameters={
+                    "symbol": args.symbol.strip(),
+                    "timeframe": args.timeframe.strip(),
+                    "limit": str(args.limit),
+                },
+                corporate_action_coverage="not_applicable",
+            )
+            print(
+                f"Fetched {len(bars)} public {exchange_id} spot bars into {args.output}; "
                 f"manifest: {default_manifest_path(args.output)} "
                 f"(sha256={manifest.sha256})"
             )
