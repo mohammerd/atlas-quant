@@ -1,7 +1,7 @@
 """Data-quality checks independent of trading strategies."""
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from atlas_quant.models import DatasetIssue, MarketBar, ValidationReport
@@ -16,7 +16,7 @@ def validate_bars(bars: list[MarketBar]) -> ValidationReport:
         )
 
     seen: set[tuple[str, str, str, str]] = set()
-    latest_by_series: dict[tuple[str, str, str], object] = {}
+    latest_by_series: dict[tuple[str, str, str], datetime] = {}
 
     for row_number, bar in enumerate(bars, start=1):
         stamp = bar.timestamp.astimezone(UTC)
