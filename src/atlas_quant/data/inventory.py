@@ -127,7 +127,7 @@ def _inventory_record(root: Path, path: Path) -> dict[str, object]:
                 ],
             }
         )
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError, AttributeError, TypeError, KeyError):
         # The inventory reports unreadable files without exposing local paths or
         # arbitrary parser exception text in the browser.
         pass
