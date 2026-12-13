@@ -37,9 +37,9 @@ This is an estimated close-to-close cost model, not an order-book, market-impact
 
 ## Output and reproducibility
 
-The report includes target weights, cash weight, shared timestamp coverage, per-input dropped observations, portfolio equity history, period returns, annualized return and volatility, zero-hurdle Sharpe-like ratio, maximum drawdown, gross turnover, average exposure, rebalance count and estimated transaction costs.
+The report includes target weights, cash weight, shared timestamp coverage, per-input dropped observations, a deterministic equity-curve sample with first and last points preserved, period returns, annualized return and volatility, zero-hurdle Sharpe-like ratio, maximum drawdown, gross turnover, average exposure, rebalance count and estimated transaction costs. All headline metrics are calculated from the complete equity series; only the saved display curve is capped at 1,500 points, and sampled drawdowns retain the full-history high-water mark.
 
-Each completed run is saved as a new `.atlas/runs/<run-id>.json` record using the `atlas.portfolio-experiment-run.v1` schema. It stores a separate SHA-256, file name, format, observation count and provenance summary for every input. It does not embed raw source observations or local absolute file paths. Parquet-embedded source metadata remains a descriptive claim, not an authenticated provider attestation. Data rights default to unverified.
+Each completed run is saved as a new `.atlas/runs/<run-id>.json` record using the `atlas.portfolio-experiment-run.v1` schema. It stores a separate SHA-256, file name, format, observation count, individual coverage range and provenance summary for every input, plus the code revision when the execution environment provides one. It does not embed raw source observations or local absolute file paths. Parquet-embedded source metadata remains a descriptive claim, not an authenticated provider attestation. Data rights default to unverified.
 
 ## Interpretation
 
