@@ -57,7 +57,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     data = sub.add_parser("data", help="Market-data utilities")
     commands = data.add_subparsers(dest="data_command", required=True)
-    for name, help_text in (("validate", "Validate canonical OHLC CSV"), ("report", "Summarize coverage")):
+    for name, help_text in (("validate", "Validate canonical OHLC CSV or Parquet"), ("report", "Summarize CSV or Parquet coverage")):
         cmd = commands.add_parser(name, help=help_text)
         cmd.add_argument("--input", required=True)
 
