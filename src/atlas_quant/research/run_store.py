@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from hashlib import sha256
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -81,8 +82,9 @@ def persist_experiment_run(
     if not input_path.is_file():
         raise FileNotFoundError(f"experiment dataset does not exist: {input_path}")
 
-    created_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
+    now = datetime.now(UTC)
+    created_at = now.isoformat().replace("+00:00", "Z")
+    run_id = now.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
     artifact_name = f"{run_id}.json"
     destination = Path(run_dir).expanduser() / artifact_name
     temporary = destination.with_name(destination.name + ".tmp")
@@ -120,7 +122,13 @@ def persist_experiment_run(
         or os.environ.get("GITHUB_SHA")
     )
 
-    result["run"] = {
+    stored_result = deepcopy(result)
+    stored_provenance = _mapping(stored_result.get("data_provenance"))
+    if isinstance(stored_provenance.get("manifest_path"), str):
+        stored_provenance["manifest_path"] = Path(
+            stored_provenance["manifest_path"]
+        ).name
+    stored_result["run"] = {
         "run_id": run_id,
         "created_at": created_at,
         "artifact_file": artifact_name,
@@ -135,8 +143,8 @@ def persist_experiment_run(
         "code_revision": revision,
         "dataset": dataset,
         "config": config,
-        "summary": _run_summary(command, result),
-        "result": result,
+        "summary": _run_summary(command, stored_result),
+        "result": stored_result,
     }
 
     destination.parent.mkdir(parents=True, exist_ok=True)
