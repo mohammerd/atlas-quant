@@ -72,7 +72,7 @@ def load_research_input(
             "dataset_sha256": digest,
             "embedded_source_csv_sha256": metadata.get("source_csv_sha256"),
             "embedded_source_manifest_status_claim": metadata.get(
-                "source_manifest_status"
+                "source_manifest_status", "missing"
             ),
             "embedded_source_manifest_sha256_claim": metadata.get(
                 "source_manifest_sha256"
