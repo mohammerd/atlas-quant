@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Database, FileCheck2, RefreshCw, Search, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, Database, FileCheck2, LockKeyhole, RefreshCw, Search, ShieldAlert } from "lucide-react";
 import { StatusChip } from "@/components/atlas-ui";
 
 type ValidationStatus = "valid" | "invalid" | "unreadable";
@@ -93,13 +93,20 @@ function ManifestLabel({ status }: { status: ManifestStatus }) {
 }
 
 export function DatasetInventory({ localMode }: { localMode: boolean }) {
-  const [response, setResponse] = useState<InventoryResponse | { status: "loading" }>({ status: "loading" });
+  const [response, setResponse] = useState<InventoryResponse | { status: "loading" }>(() =>
+    localMode
+      ? { status: "loading" }
+      : {
+          status: "unavailable",
+          message: "The local inventory is intentionally unavailable outside local development."
+        }
+  );
   const [query, setQuery] = useState("");
   const [validationFilter, setValidationFilter] = useState("all");
   const [manifestFilter, setManifestFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const loadInventory = async (signal?: AbortSignal) => {
+  const loadInventory = useCallback(async (signal?: AbortSignal) => {
     setResponse({ status: "loading" });
     try {
       const result = await fetch("/api/datasets", { cache: "no-store", signal });
@@ -119,20 +126,14 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
         message: "Could not reach the local inventory endpoint."
       });
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (!localMode) {
-      setResponse({
-        status: "unavailable",
-        message: "The local inventory is intentionally unavailable outside local development."
-      });
-      return;
-    }
+    if (!localMode) return;
     const controller = new AbortController();
     void loadInventory(controller.signal);
     return () => controller.abort();
-  }, [localMode]);
+  }, [localMode, loadInventory]);
 
   const inventory = response.status === "available" ? response.inventory : null;
   const filteredDatasets = useMemo(() => {
@@ -172,7 +173,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           <StatusChip tone="neutral">Local development only</StatusChip>
         </div>
         <div className="inventory-empty">
-          <div className="inventory-empty-icon"><LockKeyholeIcon /></div>
+          <div className="inventory-empty-icon"><LockKeyhole size={18} /></div>
           <h3>Local inventory endpoint disabled</h3>
           <p>Authenticated read-only access is required before private datasets can be exposed outside this machine.</p>
         </div>
@@ -399,6 +400,3 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
   );
 }
 
-function LockKeyholeIcon() {
-  return <ShieldAlert size={18} />;
-}
