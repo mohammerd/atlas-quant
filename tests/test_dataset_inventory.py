@@ -150,3 +150,25 @@ def test_inventory_cli_writes_default_json_report(tmp_path, monkeypatch, capsys)
     result = json.loads(capsys.readouterr().out)
     assert result["dataset_count"] == 1
     assert output.is_file()
+
+
+
+def test_inventory_isolates_short_csv_rows_and_continues_scan(tmp_path):
+    root = tmp_path / "datasets"
+    root.mkdir()
+    valid_path = root / "valid.csv"
+    malformed_path = root / "malformed.csv"
+    write_bars(valid_path, _bars())
+    lines = valid_path.read_text(encoding="utf-8").splitlines()
+    malformed_path.write_text(
+        lines[0] + "\\n" + ",".join(lines[1].split(",")[:-1]) + "\\n",
+        encoding="utf-8",
+    )
+
+    inventory = build_dataset_inventory(root)
+    records = {item["file_name"]: item for item in inventory["datasets"]}
+
+    assert records["malformed.csv"]["validation_status"] == "unreadable"
+    assert records["malformed.csv"]["validation_issues"][0]["code"] == "csv_unreadable"
+    assert records["valid.csv"]["validation_status"] == "valid"
+    assert inventory["dataset_count"] == 2
