@@ -24,6 +24,17 @@ Establish whether a strategy contains a reproducible statistical edge after real
 10. Record dataset version, code commit, parameters, random seeds and evaluation window.
 11. Report negative results, failed experiments and uncertainty; avoid selecting the best run from a large search without multiple-testing controls.
 
+## Multi-asset fixed-weight portfolio benchmark
+
+- Use one validated dataset per exact instrument identifier. Each input must represent one instrument, venue, timeframe and quote currency.
+- Require a common quote currency and bar timeframe across all instruments. No implicit FX conversion is permitted.
+- Align inputs only on exact shared UTC timestamps. Do not forward-fill, interpolate, or synthesize missing bars. Record excluded observations per instrument.
+- Declare long-only target weights before replay. Weights must cover each instrument exactly, remain between zero and one, and sum to no more than one. Residual capital remains as zero-yield cash.
+- Apply returns from one shared close to the next using weights held immediately after the prior close, then rebalance at the current shared close. Include initial entry, turnover, fees and slippage in the cost assumptions.
+- Report the exact input checksum and provenance independently for every dataset. A valid checksum does not verify market-data rights, provider authenticity, corporate-action treatment or Shariah eligibility.
+- The current fixed-weight benchmark is not a weight optimizer, a model-generated strategy, or an investment recommendation. Preserve a locked chronological evaluation period before making any strategy-selection claims.
+- The benchmark does not model FX conversion, distributions, taxes, settlement, custody, market impact, partial fills or broker execution. Treat cost assumptions as estimates and stress-test them.
+
 ## Predictive modelling protocol
 - Define targets explicitly. The first classifier predicts whether the next bar's close is above the decision bar's close; it does not predict a tradable return or issue a transaction instruction.
 - Construct features from bars available at the feature timestamp only. Store each label's ending timestamp separately.
