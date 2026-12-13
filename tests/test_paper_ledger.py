@@ -372,7 +372,7 @@ def test_snapshot_cannot_be_backdated_before_latest_ledger_event(tmp_path):
         )
 
 
-def test_fill_cannot_overwrite_a_newer_position_mark(tmp_path):
+def test_order_events_cannot_be_appended_with_backdated_timestamps(tmp_path):
     ledger = make_ledger(tmp_path)
     accept_order(ledger, make_order())
     ledger.apply_fill("paper-account-001", make_fill())
@@ -383,19 +383,17 @@ def test_fill_cannot_overwrite_a_newer_position_mark(tmp_path):
         marked_at=NOW + timedelta(seconds=4),
     )
 
-    sell_order = make_order(side=Side.SELL, quantity="1")
-    accept_order(ledger, sell_order)
-    stale_fill = make_fill(
-        fill_id="fill-stale-after-mark",
-        order_id="order-sell",
-        intent_id="intent-sell",
-        side=Side.SELL,
-        quantity="1",
-        price="106",
-        at=NOW + timedelta(seconds=3),
+    late_order = make_order(side=Side.SELL, quantity="1")
+    backdated = PaperOrder(
+        order_id=late_order.order_id,
+        intent=late_order.intent,
+        status=PaperOrderStatus.PENDING_REVIEW,
+        submitted_at=NOW + timedelta(seconds=3),
+        updated_at=NOW + timedelta(seconds=3),
     )
-    with pytest.raises(LedgerError, match="current position mark"):
-        ledger.apply_fill("paper-account-001", stale_fill)
+    with pytest.raises(LedgerError, match="audit event timestamp"):
+        ledger.record_order("paper-account-001", backdated)
+    assert ledger.get_order("paper-account-001", late_order.order_id) is None
 
 
 def test_portfolio_snapshot_requires_explicit_fx_conversion(tmp_path):
