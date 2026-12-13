@@ -13,6 +13,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 - Train an optional LightGBM classifier with chronological validation/test partitions and boundary purging.
 - Evaluate it with expanding-window walk-forward validation and consecutive, disjoint out-of-sample periods.
 - Import local CSVs and fetch read-only public/market-data endpoints.
+- Export validated market bars to versioned Parquet snapshots and profile them with DuckDB.
 - Preserve provider provenance and distinguish traded volume from FX volume unavailability.
 - Validate timestamps, duplicates, OHLC ranges and non-negative volume.
 - Provide a long-only/cash baseline backtester with a one-bar execution delay.
@@ -27,7 +28,7 @@ Requires Python 3.12+.
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,data]"
 pytest
 atlas demo
 atlas data validate --input examples/sample_bars.csv
@@ -130,6 +131,26 @@ atlas data fetch-av-fx --base EUR --quote USD --output datasets/raw/eurusd.csv
 ```
 
 Binance uses public spot klines only. CCXT is an optional MIT-licensed dependency for public spot OHLCV across supported exchanges; Atlas requires native OHLCV support and rejects derivative markets and emulated candles. The adapter accepts no credentials and does not call private account or order methods. Exchange-specific market availability, quotas, incomplete latest candles, data rights and commercial-use terms still require review. Alpha Vantage requires an API key. Its equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
+
+## Optional Parquet storage and DuckDB profiling
+
+Install the optional data tools:
+
+~~~bash
+python -m pip install -e ".[data]"
+~~~
+
+Convert a validated canonical CSV dataset into a versioned Parquet snapshot:
+
+~~~bash
+atlas data export-parquet --input datasets/raw/spy.csv --output datasets/processed/spy.parquet
+atlas data validate-parquet --input datasets/processed/spy.parquet
+atlas data profile-parquet --input datasets/processed/spy.parquet
+~~~
+
+Atlas uses PyArrow to preserve OHLCV values as exact decimal columns and timestamps as UTC. The exporter stores the source CSV SHA-256 and, when present, the verified source-manifest checksum and its current review status in Parquet metadata. DuckDB profiles row counts and date coverage by instrument/venue/timeframe without first materialising the complete dataset in Python. Existing Parquet files are not overwritten unless you pass the --overwrite option.
+
+A verified source manifest does not mean data rights are verified: the current provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The first Parquet milestone provides conversion, schema validation and analytical profiling; backtest, LightGBM and paper-simulation commands still consume canonical CSV input.
 
 ## Atlas research dashboard
 
