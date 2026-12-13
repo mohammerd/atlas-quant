@@ -8,9 +8,9 @@ Local-first research and paper-investment preparation. No order router, broker c
 2. Canonical market-data contract with timezone-aware timestamps, OHLC, volume semantics, currency and provenance.
 3. Optional PyArrow Parquet snapshots and DuckDB analytics for local dataset profiling; CSV remains the current research-command input.
 3. Data-quality checks for malformed values, invalid OHLC ranges, duplicates and negative volume.
-4. Research and later backtesting with out-of-sample/walk-forward evaluation. No model can create an executable order in Phase 1.
+4. Research and backtesting with single-instrument, multi-asset fixed-weight, out-of-sample and walk-forward evaluation. The portfolio benchmark uses exact shared timestamps and does not create an executable order in Phase 1.
 5. Shariah governance requiring current instrument- and transaction-scoped review evidence.
-6. Future independent portfolio risk controls.
+6. Portfolio analytics for fixed-weight historical allocation research; independent portfolio risk controls remain future work.
 7. Future paper ledger for cash, holdings, fees and settlement; no broker orders.
 
 ## Market posture

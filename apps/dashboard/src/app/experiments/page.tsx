@@ -5,6 +5,13 @@ import { PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
 const workflows = [
   {
+    name: "Multi-asset portfolio baseline",
+    description: "Synchronizes multiple instruments on exact shared timestamps, applies fixed long-only weights, leaves unallocated capital in cash and charges estimated rebalance costs.",
+    command: "atlas research portfolio-backtest --input AAA=datasets/aaa.csv --input BBB=datasets/bbb.parquet",
+    icon: ChartNoAxesCombined,
+    tag: "Static weights · paper research"
+  },
+  {
     name: "Long-only baseline backtest",
     description: "Moving-average trend baseline compared with buy-and-hold. Uses delayed next-bar execution, configurable fees and slippage, and long/cash allocations only.",
     command: "atlas research backtest --input datasets/your-instrument.csv",

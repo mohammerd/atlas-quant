@@ -47,7 +47,15 @@ from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
-from atlas_quant.research.run_store import persist_experiment_run
+from atlas_quant.research.portfolio import (
+    PortfolioConfig,
+    PortfolioEquityPoint,
+    run_portfolio_backtest,
+)
+from atlas_quant.research.run_store import (
+    persist_experiment_run,
+    persist_portfolio_experiment_run,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -216,6 +224,27 @@ def _build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--manual-halt-reason")
     paper.add_argument("--shariah-reviews", help="JSON file with exact-instrument adviser review records")
     paper.add_argument("--run-dir", default=".atlas/runs")
+
+    portfolio = research_commands.add_parser(
+        "portfolio-backtest",
+        help="Backtest a fixed long-only allocation across synchronized instruments",
+    )
+    portfolio.add_argument(
+        "--input", action="append", required=True, metavar="INSTRUMENT=PATH",
+        help="Canonical CSV or Atlas Parquet input; repeat once per instrument",
+    )
+    portfolio.add_argument(
+        "--weight", action="append", default=[], metavar="INSTRUMENT=WEIGHT",
+        help="Target long-only weight; repeat per instrument; defaults to equal weights",
+    )
+    portfolio.add_argument("--initial-cash", type=float, default=10_000.0)
+    portfolio.add_argument("--fee-bps", type=float, default=5.0)
+    portfolio.add_argument("--slippage-bps", type=float, default=5.0)
+    portfolio.add_argument(
+        "--periods-per-year", type=int, default=252,
+        help="Annualization periods; verify this against the shared market calendar",
+    )
+    portfolio.add_argument("--run-dir", default=".atlas/runs")
 
     return parser
 
@@ -613,6 +642,176 @@ def _equity_curve_chart_points(
     return sampled
 
 
+def _portfolio_equity_curve_points(
+    points: Sequence[PortfolioEquityPoint],
+    initial_cash: float,
+    *,
+    max_points: int = 1500,
+) -> list[dict[str, object]]:
+    """Return a deterministic bounded sample with drawdowns from the full path."""
+    if max_points < 2:
+        raise ValueError("max_points must be at least 2")
+    if not points:
+        return []
+
+    point_count = len(points)
+    if point_count <= max_points:
+        selected_indices = set(range(point_count))
+    else:
+        selected_indices = {
+            round(slot * (point_count - 1) / (max_points - 1))
+            for slot in range(max_points)
+        }
+
+    peak = initial_cash
+    sampled: list[dict[str, object]] = []
+    for index, point in enumerate(points):
+        peak = max(peak, point.equity)
+        if index not in selected_indices:
+            continue
+        entry = asdict(point)
+        entry.pop("asset_returns", None)
+        entry["drawdown"] = (peak - point.equity) / peak if peak > 0 else 0.0
+        sampled.append(entry)
+    return sampled
+
+
+def _parse_portfolio_assignment(value: str, label: str) -> tuple[str, str]:
+    instrument_id, separator, raw_value = value.partition("=")
+    if not separator or not instrument_id.strip() or not raw_value.strip():
+        raise ValueError(f"{label} must use INSTRUMENT=VALUE syntax")
+    return instrument_id.strip(), raw_value.strip()
+
+
+def _run_portfolio_research(args: argparse.Namespace) -> int:
+    inputs: dict[str, list[MarketBar]] = {}
+    dataset_records: list[dict[str, object]] = []
+    provenance_records: dict[str, dict[str, object]] = {}
+
+    if len(args.input) < 2:
+        raise ValueError("portfolio-backtest requires at least two --input arguments")
+
+    for assignment in args.input:
+        instrument_id, input_path = _parse_portfolio_assignment(assignment, "--input")
+        if instrument_id in inputs:
+            raise ValueError(f"duplicate --input instrument: {instrument_id}")
+        bars, digest, provenance = load_research_input(input_path)
+        if not bars:
+            raise ValueError(f"{instrument_id}: input dataset is empty")
+
+        dataset_format = str(
+            provenance.get("dataset_format")
+            or Path(input_path).suffix.lstrip(".").casefold()
+        )
+        if dataset_format not in {"csv", "parquet"}:
+            raise ValueError(f"{instrument_id}: input must be a canonical CSV or Atlas Parquet")
+
+        inputs[instrument_id] = bars
+        safe_provenance = dict(provenance)
+        manifest_path = safe_provenance.get("manifest_path")
+        if isinstance(manifest_path, str):
+            safe_provenance["manifest_path"] = Path(manifest_path).name
+        provenance_records[instrument_id] = safe_provenance
+        first = bars[0]
+        last = bars[-1]
+        dataset_records.append({
+            "instrument_id": instrument_id,
+            "file_name": Path(input_path).name,
+            "start_timestamp": first.timestamp.isoformat(),
+            "end_timestamp": last.timestamp.isoformat(),
+            "format": dataset_format,
+            "sha256": digest,
+            "observations": len(bars),
+            "asset_class": first.asset_class.value,
+            "venue": first.venue,
+            "timeframe": first.timeframe,
+            "currency": first.currency,
+            "source": first.source,
+            "adjustment": first.adjustment,
+            "manifest_status": provenance.get("status", "missing"),
+            "manifest_sha256": provenance.get("sha256"),
+            "manifest_provider": provenance.get("provider"),
+            "data_rights_status": provenance.get("data_rights_status", "unverified"),
+            "embedded_source_manifest_status_claim": provenance.get(
+                "embedded_source_manifest_status_claim"
+            ),
+            "embedded_data_rights_status_claim": provenance.get(
+                "embedded_data_rights_status_claim"
+            ),
+        })
+
+    target_weights: dict[str, float] | None = None
+    if args.weight:
+        target_weights = {}
+        for assignment in args.weight:
+            instrument_id, raw_weight = _parse_portfolio_assignment(assignment, "--weight")
+            if instrument_id in target_weights:
+                raise ValueError(f"duplicate --weight instrument: {instrument_id}")
+            try:
+                target_weights[instrument_id] = float(raw_weight)
+            except ValueError as exc:
+                raise ValueError(f"weight for {instrument_id} must be numeric") from exc
+
+    config = PortfolioConfig(
+        initial_cash=args.initial_cash,
+        fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps,
+        periods_per_year=args.periods_per_year,
+    )
+    portfolio_result = run_portfolio_backtest(
+        inputs,
+        weights=target_weights,
+        config=config,
+    )
+    portfolio_payload = {
+        "instruments": list(portfolio_result.instruments),
+        "currency": portfolio_result.currency,
+        "timeframe": portfolio_result.timeframe,
+        "weights": portfolio_result.weights,
+        "cash_weight": 1.0 - sum(portfolio_result.weights.values()),
+        "alignment": {
+            "method": "exact_utc_timestamp_intersection_no_forward_fill",
+            "common_timestamps": portfolio_result.common_timestamps,
+            "start_timestamp": portfolio_result.start_timestamp,
+            "end_timestamp": portfolio_result.end_timestamp,
+            "observations_by_instrument": portfolio_result.observations_by_instrument,
+            "dropped_observations_by_instrument": (
+                portfolio_result.dropped_observations_by_instrument
+            ),
+        },
+        "metrics": asdict(portfolio_result.metrics),
+        "equity_curve_source_points": len(portfolio_result.equity_curve),
+        "equity_curve_display_points": min(len(portfolio_result.equity_curve), 1500),
+        "equity_curve_sampling": "deterministic_evenly_spaced_with_endpoints",
+        "equity_curve": _portfolio_equity_curve_points(
+            portfolio_result.equity_curve,
+            config.initial_cash,
+        ),
+    }
+    payload: dict[str, object] = {
+        "research_only": True,
+        "notice": (
+            "Historical portfolio replay only; not a recommendation, forecast, Shariah ruling "
+            "or live execution. Target weights are rebalanced at every shared close. Cash earns "
+            "zero, costs are estimates, and the engine does not convert currencies or model "
+            "corporate actions, taxes, market impact or broker fills."
+        ),
+        "inputs": dataset_records,
+        "data_provenance": provenance_records,
+        "assumptions": asdict(config),
+        "portfolio": portfolio_payload,
+        "execution_model": portfolio_result.execution_model,
+    }
+    persist_portfolio_experiment_run(
+        args.run_dir,
+        datasets=dataset_records,
+        config=asdict(config),
+        result=payload,
+    )
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0
+
+
 def _run_research_backtest(args: argparse.Namespace) -> int:
     bars, dataset_sha256, data_provenance = load_research_input(args.input)
     report = validate_bars(bars)
@@ -775,6 +974,8 @@ def main() -> int:
                 return _run_lightgbm_research(args)
             if args.research_command == "walk-forward-lightgbm":
                 return _run_walk_forward_lightgbm(args)
+            if args.research_command == "portfolio-backtest":
+                return _run_portfolio_research(args)
             return _run_paper_simulation(args)
         if args.data_command == "export-parquet":
             return _run_export_parquet(args)

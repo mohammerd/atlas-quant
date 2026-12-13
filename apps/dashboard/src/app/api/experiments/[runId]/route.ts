@@ -63,7 +63,9 @@ export async function GET(
     if (
       typeof parsed !== "object" ||
       parsed === null ||
-      (parsed as Record<string, unknown>).schema_version !== "atlas.experiment-run.v1" ||
+      !["atlas.experiment-run.v1", "atlas.portfolio-experiment-run.v1"].includes(
+        String((parsed as Record<string, unknown>).schema_version)
+      ) ||
       (parsed as Record<string, unknown>).run_id !== runId
     ) {
       return NextResponse.json(
