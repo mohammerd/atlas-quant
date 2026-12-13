@@ -34,6 +34,18 @@ class ResearchPromotionPolicy:
             or self.minimum_out_of_sample_samples < 1
         ):
             raise ValueError("minimum_out_of_sample_samples must be a positive integer")
+        for field_name in (
+            "require_locked_final_holdout",
+            "require_verified_manifest",
+            "require_data_rights_review",
+            "require_corporate_action_review",
+            "require_fee_slippage_stress_test",
+            "require_disjoint_test_windows",
+            "require_benchmark_comparison",
+            "require_reproducible_run",
+        ):
+            if not isinstance(getattr(self, field_name), bool):
+                raise TypeError(f"{field_name} must be a boolean")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +62,12 @@ class ResearchPromotionEvidence:
     research_run_reproducible: bool
 
     def __post_init__(self) -> None:
-        if self.walk_forward_fold_count < 0 or self.out_of_sample_samples < 0:
-            raise ValueError("research sample counts cannot be negative")
+        for field_name in ("walk_forward_fold_count", "out_of_sample_samples"):
+            value = getattr(self, field_name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TypeError(f"{field_name} must be an integer")
+            if value < 0:
+                raise ValueError("research sample counts cannot be negative")
         for field_name in (
             "final_holdout_locked",
             "dataset_manifest_verified",
