@@ -178,3 +178,17 @@ def test_paper_simulation_accepts_parquet_and_keeps_missing_review_default_deny(
     record = json.loads(run_files[0].read_text(encoding="utf-8"))
     assert record["dataset"]["format"] == "parquet"
     assert record["result"]["data_provenance"]["status"] == "missing"
+
+
+def test_data_validate_command_accepts_parquet(tmp_path, monkeypatch, capsys):
+    parquet_path = tmp_path / "bars.parquet"
+    write_bars_parquet(parquet_path, _bars())
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["atlas", "data", "validate", "--input", str(parquet_path)],
+    )
+
+    assert main() == 0
+    output = capsys.readouterr().out
+    assert "Rows: 8; valid: 8; issues: 0" in output
