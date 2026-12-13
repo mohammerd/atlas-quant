@@ -83,6 +83,7 @@ type PortfolioRunRecord = {
   created_at: string;
   command: "portfolio-backtest";
   status: string;
+  code_revision: string | null;
   datasets: Record<string, unknown>[];
   config: Record<string, unknown>;
   summary: MetricMap;
@@ -480,6 +481,7 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
         <div><span>Coverage end</span><strong>{formatDate(String(alignment.end_timestamp ?? ""))}</strong></div>
         <div><span>Quote currency</span><strong>{String(portfolio.currency ?? "Unknown")}</strong></div>
         <div><span>Bar timeframe</span><strong>{String(portfolio.timeframe ?? "Unknown")}</strong></div>
+        <div><span>Code revision</span><strong>{run.code_revision ?? "Not recorded"}</strong></div>
         <div><span>Alignment policy</span><strong>Exact timestamps only</strong></div>
         <div><span>Execution model</span><strong>Close-to-close rebalance</strong></div>
       </div>
@@ -492,13 +494,14 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
         <div className="experiment-metric-table-wrap">
           <table className="experiment-metric-table">
             <thead>
-              <tr><th>Instrument</th><th>Dataset</th><th>Format / rows</th><th>Adjustment</th><th>Manifest</th><th>Data rights</th><th>SHA-256</th></tr>
+              <tr><th>Instrument</th><th>Dataset</th><th>Coverage</th><th>Format / rows</th><th>Adjustment</th><th>Manifest</th><th>Data rights</th><th>SHA-256</th></tr>
             </thead>
             <tbody>
               {run.datasets.map((item, index) => (
                 <tr key={String(item.instrument_id ?? index)}>
                   <td>{String(item.instrument_id ?? "Unknown")}</td>
                   <td>{String(item.file_name ?? "Unknown")}</td>
+                  <td>{formatDate(String(item.start_timestamp ?? ""))} – {formatDate(String(item.end_timestamp ?? ""))}</td>
                   <td>{String(item.format ?? "Unknown")} · {String(item.observations ?? 0)}</td>
                   <td>{String(item.adjustment ?? "Unknown")}</td>
                   <td>{String(item.manifest_status ?? "missing")}</td>
