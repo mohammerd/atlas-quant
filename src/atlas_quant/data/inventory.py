@@ -56,11 +56,15 @@ def _unique_value(bars: list[Any], field_name: str) -> str | None:
 def _inventory_record(root: Path, path: Path) -> dict[str, object]:
     relative_path = path.relative_to(root).as_posix()
     sidecar = default_manifest_path(path)
+    try:
+        file_size_bytes = path.stat().st_size
+    except OSError:
+        file_size_bytes = 0
     record: dict[str, object] = {
         "id": relative_path,
         "file_name": path.name,
         "relative_path": relative_path,
-        "file_size_bytes": path.stat().st_size,
+        "file_size_bytes": file_size_bytes,
         "sha256": None,
         "instrument_ids": [],
         "asset_class": None,
@@ -159,7 +163,7 @@ def build_dataset_inventory(
         raise ValueError("max_files must be an integer between 1 and 10000")
 
     root = Path(root_path).expanduser()
-    root_label = root.as_posix()
+    root_label = root.name if root.is_absolute() else root.as_posix()
     if root.exists() and not root.is_dir():
         raise ValueError("dataset inventory root must be a directory")
 
