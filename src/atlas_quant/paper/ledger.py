@@ -1,0 +1,1427 @@
+"""Transactional SQLite ledger for Atlas paper trading.
+
+The ledger applies simulated fills atomically, prevents duplicate fill
+application, and maintains an append-only hash-chained audit history.
+It has no broker, exchange-private API, or live-order functionality.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+
+from atlas_quant.compliance.policy import ReviewStatus, Side, TradeProposal, TransactionKind
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.contracts import (
+    AuditEvent,
+    CashBalance,
+    OrderIntent,
+    PaperFill,
+    PaperOrder,
+    PaperOrderStatus,
+    PortfolioSnapshot,
+    Position,
+)
+
+
+class LedgerError(RuntimeError):
+    """Base class for paper-ledger failures."""
+
+
+class AccountNotFoundError(LedgerError):
+    """Raised when an account identifier is not present in the local ledger."""
+
+
+class InsufficientCashError(LedgerError):
+    """Raised when a simulated buy cannot be funded with available quote cash."""
+
+
+class InsufficientPositionError(LedgerError):
+    """Raised when a simulated sell exceeds the owned position."""
+
+
+class LedgerIntegrityError(LedgerError):
+    """Raised when persisted records conflict with immutable ledger history."""
+
+
+def _require_text(value: str, field_name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must not be empty")
+    if any(character.isspace() for character in value):
+        raise ValueError(f"{field_name} must not contain whitespace")
+
+
+def _require_currency(value: str, field_name: str) -> None:
+    if not isinstance(value, str) or not value or value != value.upper():
+        raise ValueError(f"{field_name} must be an uppercase currency or asset code")
+    if not value.isalnum() or not 2 <= len(value) <= 12:
+        raise ValueError(f"{field_name} must be an uppercase currency or asset code")
+
+
+def _require_amount(value: Decimal, field_name: str, *, allow_zero: bool = True) -> None:
+    if not isinstance(value, Decimal):
+        raise TypeError(f"{field_name} must use Decimal")
+    if not value.is_finite():
+        raise ValueError(f"{field_name} must be finite")
+    if value < 0 or (not allow_zero and value == 0):
+        qualifier = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"{field_name} must be {qualifier}")
+
+
+def _utc(value: datetime, field_name: str) -> datetime:
+    if not isinstance(value, datetime):
+        raise TypeError(f"{field_name} must be a datetime")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+    return value.astimezone(UTC)
+
+
+def _json_dumps(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _timestamp_text(value: datetime) -> str:
+    return _utc(value, "timestamp").isoformat()
+
+
+def _order_payload(order: PaperOrder) -> dict[str, Any]:
+    intent = order.intent
+    proposal = intent.proposal
+    return {
+        "order_id": order.order_id,
+        "intent": {
+            "intent_id": intent.intent_id,
+            "proposal": {
+                "instrument_id": proposal.instrument_id,
+                "asset_class": proposal.asset_class.value,
+                "side": proposal.side.value,
+                "transaction_kind": proposal.transaction_kind.value,
+                "cash_funded": proposal.cash_funded,
+                "borrowed_funds": proposal.borrowed_funds,
+                "leverage": proposal.leverage,
+                "interest_or_swap_charge": proposal.interest_or_swap_charge,
+                "short_selling": proposal.short_selling,
+                "ownership_confirmed": proposal.ownership_confirmed,
+                "possession_confirmed": proposal.possession_confirmed,
+                "same_session_settlement": proposal.same_session_settlement,
+                "fx_sarf_review_confirmed": proposal.fx_sarf_review_confirmed,
+            },
+            "quantity": str(intent.quantity),
+            "quote_currency": intent.quote_currency,
+            "strategy_id": intent.strategy_id,
+            "strategy_version": intent.strategy_version,
+            "proposed_at": _timestamp_text(intent.proposed_at),
+            "reference_price": (
+                str(intent.reference_price) if intent.reference_price is not None else None
+            ),
+            "signal_id": intent.signal_id,
+        },
+        "status": order.status.value,
+        "submitted_at": _timestamp_text(order.submitted_at),
+        "updated_at": _timestamp_text(order.updated_at),
+        "filled_quantity": str(order.filled_quantity),
+        "average_fill_price": (
+            str(order.average_fill_price)
+            if order.average_fill_price is not None
+            else None
+        ),
+        "rejection_code": order.rejection_code,
+    }
+
+
+def _order_from_payload(payload_json: str) -> PaperOrder:
+    try:
+        payload = json.loads(payload_json)
+        intent_data = payload["intent"]
+        proposal_data = intent_data["proposal"]
+        proposal = TradeProposal(
+            instrument_id=proposal_data["instrument_id"],
+            asset_class=AssetClass(proposal_data["asset_class"]),
+            side=Side(proposal_data["side"]),
+            transaction_kind=TransactionKind(proposal_data["transaction_kind"]),
+            cash_funded=proposal_data["cash_funded"],
+            borrowed_funds=proposal_data["borrowed_funds"],
+            leverage=proposal_data["leverage"],
+            interest_or_swap_charge=proposal_data["interest_or_swap_charge"],
+            short_selling=proposal_data["short_selling"],
+            ownership_confirmed=proposal_data["ownership_confirmed"],
+            possession_confirmed=proposal_data["possession_confirmed"],
+            same_session_settlement=proposal_data["same_session_settlement"],
+            fx_sarf_review_confirmed=proposal_data["fx_sarf_review_confirmed"],
+        )
+        intent = OrderIntent(
+            intent_id=intent_data["intent_id"],
+            proposal=proposal,
+            quantity=Decimal(intent_data["quantity"]),
+            quote_currency=intent_data["quote_currency"],
+            strategy_id=intent_data["strategy_id"],
+            strategy_version=intent_data["strategy_version"],
+            proposed_at=datetime.fromisoformat(intent_data["proposed_at"]),
+            reference_price=(
+                Decimal(intent_data["reference_price"])
+                if intent_data["reference_price"] is not None
+                else None
+            ),
+            signal_id=intent_data["signal_id"],
+        )
+        return PaperOrder(
+            order_id=payload["order_id"],
+            intent=intent,
+            status=PaperOrderStatus(payload["status"]),
+            submitted_at=datetime.fromisoformat(payload["submitted_at"]),
+            updated_at=datetime.fromisoformat(payload["updated_at"]),
+            filled_quantity=Decimal(payload["filled_quantity"]),
+            average_fill_price=(
+                Decimal(payload["average_fill_price"])
+                if payload["average_fill_price"] is not None
+                else None
+            ),
+            rejection_code=payload["rejection_code"],
+        )
+    except (KeyError, TypeError, ValueError, ArithmeticError, json.JSONDecodeError) as exc:
+        raise LedgerIntegrityError("stored paper order is invalid or unreadable") from exc
+
+
+def _fill_payload(fill: PaperFill) -> dict[str, str]:
+    return {
+        "fill_id": fill.fill_id,
+        "order_id": fill.order_id,
+        "intent_id": fill.intent_id,
+        "instrument_id": fill.instrument_id,
+        "side": fill.side.value,
+        "quantity": str(fill.quantity),
+        "price": str(fill.price),
+        "quote_currency": fill.quote_currency,
+        "fee_amount": str(fill.fee_amount),
+        "fee_currency": fill.fee_currency,
+        "slippage_bps": str(fill.slippage_bps),
+        "filled_at": _timestamp_text(fill.filled_at),
+    }
+
+
+def _fill_from_payload(payload_json: str) -> PaperFill:
+    try:
+        payload = json.loads(payload_json)
+        return PaperFill(
+            fill_id=payload["fill_id"],
+            order_id=payload["order_id"],
+            intent_id=payload["intent_id"],
+            instrument_id=payload["instrument_id"],
+            side=Side(payload["side"]),
+            quantity=Decimal(payload["quantity"]),
+            price=Decimal(payload["price"]),
+            quote_currency=payload["quote_currency"],
+            fee_amount=Decimal(payload["fee_amount"]),
+            fee_currency=payload["fee_currency"],
+            slippage_bps=Decimal(payload["slippage_bps"]),
+            filled_at=datetime.fromisoformat(payload["filled_at"]),
+        )
+    except (KeyError, TypeError, ValueError, ArithmeticError, json.JSONDecodeError) as exc:
+        raise LedgerIntegrityError("stored paper fill is invalid or unreadable") from exc
+
+
+class PaperLedger:
+    """A local, file-backed paper ledger with atomic and idempotent fill processing."""
+
+    _ORDER_TRANSITIONS = {
+        PaperOrderStatus.PENDING_REVIEW: {
+            PaperOrderStatus.ACCEPTED,
+            PaperOrderStatus.REJECTED,
+            PaperOrderStatus.CANCELLED,
+        },
+        PaperOrderStatus.ACCEPTED: {PaperOrderStatus.CANCELLED},
+        PaperOrderStatus.PARTIALLY_FILLED: {PaperOrderStatus.CANCELLED},
+        PaperOrderStatus.REJECTED: set(),
+        PaperOrderStatus.FILLED: set(),
+        PaperOrderStatus.CANCELLED: set(),
+    }
+
+    def __init__(self, database_path: str | Path) -> None:
+        raw_path = str(database_path)
+        if raw_path == ":memory:":
+            raise ValueError("PaperLedger requires a file-backed database")
+        self.database_path = Path(database_path).expanduser()
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            str(self.database_path), timeout=15.0, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 15000")
+        return connection
+
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS accounts (
+                    account_id TEXT PRIMARY KEY,
+                    base_currency TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS cash_balances (
+                    account_id TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    settled_amount TEXT NOT NULL,
+                    reserved_amount TEXT NOT NULL,
+                    PRIMARY KEY (account_id, currency),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS positions (
+                    account_id TEXT NOT NULL,
+                    instrument_id TEXT NOT NULL,
+                    asset_class TEXT NOT NULL,
+                    quantity TEXT NOT NULL,
+                    average_entry_price TEXT NOT NULL,
+                    mark_price TEXT NOT NULL,
+                    quote_currency TEXT NOT NULL,
+                    marked_at TEXT NOT NULL,
+                    PRIMARY KEY (account_id, instrument_id),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS realized_pnl (
+                    account_id TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    amount TEXT NOT NULL,
+                    PRIMARY KEY (account_id, currency),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS orders (
+                    account_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, order_id),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS orders_unique_intent
+                ON orders(account_id, intent_id);
+
+                CREATE TABLE IF NOT EXISTS pretrade_decisions (
+                    account_id TEXT NOT NULL,
+                    decision_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    allowed INTEGER NOT NULL,
+                    evaluated_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, decision_id),
+                    UNIQUE (account_id, order_id),
+                    FOREIGN KEY (account_id, order_id)
+                        REFERENCES orders(account_id, order_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS fills (
+                    account_id TEXT NOT NULL,
+                    fill_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, fill_id),
+                    FOREIGN KEY (account_id, order_id)
+                        REFERENCES orders(account_id, order_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    aggregate_type TEXT NOT NULL,
+                    aggregate_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    schema_version TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL,
+                    UNIQUE (account_id, event_id),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TRIGGER IF NOT EXISTS pretrade_decisions_no_update
+                BEFORE UPDATE ON pretrade_decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'pre-trade decisions are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS pretrade_decisions_no_delete
+                BEFORE DELETE ON pretrade_decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'pre-trade decisions are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS fills_no_update
+                BEFORE UPDATE ON fills
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper fills are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS fills_no_delete
+                BEFORE DELETE ON fills
+                BEGIN
+                    SELECT RAISE(ABORT, 'paper fills are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+                BEFORE UPDATE ON audit_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'audit events are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+                BEFORE DELETE ON audit_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'audit events are append-only');
+                END;
+                """
+            )
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _require_account(connection: sqlite3.Connection, account_id: str) -> sqlite3.Row:
+        _require_text(account_id, "account_id")
+        row = connection.execute(
+            "SELECT account_id, base_currency FROM accounts WHERE account_id = ?",
+            (account_id,),
+        ).fetchone()
+        if row is None:
+            raise AccountNotFoundError(f"paper account not found: {account_id}")
+        return row
+
+    def create_account(
+        self,
+        account_id: str,
+        *,
+        base_currency: str,
+        opening_cash: Mapping[str, Decimal],
+        created_at: datetime,
+    ) -> bool:
+        """Create an account; return False when the exact opening request already exists."""
+        _require_text(account_id, "account_id")
+        _require_currency(base_currency, "base_currency")
+        created = _utc(created_at, "created_at")
+        if not isinstance(opening_cash, Mapping) or not opening_cash:
+            raise ValueError("opening_cash must contain at least one currency balance")
+
+        normalized: dict[str, Decimal] = {}
+        for currency, amount in opening_cash.items():
+            _require_currency(currency, "opening_cash currency")
+            _require_amount(amount, f"opening_cash[{currency}]")
+            if currency in normalized:
+                raise ValueError(f"duplicate opening currency: {currency}")
+            normalized[currency] = amount
+        if base_currency not in normalized:
+            raise ValueError("opening_cash must include the account base currency")
+
+        with self._transaction() as connection:
+            existing = connection.execute(
+                "SELECT base_currency FROM accounts WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+            if existing is not None:
+                current_rows = connection.execute(
+                    """
+                    SELECT currency, settled_amount, reserved_amount
+                    FROM cash_balances WHERE account_id = ?
+                    """,
+                    (account_id,),
+                ).fetchall()
+                current = {
+                    row["currency"]: (
+                        Decimal(row["settled_amount"]),
+                        Decimal(row["reserved_amount"]),
+                    )
+                    for row in current_rows
+                }
+                expected = {currency: (amount, Decimal("0")) for currency, amount in normalized.items()}
+                if (
+                    existing["base_currency"] == base_currency
+                    and current == expected
+                ):
+                    return False
+                raise LedgerIntegrityError("account_id already exists with different opening state")
+
+            connection.execute(
+                "INSERT INTO accounts(account_id, base_currency, created_at) VALUES (?, ?, ?)",
+                (account_id, base_currency, created.isoformat()),
+            )
+            for currency, amount in sorted(normalized.items()):
+                connection.execute(
+                    """
+                    INSERT INTO cash_balances(
+                        account_id, currency, settled_amount, reserved_amount
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (account_id, currency, str(amount), "0"),
+                )
+
+            payload = {
+                "account_id": account_id,
+                "base_currency": base_currency,
+                "opening_cash": {key: str(value) for key, value in sorted(normalized.items())},
+            }
+            event_id = f"account-created-{sha256(account_id.encode()).hexdigest()[:16]}"
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=event_id,
+                    aggregate_type="paper_account",
+                    aggregate_id=account_id,
+                    event_type="account_created",
+                    occurred_at=created,
+                    actor="atlas-paper-ledger",
+                    source="paper-ledger",
+                    payload_json=_json_dumps(payload),
+                ),
+            )
+        return True
+
+    def record_order(self, account_id: str, order: PaperOrder) -> bool:
+        """Persist a submitted order or a permitted non-fill lifecycle transition."""
+        if not isinstance(order, PaperOrder):
+            raise TypeError("order must be a PaperOrder")
+        payload_json = _json_dumps(_order_payload(order))
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            existing = connection.execute(
+                """
+                SELECT payload_json FROM orders
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order.order_id),
+            ).fetchone()
+
+            if existing is None:
+                if order.status is not PaperOrderStatus.PENDING_REVIEW:
+                    raise LedgerError("a new order must begin in pending_review status")
+                prior_intent = connection.execute(
+                    "SELECT order_id FROM orders WHERE account_id = ? AND intent_id = ?",
+                    (account_id, order.intent.intent_id),
+                ).fetchone()
+                if prior_intent is not None:
+                    raise LedgerIntegrityError(
+                        "an order already exists for this intent_id in the account"
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO orders(account_id, order_id, intent_id, status, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        account_id,
+                        order.order_id,
+                        order.intent.intent_id,
+                        order.status.value,
+                        payload_json,
+                    ),
+                )
+                event_type = "order_submitted"
+            else:
+                previous = _order_from_payload(existing["payload_json"])
+                if previous == order:
+                    return False
+                if previous.intent != order.intent:
+                    raise LedgerIntegrityError("an order's intent cannot be changed")
+                if (
+                    previous.filled_quantity != order.filled_quantity
+                    or previous.average_fill_price != order.average_fill_price
+                ):
+                    raise LedgerError("fill state can only be changed by apply_fill")
+                if order.status not in self._ORDER_TRANSITIONS[previous.status]:
+                    raise LedgerError(
+                        f"invalid order transition: {previous.status.value} -> {order.status.value}"
+                    )
+                if order.updated_at < previous.updated_at:
+                    raise LedgerError("order transition timestamp cannot move backwards")
+                if order.status in {
+                    PaperOrderStatus.ACCEPTED,
+                    PaperOrderStatus.REJECTED,
+                }:
+                    gate_row = connection.execute(
+                        """
+                        SELECT allowed, payload_json FROM pretrade_decisions
+                        WHERE account_id = ? AND order_id = ?
+                        """,
+                        (account_id, order.order_id),
+                    ).fetchone()
+                    if gate_row is None:
+                        raise LedgerError(
+                            "a recorded pre-trade decision is required before order approval or rejection"
+                        )
+                    gate_payload = json.loads(gate_row["payload_json"])
+                    gate_allowed = bool(gate_row["allowed"])
+                    gate_evaluated_at = datetime.fromisoformat(
+                        gate_payload["evaluated_at"]
+                    )
+                    if order.updated_at < gate_evaluated_at:
+                        raise LedgerError(
+                            "order decision timestamp cannot precede pre-trade evaluation"
+                        )
+                    if order.status is PaperOrderStatus.ACCEPTED and not gate_allowed:
+                        raise LedgerError("a blocked pre-trade decision cannot be accepted")
+                    if order.status is PaperOrderStatus.REJECTED:
+                        if gate_allowed:
+                            raise LedgerError("an approved pre-trade decision cannot be rejected")
+                        if order.rejection_code != gate_payload.get("rejection_code"):
+                            raise LedgerIntegrityError(
+                                "order rejection_code must match the recorded pre-trade decision"
+                            )
+                connection.execute(
+                    """
+                    UPDATE orders SET status = ?, payload_json = ?
+                    WHERE account_id = ? AND order_id = ?
+                    """,
+                    (order.status.value, payload_json, account_id, order.order_id),
+                )
+                event_type = {
+                    PaperOrderStatus.ACCEPTED: "order_accepted",
+                    PaperOrderStatus.REJECTED: "order_rejected",
+                    PaperOrderStatus.CANCELLED: "order_cancelled",
+                }[order.status]
+
+            event_hash_id = sha256(payload_json.encode()).hexdigest()[:20]
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"order-state-{event_hash_id}",
+                    aggregate_type="paper_order",
+                    aggregate_id=order.order_id,
+                    event_type=event_type,
+                    occurred_at=order.updated_at,
+                    actor="atlas-paper-ledger",
+                    source="paper-ledger",
+                    payload_json=payload_json,
+                ),
+            )
+        return True
+
+    def record_pretrade_decision(
+        self,
+        account_id: str,
+        order_id: str,
+        decision: PreTradeDecision,
+    ) -> bool:
+        """Persist the combined Shariah/risk result for a pending paper order."""
+        _require_text(order_id, "order_id")
+        if not isinstance(decision, PreTradeDecision):
+            raise TypeError("decision must be a PreTradeDecision")
+        payload_json = _json_dumps(decision.to_payload())
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            order_row = connection.execute(
+                """
+                SELECT payload_json FROM orders
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+            if order_row is None:
+                raise LedgerError("pre-trade decision requires a recorded pending order")
+            order = _order_from_payload(order_row["payload_json"])
+            if order.status is not PaperOrderStatus.PENDING_REVIEW:
+                raise LedgerError("pre-trade decisions can only be recorded for pending orders")
+            if decision.intent_id != order.intent.intent_id:
+                raise LedgerIntegrityError("pre-trade decision intent_id does not match order")
+            if decision.evaluated_at < order.updated_at:
+                raise LedgerError("pre-trade decision cannot precede order submission")
+
+            if decision.compliance_decision.policy_checks_passed:
+                review = decision.review
+                if review is None:
+                    raise LedgerError("Shariah approval requires stored review evidence")
+                if (
+                    review.instrument_id != order.intent.proposal.instrument_id
+                    or review.status is not ReviewStatus.APPROVED
+                    or review.transaction_scope != "spot"
+                ):
+                    raise LedgerIntegrityError(
+                        "Shariah review does not match the order's exact spot instrument"
+                    )
+                if not all((
+                    review.reviewer.strip(),
+                    review.methodology.strip(),
+                    review.decision_reference.strip(),
+                )):
+                    raise LedgerError("Shariah approval requires complete reviewer evidence")
+                if (
+                    review.reviewed_at.tzinfo is None
+                    or review.expires_at.tzinfo is None
+                    or review.reviewed_at.astimezone(UTC) > decision.evaluated_at
+                    or review.expires_at.astimezone(UTC) <= decision.evaluated_at
+                ):
+                    raise LedgerError("Shariah review is not current at decision time")
+
+            existing = connection.execute(
+                """
+                SELECT decision_id, payload_json FROM pretrade_decisions
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["decision_id"] == decision.decision_id
+                    and existing["payload_json"] == payload_json
+                ):
+                    return False
+                raise LedgerIntegrityError("a pre-trade decision is already recorded for this order")
+
+            connection.execute(
+                """
+                INSERT INTO pretrade_decisions(
+                    account_id, decision_id, order_id, intent_id, allowed,
+                    evaluated_at, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    account_id,
+                    decision.decision_id,
+                    order_id,
+                    decision.intent_id,
+                    1 if decision.allowed else 0,
+                    decision.evaluated_at.isoformat(),
+                    payload_json,
+                ),
+            )
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"pretrade-decision-{sha256(decision.decision_id.encode()).hexdigest()[:20]}",
+                    aggregate_type="paper_order",
+                    aggregate_id=order_id,
+                    event_type="pretrade_decision_recorded",
+                    occurred_at=decision.evaluated_at,
+                    actor="atlas-pretrade-gate",
+                    source="paper-ledger",
+                    payload_json=payload_json,
+                ),
+            )
+        return True
+
+    def get_pretrade_decision_payload(
+        self, account_id: str, order_id: str
+    ) -> dict[str, Any] | None:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            row = connection.execute(
+                """
+                SELECT payload_json FROM pretrade_decisions
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+        return json.loads(row["payload_json"]) if row is not None else None
+
+    def apply_fill(self, account_id: str, fill: PaperFill) -> bool:
+        """Apply one simulated fill exactly once in a single SQLite transaction."""
+        if not isinstance(fill, PaperFill):
+            raise TypeError("fill must be a PaperFill")
+        fill_json = _json_dumps(_fill_payload(fill))
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            existing_fill = connection.execute(
+                """
+                SELECT payload_json FROM fills
+                WHERE account_id = ? AND fill_id = ?
+                """,
+                (account_id, fill.fill_id),
+            ).fetchone()
+            if existing_fill is not None:
+                if existing_fill["payload_json"] == fill_json:
+                    return False
+                raise LedgerIntegrityError("fill_id already exists with different fill data")
+
+            order_row = connection.execute(
+                """
+                SELECT payload_json FROM orders
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, fill.order_id),
+            ).fetchone()
+            if order_row is None:
+                raise LedgerError("a fill cannot be applied without a recorded paper order")
+            order = _order_from_payload(order_row["payload_json"])
+            if order.status not in {
+                PaperOrderStatus.ACCEPTED,
+                PaperOrderStatus.PARTIALLY_FILLED,
+            }:
+                raise LedgerError("fills require an accepted, non-cancelled paper order")
+
+            intent = order.intent
+            proposal = intent.proposal
+            if fill.intent_id != intent.intent_id:
+                raise LedgerIntegrityError("fill intent_id does not match its paper order")
+            if fill.instrument_id != proposal.instrument_id:
+                raise LedgerIntegrityError("fill instrument does not match its paper order")
+            if fill.side is not proposal.side:
+                raise LedgerIntegrityError("fill side does not match its paper order")
+            if fill.quote_currency != intent.quote_currency:
+                raise LedgerIntegrityError("fill quote currency does not match its paper order")
+            if fill.filled_at < order.submitted_at or fill.filled_at < order.updated_at:
+                raise LedgerError("fill timestamp cannot precede order submission or latest state")
+            existing_position = connection.execute(
+                """
+                SELECT marked_at FROM positions
+                WHERE account_id = ? AND instrument_id = ?
+                """,
+                (account_id, fill.instrument_id),
+            ).fetchone()
+            if (
+                existing_position is not None
+                and fill.filled_at < datetime.fromisoformat(existing_position["marked_at"])
+            ):
+                raise LedgerError("fill timestamp cannot precede the current position mark")
+
+            cumulative_quantity = order.filled_quantity + fill.quantity
+            if cumulative_quantity > intent.quantity:
+                raise LedgerError("cumulative fills cannot exceed the order intent quantity")
+            previous_average = order.average_fill_price or Decimal("0")
+            average_fill_price = (
+                previous_average * order.filled_quantity + fill.price * fill.quantity
+            ) / cumulative_quantity
+            new_status = (
+                PaperOrderStatus.FILLED
+                if cumulative_quantity == intent.quantity
+                else PaperOrderStatus.PARTIALLY_FILLED
+            )
+            updated_order = PaperOrder(
+                order_id=order.order_id,
+                intent=order.intent,
+                status=new_status,
+                submitted_at=order.submitted_at,
+                updated_at=fill.filled_at,
+                filled_quantity=cumulative_quantity,
+                average_fill_price=average_fill_price,
+            )
+
+            if fill.side is Side.BUY:
+                self._apply_buy(connection, account_id, proposal.asset_class, fill)
+            else:
+                self._apply_sell(connection, account_id, proposal.asset_class, fill)
+
+            connection.execute(
+                """
+                INSERT INTO fills(account_id, fill_id, order_id, payload_json)
+                VALUES (?, ?, ?, ?)
+                """,
+                (account_id, fill.fill_id, fill.order_id, fill_json),
+            )
+            connection.execute(
+                """
+                UPDATE orders SET status = ?, payload_json = ?
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (
+                    updated_order.status.value,
+                    _json_dumps(_order_payload(updated_order)),
+                    account_id,
+                    updated_order.order_id,
+                ),
+            )
+
+            event_id = f"fill-applied-{sha256(fill.fill_id.encode()).hexdigest()[:20]}"
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=event_id,
+                    aggregate_type="paper_order",
+                    aggregate_id=fill.order_id,
+                    event_type="paper_fill_applied",
+                    occurred_at=fill.filled_at,
+                    actor="atlas-paper-simulator",
+                    source="paper-ledger",
+                    payload_json=_json_dumps(_fill_payload(fill)),
+                ),
+            )
+        return True
+
+    def _apply_buy(
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        asset_class: AssetClass,
+        fill: PaperFill,
+    ) -> None:
+        cash_row = connection.execute(
+            """
+            SELECT settled_amount, reserved_amount FROM cash_balances
+            WHERE account_id = ? AND currency = ?
+            """,
+            (account_id, fill.quote_currency),
+        ).fetchone()
+        if cash_row is None:
+            raise InsufficientCashError(
+                f"no {fill.quote_currency} cash balance exists for this paper account"
+            )
+        cash = CashBalance(
+            fill.quote_currency,
+            Decimal(cash_row["settled_amount"]),
+            Decimal(cash_row["reserved_amount"]),
+        )
+        debit = fill.total_cash_debit
+        if debit > cash.available_amount:
+            raise InsufficientCashError(
+                f"available {fill.quote_currency} cash is insufficient for simulated buy"
+            )
+
+        position_row = connection.execute(
+            """
+            SELECT asset_class, quantity, average_entry_price, quote_currency
+            FROM positions WHERE account_id = ? AND instrument_id = ?
+            """,
+            (account_id, fill.instrument_id),
+        ).fetchone()
+        old_quantity = Decimal("0")
+        old_cost_basis = Decimal("0")
+        if position_row is not None:
+            if (
+                position_row["asset_class"] != asset_class.value
+                or position_row["quote_currency"] != fill.quote_currency
+            ):
+                raise LedgerIntegrityError("existing position metadata conflicts with the fill")
+            old_quantity = Decimal(position_row["quantity"])
+            old_cost_basis = old_quantity * Decimal(position_row["average_entry_price"])
+
+        new_quantity = old_quantity + fill.quantity
+        new_cost_basis = old_cost_basis + fill.gross_notional + fill.fee_amount
+        new_average_entry = new_cost_basis / new_quantity
+        new_settled = cash.settled_amount - debit
+
+        connection.execute(
+            """
+            UPDATE cash_balances SET settled_amount = ?
+            WHERE account_id = ? AND currency = ?
+            """,
+            (str(new_settled), account_id, fill.quote_currency),
+        )
+        connection.execute(
+            """
+            INSERT INTO positions(
+                account_id, instrument_id, asset_class, quantity,
+                average_entry_price, mark_price, quote_currency, marked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id, instrument_id) DO UPDATE SET
+                quantity = excluded.quantity,
+                average_entry_price = excluded.average_entry_price,
+                mark_price = excluded.mark_price,
+                marked_at = excluded.marked_at
+            """,
+            (
+                account_id,
+                fill.instrument_id,
+                asset_class.value,
+                str(new_quantity),
+                str(new_average_entry),
+                str(fill.price),
+                fill.quote_currency,
+                fill.filled_at.isoformat(),
+            ),
+        )
+
+    def _apply_sell(
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        asset_class: AssetClass,
+        fill: PaperFill,
+    ) -> None:
+        position_row = connection.execute(
+            """
+            SELECT asset_class, quantity, average_entry_price, quote_currency
+            FROM positions WHERE account_id = ? AND instrument_id = ?
+            """,
+            (account_id, fill.instrument_id),
+        ).fetchone()
+        if position_row is None:
+            raise InsufficientPositionError("cannot sell an instrument with no owned position")
+        if (
+            position_row["asset_class"] != asset_class.value
+            or position_row["quote_currency"] != fill.quote_currency
+        ):
+            raise LedgerIntegrityError("position metadata conflicts with the sell fill")
+
+        position_quantity = Decimal(position_row["quantity"])
+        average_entry_price = Decimal(position_row["average_entry_price"])
+        if fill.quantity > position_quantity:
+            raise InsufficientPositionError("sell quantity exceeds the owned position")
+        if fill.fee_amount > fill.gross_notional:
+            raise LedgerError("sell fee cannot exceed gross sale proceeds")
+
+        cash_row = connection.execute(
+            """
+            SELECT settled_amount, reserved_amount FROM cash_balances
+            WHERE account_id = ? AND currency = ?
+            """,
+            (account_id, fill.quote_currency),
+        ).fetchone()
+        current_settled = Decimal(cash_row["settled_amount"]) if cash_row else Decimal("0")
+        reserved = Decimal(cash_row["reserved_amount"]) if cash_row else Decimal("0")
+        proceeds = fill.gross_notional - fill.fee_amount
+        connection.execute(
+            """
+            INSERT INTO cash_balances(
+                account_id, currency, settled_amount, reserved_amount
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(account_id, currency) DO UPDATE SET
+                settled_amount = excluded.settled_amount
+            """,
+            (account_id, fill.quote_currency, str(current_settled + proceeds), str(reserved)),
+        )
+
+        realized_delta = (fill.price - average_entry_price) * fill.quantity - fill.fee_amount
+        realized_row = connection.execute(
+            """
+            SELECT amount FROM realized_pnl
+            WHERE account_id = ? AND currency = ?
+            """,
+            (account_id, fill.quote_currency),
+        ).fetchone()
+        realized_total = (
+            Decimal(realized_row["amount"]) if realized_row is not None else Decimal("0")
+        ) + realized_delta
+        connection.execute(
+            """
+            INSERT INTO realized_pnl(account_id, currency, amount) VALUES (?, ?, ?)
+            ON CONFLICT(account_id, currency) DO UPDATE SET amount = excluded.amount
+            """,
+            (account_id, fill.quote_currency, str(realized_total)),
+        )
+
+        remaining = position_quantity - fill.quantity
+        if remaining == 0:
+            connection.execute(
+                "DELETE FROM positions WHERE account_id = ? AND instrument_id = ?",
+                (account_id, fill.instrument_id),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE positions SET quantity = ?, mark_price = ?, marked_at = ?
+                WHERE account_id = ? AND instrument_id = ?
+                """,
+                (
+                    str(remaining),
+                    str(fill.price),
+                    fill.filled_at.isoformat(),
+                    account_id,
+                    fill.instrument_id,
+                ),
+            )
+
+    def mark_to_market(
+        self,
+        account_id: str,
+        instrument_id: str,
+        *,
+        price: Decimal,
+        marked_at: datetime,
+    ) -> bool:
+        """Update a position mark without creating a fill or changing cash."""
+        _require_text(instrument_id, "instrument_id")
+        _require_amount(price, "price", allow_zero=False)
+        marked = _utc(marked_at, "marked_at")
+        event_suffix = sha256(
+            f"{account_id}|{instrument_id}|{marked.isoformat()}".encode()
+        ).hexdigest()[:20]
+        payload = {
+            "account_id": account_id,
+            "instrument_id": instrument_id,
+            "price": str(price),
+            "marked_at": marked.isoformat(),
+        }
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            position = connection.execute(
+                """
+                SELECT mark_price, marked_at FROM positions
+                WHERE account_id = ? AND instrument_id = ?
+                """,
+                (account_id, instrument_id),
+            ).fetchone()
+            if position is None:
+                raise LedgerError(f"position not found for mark: {instrument_id}")
+            old_time = datetime.fromisoformat(position["marked_at"])
+            old_price = Decimal(position["mark_price"])
+            if marked < old_time:
+                raise LedgerError("mark timestamp cannot move backwards")
+            if marked == old_time:
+                if price == old_price:
+                    return False
+                raise LedgerIntegrityError("a mark timestamp cannot be reused with a new price")
+
+            connection.execute(
+                """
+                UPDATE positions SET mark_price = ?, marked_at = ?
+                WHERE account_id = ? AND instrument_id = ?
+                """,
+                (str(price), marked.isoformat(), account_id, instrument_id),
+            )
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"position-mark-{event_suffix}",
+                    aggregate_type="paper_position",
+                    aggregate_id=f"{account_id}:{instrument_id}",
+                    event_type="position_marked",
+                    occurred_at=marked,
+                    actor="atlas-market-data",
+                    source="paper-ledger",
+                    payload_json=_json_dumps(payload),
+                ),
+            )
+        return True
+
+    def get_order(self, account_id: str, order_id: str) -> PaperOrder | None:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            row = connection.execute(
+                "SELECT payload_json FROM orders WHERE account_id = ? AND order_id = ?",
+                (account_id, order_id),
+            ).fetchone()
+        return _order_from_payload(row["payload_json"]) if row is not None else None
+
+    def get_cash_balances(self, account_id: str) -> tuple[CashBalance, ...]:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT currency, settled_amount, reserved_amount
+                FROM cash_balances WHERE account_id = ? ORDER BY currency
+                """,
+                (account_id,),
+            ).fetchall()
+        return tuple(
+            CashBalance(
+                row["currency"],
+                Decimal(row["settled_amount"]),
+                Decimal(row["reserved_amount"]),
+            )
+            for row in rows
+        )
+
+    def get_positions(self, account_id: str) -> tuple[Position, ...]:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT instrument_id, asset_class, quantity, average_entry_price,
+                       mark_price, quote_currency, marked_at
+                FROM positions WHERE account_id = ? ORDER BY instrument_id
+                """,
+                (account_id,),
+            ).fetchall()
+        return tuple(
+            Position(
+                instrument_id=row["instrument_id"],
+                asset_class=AssetClass(row["asset_class"]),
+                quantity=Decimal(row["quantity"]),
+                average_entry_price=Decimal(row["average_entry_price"]),
+                mark_price=Decimal(row["mark_price"]),
+                quote_currency=row["quote_currency"],
+                marked_at=datetime.fromisoformat(row["marked_at"]),
+            )
+            for row in rows
+        )
+
+    def get_fills(self, account_id: str) -> tuple[PaperFill, ...]:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT payload_json FROM fills
+                WHERE account_id = ? ORDER BY rowid
+                """,
+                (account_id,),
+            ).fetchall()
+        return tuple(_fill_from_payload(row["payload_json"]) for row in rows)
+
+    def get_portfolio_snapshot(
+        self,
+        account_id: str,
+        *,
+        snapshot_id: str,
+        captured_at: datetime,
+        fx_rates: Mapping[str, Decimal] | None = None,
+    ) -> PortfolioSnapshot:
+        """Build a base-currency snapshot; non-base assets require explicit FX rates."""
+        _require_text(snapshot_id, "snapshot_id")
+        captured = _utc(captured_at, "captured_at")
+        rate_map = dict(fx_rates or {})
+        for currency, rate in rate_map.items():
+            _require_currency(currency, "fx_rates currency")
+            _require_amount(rate, f"fx_rates[{currency}]", allow_zero=False)
+
+        with self._reader() as connection:
+            account = self._require_account(connection, account_id)
+            base_currency = account["base_currency"]
+            cash_rows = connection.execute(
+                """
+                SELECT currency, settled_amount, reserved_amount
+                FROM cash_balances WHERE account_id = ? ORDER BY currency
+                """,
+                (account_id,),
+            ).fetchall()
+            position_rows = connection.execute(
+                """
+                SELECT instrument_id, asset_class, quantity, average_entry_price,
+                       mark_price, quote_currency, marked_at
+                FROM positions WHERE account_id = ? ORDER BY instrument_id
+                """,
+                (account_id,),
+            ).fetchall()
+            realized_rows = connection.execute(
+                "SELECT currency, amount FROM realized_pnl WHERE account_id = ?",
+                (account_id,),
+            ).fetchall()
+            latest_event = connection.execute(
+                "SELECT MAX(occurred_at) AS latest_at FROM audit_events WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+
+        if latest_event is not None and latest_event["latest_at"] is not None:
+            latest_at = datetime.fromisoformat(latest_event["latest_at"])
+            if captured < latest_at:
+                raise LedgerError(
+                    "snapshot captured_at cannot precede the latest recorded ledger event"
+                )
+
+        cash_balances = tuple(
+            CashBalance(
+                row["currency"],
+                Decimal(row["settled_amount"]),
+                Decimal(row["reserved_amount"]),
+            )
+            for row in cash_rows
+        )
+        positions = tuple(
+            Position(
+                instrument_id=row["instrument_id"],
+                asset_class=AssetClass(row["asset_class"]),
+                quantity=Decimal(row["quantity"]),
+                average_entry_price=Decimal(row["average_entry_price"]),
+                mark_price=Decimal(row["mark_price"]),
+                quote_currency=row["quote_currency"],
+                marked_at=datetime.fromisoformat(row["marked_at"]),
+            )
+            for row in position_rows
+        )
+
+        def rate_for(currency: str) -> Decimal:
+            if currency == base_currency:
+                return Decimal("1")
+            rate = rate_map.get(currency)
+            if rate is None:
+                raise ValueError(
+                    f"an explicit {currency}-to-{base_currency} FX rate is required"
+                )
+            return rate
+
+        equity = sum(
+            (cash.settled_amount * rate_for(cash.currency) for cash in cash_balances),
+            Decimal("0"),
+        )
+        gross_exposure = sum(
+            (position.market_value * rate_for(position.quote_currency) for position in positions),
+            Decimal("0"),
+        )
+        equity += gross_exposure
+        unrealized_pnl = sum(
+            (position.unrealized_pnl * rate_for(position.quote_currency) for position in positions),
+            Decimal("0"),
+        )
+        realized_pnl = sum(
+            (
+                Decimal(row["amount"]) * rate_for(row["currency"])
+                for row in realized_rows
+            ),
+            Decimal("0"),
+        )
+
+        return PortfolioSnapshot(
+            snapshot_id=snapshot_id,
+            captured_at=captured,
+            base_currency=base_currency,
+            cash_balances=cash_balances,
+            positions=positions,
+            equity=equity,
+            gross_exposure=gross_exposure,
+            realized_pnl=realized_pnl,
+            unrealized_pnl=unrealized_pnl,
+        )
+
+    def verify_audit_chain(self, account_id: str) -> bool:
+        """Verify the stored per-account audit hash chain."""
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT event_id, aggregate_type, aggregate_id, event_type, occurred_at,
+                       actor, source, payload_json, schema_version, previous_hash, event_hash
+                FROM audit_events WHERE account_id = ? ORDER BY sequence
+                """,
+                (account_id,),
+            ).fetchall()
+
+        previous_hash = ""
+        for row in rows:
+            if row["previous_hash"] != previous_hash:
+                return False
+            event_data = {
+                "event_id": row["event_id"],
+                "aggregate_type": row["aggregate_type"],
+                "aggregate_id": row["aggregate_id"],
+                "event_type": row["event_type"],
+                "occurred_at": row["occurred_at"],
+                "actor": row["actor"],
+                "source": row["source"],
+                "payload_json": row["payload_json"],
+                "schema_version": row["schema_version"],
+                "previous_hash": previous_hash,
+            }
+            expected_hash = sha256(_json_dumps(event_data).encode()).hexdigest()
+            if row["event_hash"] != expected_hash:
+                return False
+            previous_hash = expected_hash
+        return True
+
+    def _append_event(
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        event: AuditEvent,
+    ) -> bool:
+        existing = connection.execute(
+            """
+            SELECT aggregate_type, aggregate_id, event_type, occurred_at, actor,
+                   source, payload_json, schema_version
+            FROM audit_events WHERE account_id = ? AND event_id = ?
+            """,
+            (account_id, event.event_id),
+        ).fetchone()
+
+        if existing is not None:
+            expected = (
+                event.aggregate_type,
+                event.aggregate_id,
+                event.event_type,
+                event.occurred_at.isoformat(),
+                event.actor,
+                event.source,
+                event.payload_json,
+                event.schema_version,
+            )
+            actual = tuple(existing[key] for key in (
+                "aggregate_type", "aggregate_id", "event_type", "occurred_at",
+                "actor", "source", "payload_json", "schema_version",
+            ))
+            if actual == expected:
+                return False
+            raise LedgerIntegrityError("audit event_id already exists with different content")
+
+        last = connection.execute(
+            """
+            SELECT event_hash, occurred_at FROM audit_events
+            WHERE account_id = ? ORDER BY sequence DESC LIMIT 1
+            """,
+            (account_id,),
+        ).fetchone()
+        if last is not None:
+            last_occurred_at = datetime.fromisoformat(last["occurred_at"])
+            if event.occurred_at < last_occurred_at:
+                raise LedgerError("audit event timestamp cannot move backwards")
+        previous_hash = last["event_hash"] if last is not None else ""
+        event_data = {
+            "event_id": event.event_id,
+            "aggregate_type": event.aggregate_type,
+            "aggregate_id": event.aggregate_id,
+            "event_type": event.event_type,
+            "occurred_at": event.occurred_at.isoformat(),
+            "actor": event.actor,
+            "source": event.source,
+            "payload_json": event.payload_json,
+            "schema_version": event.schema_version,
+            "previous_hash": previous_hash,
+        }
+        event_hash = sha256(_json_dumps(event_data).encode()).hexdigest()
+        connection.execute(
+            """
+            INSERT INTO audit_events(
+                account_id, event_id, aggregate_type, aggregate_id, event_type,
+                occurred_at, actor, source, payload_json, schema_version,
+                previous_hash, event_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                account_id,
+                event.event_id,
+                event.aggregate_type,
+                event.aggregate_id,
+                event.event_type,
+                event.occurred_at.isoformat(),
+                event.actor,
+                event.source,
+                event.payload_json,
+                event.schema_version,
+                previous_hash,
+                event_hash,
+            ),
+        )
+        return True
+
