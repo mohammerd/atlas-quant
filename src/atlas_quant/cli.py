@@ -364,6 +364,13 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
     result = run_walk_forward_lightgbm_experiment(bars, config)
     result["data_provenance"] = data_provenance
     result["data_adjustment_notes"] = adjustment_notes
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        result=result,
+    )
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
