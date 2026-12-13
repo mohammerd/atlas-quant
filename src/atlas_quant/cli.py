@@ -38,6 +38,7 @@ from atlas_quant.data.parquet_store import (
     write_bars_parquet,
 )
 from atlas_quant.data.duckdb_analytics import profile_parquet
+from atlas_quant.data.research_input import load_research_input
 from atlas_quant.demo import run_demo
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar
@@ -143,7 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
     research = sub.add_parser("research", help="Quantitative research utilities")
     research_commands = research.add_subparsers(dest="research_command", required=True)
     backtest = research_commands.add_parser("backtest", help="Run long-only baseline vs buy-and-hold")
-    backtest.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    backtest.add_argument("--input", required=True, help="Canonical Atlas CSV or Parquet dataset")
     backtest.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     backtest.add_argument("--fast-window", type=int, default=20)
     backtest.add_argument("--slow-window", type=int, default=50)
@@ -157,7 +158,7 @@ def _build_parser() -> argparse.ArgumentParser:
     train = research_commands.add_parser(
         "train-lightgbm", help="Train and evaluate a chronological next-period classifier"
     )
-    train.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    train.add_argument("--input", required=True, help="Canonical Atlas CSV or Parquet dataset")
     train.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     train.add_argument("--lookback", type=int, default=20)
     train.add_argument("--horizon", type=int, default=1)
@@ -170,7 +171,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "walk-forward-lightgbm",
         help="Evaluate LightGBM over multiple chronological out-of-sample windows",
     )
-    walk_forward.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    walk_forward.add_argument("--input", required=True, help="Canonical Atlas CSV or Parquet dataset")
     walk_forward.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     walk_forward.add_argument("--lookback", type=int, default=20)
     walk_forward.add_argument("--horizon", type=int, default=1)
@@ -186,7 +187,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "paper-simulate",
         help="Run a next-bar paper simulation through Shariah and risk gates",
     )
-    paper.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    paper.add_argument("--input", required=True, help="Canonical Atlas CSV or Parquet dataset")
     paper.add_argument("--account-id", required=True, help="Fresh local paper account identifier")
     paper.add_argument("--ledger", default=".atlas/paper-ledger.sqlite3")
     paper.add_argument(
@@ -294,11 +295,10 @@ def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
 
 
 def _run_paper_simulation(args: argparse.Namespace) -> int:
-    bars, dataset_sha256 = read_bars_with_checksum(args.input)
+    bars, dataset_sha256, data_provenance = load_research_input(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     if args.strategy == "moving-average":
@@ -444,31 +444,6 @@ def _parse_request_parameters(values: list[str]) -> dict[str, str]:
     return parameters
 
 
-def _manifest_payload(input_path: str, dataset_sha256: str) -> dict[str, object]:
-    sidecar = default_manifest_path(input_path)
-    if not sidecar.exists():
-        return {
-            "status": "missing",
-            "manifest_path": str(sidecar),
-            "warning": "No manifest found; dataset provenance and checksum are not verified.",
-        }
-    manifest = verify_dataset_manifest(input_path)
-    if manifest.sha256 != dataset_sha256:
-        raise ValueError(
-            "dataset changed after it was loaded; restart the research run with a stable input file"
-        )
-    return {
-        "status": "verified",
-        "manifest_path": str(sidecar),
-        "sha256": manifest.sha256,
-        "provider": manifest.provider,
-        "retrieved_at": manifest.retrieved_at,
-        "data_rights_status": manifest.data_rights_status,
-        "adjustment_policy": manifest.adjustment_policy,
-        "corporate_action_coverage": manifest.corporate_action_coverage,
-    }
-
-
 def _adjustment_notes(bars: Sequence[MarketBar]) -> list[str]:
     notes: list[str] = []
     if bars and bars[0].asset_class is AssetClass.EQUITY:
@@ -557,6 +532,16 @@ def _run_profile_parquet(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_canonical_bars(input_path: str | Path) -> list[MarketBar]:
+    """Read canonical daily bars from CSV or Atlas Parquet input."""
+    suffix = Path(input_path).suffix.casefold()
+    if suffix == ".csv":
+        return read_bars(input_path)
+    if suffix == ".parquet":
+        return read_bars_parquet(input_path)
+    raise ValueError("market data input must be a canonical .csv or Atlas .parquet file")
+
+
 def _run_create_manifest(args: argparse.Namespace) -> int:
     bars = read_bars(args.input)
     report = validate_bars(bars)
@@ -629,11 +614,10 @@ def _equity_curve_chart_points(
 
 
 def _run_research_backtest(args: argparse.Namespace) -> int:
-    bars, dataset_sha256 = read_bars_with_checksum(args.input)
+    bars, dataset_sha256, data_provenance = load_research_input(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
     strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
     periods_per_year = args.periods_per_year or (
@@ -704,11 +688,10 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
 
 
 def _run_lightgbm_research(args: argparse.Namespace) -> int:
-    bars, dataset_sha256 = read_bars_with_checksum(args.input)
+    bars, dataset_sha256, data_provenance = load_research_input(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.lightgbm_experiment import (
@@ -741,11 +724,10 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
 
 
 def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
-    bars, dataset_sha256 = read_bars_with_checksum(args.input)
+    bars, dataset_sha256, data_provenance = load_research_input(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.walk_forward import (
@@ -912,7 +894,7 @@ def main() -> int:
                 f"(sha256={manifest.sha256})"
             )
             return 0
-        bars = read_bars(args.input)
+        bars = _read_canonical_bars(args.input)
         if args.data_command == "report":
             print(build_market_report(bars))
             return 0
