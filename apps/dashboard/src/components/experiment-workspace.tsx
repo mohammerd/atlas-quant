@@ -454,6 +454,9 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
   const equityCurve = Array.isArray(portfolio.equity_curve)
     ? portfolio.equity_curve.map(asRecord).slice(-15)
     : [];
+  const equityCurveSourcePoints = typeof portfolio.equity_curve_source_points === "number"
+    ? portfolio.equity_curve_source_points
+    : equityCurve.length;
   const totalInputs = run.datasets.length;
   const cashWeight = portfolio.cash_weight;
 
@@ -540,12 +543,12 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
       <section className="experiment-detail-section">
         <h4>Portfolio equity history</h4>
         <p className="experiment-local-note">
-          Showing the most recent {equityCurve.length} points from the saved, complete portfolio curve.
+          Showing the latest {equityCurve.length} points from a deterministic sample of {equityCurveSourcePoints.toLocaleString()} full-history observations. Summary metrics use the complete series.
         </p>
         <div className="experiment-metric-table-wrap">
           <table className="experiment-metric-table">
             <thead>
-              <tr><th>Timestamp</th><th>Equity</th><th>Period return</th><th>Exposure</th><th>Turnover</th><th>Transaction cost</th></tr>
+              <tr><th>Timestamp</th><th>Equity</th><th>Period return</th><th>Drawdown</th><th>Exposure</th><th>Turnover</th><th>Transaction cost</th></tr>
             </thead>
             <tbody>
               {equityCurve.map((point, index) => (
@@ -553,12 +556,13 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
                   <td>{typeof point.timestamp === "string" ? formatDate(point.timestamp) : "Unknown"}</td>
                   <td>{formatMetric("ending_equity", point.equity)}</td>
                   <td>{formatMetric("total_return", point.period_return)}</td>
+                  <td>{formatMetric("max_drawdown", point.drawdown)}</td>
                   <td>{formatMetric("average_gross_exposure", point.gross_exposure)}</td>
                   <td>{formatMetric("total_turnover", point.turnover)}</td>
                   <td>{formatMetric("total_transaction_cost", point.transaction_cost)}</td>
                 </tr>
               ))}
-              {equityCurve.length === 0 ? <tr><td colSpan={6}>No equity-curve points were saved.</td></tr> : null}
+              {equityCurve.length === 0 ? <tr><td colSpan={7}>No equity-curve points were saved.</td></tr> : null}
             </tbody>
           </table>
         </div>
