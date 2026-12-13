@@ -1,6 +1,6 @@
 # Local experiment run records
 
-The Atlas CLI saves one JSON artefact for each completed backtest, LightGBM test run and expanding walk-forward evaluation.
+The Atlas CLI saves one JSON artefact for each completed backtest, LightGBM test run, expanding walk-forward evaluation and gated paper simulation.
 
 ## Default location
 
@@ -22,6 +22,7 @@ The run directory is ignored by Git. No existing run is updated by a later exper
 atlas research backtest --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research train-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research walk-forward-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
+atlas research paper-simulate --input datasets/my-data.csv --account-id paper-run-001 --run-dir reports/local-runs
 ```
 
 ## Record contents
@@ -30,7 +31,7 @@ Each `atlas.experiment-run.v1` record contains:
 - A unique run ID, UTC creation timestamp, command, method name and completed status.
 - Dataset filename, SHA-256 of the exact CSV bytes, observation count, instrument, asset class, venue, timeframe, currency, source, adjustment label and time coverage.
 - Dataset manifest status, manifest checksum/provider where available, and recorded data-rights status.
-- Research configuration or backtest cost assumptions.
+- Research configuration or backtest cost assumptions. Paper-simulation records also include portfolio snapshots, simulated orders and fills, risk/Shariah decisions, and audit-chain verification. They never include broker credentials or live order identifiers.
 - Summary metrics for the run and the complete JSON research report returned by the Python research workflow.
 - For backtests, deterministic display samples of the strategy and buy-and-hold equity curves, including drawdown at each sampled point; up to 1,500 points per series with both endpoints preserved.
 - Code revision only when `ATLAS_CODE_REVISION` or the CI-provided `GITHUB_SHA` environment variable is set.
@@ -51,6 +52,6 @@ These routes are a local developer integration, not a production API. They have 
 
 ## Interpreting run results
 
-Backtest results are historical simulations with the execution timing and cost assumptions stored in the record. Classification accuracy, log loss and Brier score are model-evaluation metrics, not expected returns. Walk-forward folds are chronological diagnostics and do not replace a separately locked final holdout.
+Backtest results are historical simulations with the execution timing and cost assumptions stored in the record. Paper-simulation records replay the strategy through the independent Shariah/risk gates and local SQLite ledger; their fills are simulated at the next bar close and are not exchange or broker transactions. Classification accuracy, log loss and Brier score are model-evaluation metrics, not expected returns. Walk-forward folds are chronological diagnostics and do not replace a separately locked final holdout.
 
 Backtest headline metrics are computed from the full equity curves. The dashboard charts use a deterministic, evenly spaced sample of up to 1,500 points per series to bound local artefact size; drawdown values at those points are calculated against the full-history high-water mark. A run is not an investment recommendation, a live trading signal, a Shariah ruling or evidence of profitability. A manifest checksum match is not proof of market-data validity, licence rights or instrument permissibility.
