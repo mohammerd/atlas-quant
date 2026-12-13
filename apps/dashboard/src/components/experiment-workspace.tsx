@@ -22,7 +22,7 @@ type MetricMap = Record<string, number | string | null>;
 type RunSummary = {
   run_id: string;
   created_at: string;
-  command: "backtest" | "train-lightgbm" | "walk-forward-lightgbm";
+  command: "backtest" | "train-lightgbm" | "walk-forward-lightgbm" | "paper-simulate";
   experiment: string;
   status: string;
   instrument_id: string;
@@ -84,7 +84,8 @@ type RunDetailResponse =
 const commandLabels: Record<RunSummary["command"], string> = {
   backtest: "Baseline backtest",
   "train-lightgbm": "LightGBM test",
-  "walk-forward-lightgbm": "Walk-forward"
+  "walk-forward-lightgbm": "Walk-forward",
+  "paper-simulate": "Paper simulation"
 };
 
 const metricLabels: Record<string, string> = {
@@ -107,7 +108,15 @@ const metricLabels: Record<string, string> = {
   baseline_accuracy: "Baseline accuracy",
   baseline_log_loss: "Baseline log loss",
   fold_count: "Walk-forward folds",
-  out_of_sample_samples: "Out-of-sample samples"
+  out_of_sample_samples: "Out-of-sample samples",
+  ending_equity: "Ending equity",
+  realized_pnl: "Realized P&L",
+  unrealized_pnl: "Unrealized P&L",
+  gross_exposure: "Gross exposure",
+  accepted_orders: "Accepted orders",
+  rejected_orders: "Rejected orders",
+  filled_orders: "Filled orders",
+  fill_count: "Simulated fills"
 };
 
 const percentageMetrics = new Set([
@@ -173,7 +182,7 @@ function metricLabel(key: string): string {
 }
 
 function primaryMetric(run: RunSummary): { label: string; value: string } {
-  const key = run.command === "backtest"
+  const key = run.command === "backtest" || run.command === "paper-simulate"
     ? "total_return"
     : "accuracy_at_0_5";
   const value = run.summary[key];
@@ -297,6 +306,124 @@ function FoldTable({ folds }: { folds: unknown[] }) {
   );
 }
 
+function PaperSimulationDetail({ result }: { result: Record<string, unknown> }) {
+  const portfolio = asRecord(result.portfolio);
+  const finalSnapshot = asRecord(result.final_snapshot);
+  const cashBalances = Array.isArray(finalSnapshot.cash_balances)
+    ? finalSnapshot.cash_balances.map(asRecord)
+    : [];
+  const positions = Array.isArray(finalSnapshot.positions)
+    ? finalSnapshot.positions.map(asRecord)
+    : [];
+  const fills = Array.isArray(result.fills) ? result.fills.map(asRecord) : [];
+  const decisions = Array.isArray(result.pretrade_decisions)
+    ? result.pretrade_decisions.map(asRecord)
+    : [];
+
+  return (
+    <>
+      <section className="experiment-detail-section">
+        <h4>Paper portfolio outcome</h4>
+        <p className="experiment-local-note">
+          These figures come from the saved local paper ledger replay. They are simulated values, not a broker account or live performance.
+        </p>
+        <div className="experiment-record-grid">
+          <div><span>Ending equity</span><strong>{formatMetric("ending_equity", portfolio.ending_equity)}</strong></div>
+          <div><span>Realized P&L</span><strong>{formatMetric("realized_pnl", portfolio.realized_pnl)}</strong></div>
+          <div><span>Unrealized P&L</span><strong>{formatMetric("unrealized_pnl", portfolio.unrealized_pnl)}</strong></div>
+          <div><span>Gross exposure</span><strong>{formatMetric("gross_exposure", portfolio.gross_exposure)}</strong></div>
+          <div><span>Simulated fills</span><strong>{String(portfolio.fill_count ?? 0)}</strong></div>
+          <div><span>Audit chain</span><strong>{result.audit_chain_verified === true ? "Verified" : "Not verified"}</strong></div>
+        </div>
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Cash balances and open positions</h4>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead><tr><th>Type</th><th>Instrument / currency</th><th>Quantity</th><th>Average price</th><th>Mark / amount</th></tr></thead>
+            <tbody>
+              {cashBalances.map((cash, index) => (
+                <tr key={"cash-" + index}>
+                  <td>Cash</td>
+                  <td>{String(cash.currency ?? "Unknown")}</td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td>{String(cash.settled_amount ?? "—")}</td>
+                </tr>
+              ))}
+              {positions.map((position, index) => (
+                <tr key={"position-" + index}>
+                  <td>Long position</td>
+                  <td>{String(position.instrument_id ?? "Unknown")}</td>
+                  <td>{String(position.quantity ?? "—")}</td>
+                  <td>{String(position.average_entry_price ?? "—")}</td>
+                  <td>{String(position.mark_price ?? "—")}</td>
+                </tr>
+              ))}
+              {cashBalances.length === 0 && positions.length === 0 ? (
+                <tr><td colSpan={5}>No open cash or position records in the saved snapshot.</td></tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Simulated fills</h4>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead><tr><th>Time</th><th>Side</th><th>Instrument</th><th>Quantity</th><th>Price</th><th>Fee</th></tr></thead>
+            <tbody>
+              {fills.map((fill, index) => (
+                <tr key={String(fill.fill_id ?? index)}>
+                  <td>{typeof fill.filled_at === "string" ? formatDate(fill.filled_at) : "Unknown"}</td>
+                  <td>{String(fill.side ?? "Unknown")}</td>
+                  <td>{String(fill.instrument_id ?? "Unknown")}</td>
+                  <td>{String(fill.quantity ?? "—")}</td>
+                  <td>{String(fill.price ?? "—")}</td>
+                  <td>{String(fill.fee_amount ?? "—")} {String(fill.fee_currency ?? "")}</td>
+                </tr>
+              ))}
+              {fills.length === 0 ? <tr><td colSpan={6}>No simulated fills were generated.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Pre-trade decisions</h4>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead><tr><th>Time</th><th>Instrument</th><th>Decision</th><th>Shariah result</th><th>Risk result</th><th>Reason</th></tr></thead>
+            <tbody>
+              {decisions.map((decision, index) => {
+                const compliance = asRecord(decision.compliance);
+                const risk = asRecord(decision.risk);
+                const rejectionCodes = Array.isArray(risk.rejection_codes)
+                  ? risk.rejection_codes.map(String).join(", ")
+                  : "";
+                const reason = decision.rejection_code ?? compliance.code ?? rejectionCodes ?? "—";
+                return (
+                  <tr key={String(decision.decision_id ?? index)}>
+                    <td>{typeof decision.evaluated_at === "string" ? formatDate(decision.evaluated_at) : "Unknown"}</td>
+                    <td>{String(asRecord(decision.review).instrument_id ?? "—")}</td>
+                    <td>{decision.allowed === true ? "Allowed for paper" : "Blocked"}</td>
+                    <td>{compliance.policy_checks_passed === true ? "Passed" : String(compliance.code ?? "Blocked")}</td>
+                    <td>{String(risk.outcome ?? "Unknown")}</td>
+                    <td>{String(reason)}</td>
+                  </tr>
+                );
+              })}
+              {decisions.length === 0 ? <tr><td colSpan={6}>No pre-trade decisions recorded.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}
+
 function RunDetail({ run }: { run: RunRecord }) {
   const result = asRecord(run.result);
   const strategy = asRecord(result.strategy);
@@ -409,6 +536,10 @@ function RunDetail({ run }: { run: RunRecord }) {
         </>
       ) : null}
 
+      {run.command === "paper-simulate" ? (
+        <PaperSimulationDetail result={result} />
+      ) : null}
+
       <ConfigurationList config={run.config} />
       <div className="experiment-boundary">
         <Activity size={14} />
@@ -418,7 +549,13 @@ function RunDetail({ run }: { run: RunRecord }) {
   );
 }
 
-export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
+export function ExperimentWorkspace({
+  localMode,
+  paperOnly = false
+}: {
+  localMode: boolean;
+  paperOnly?: boolean;
+}) {
   const [response, setResponse] = useState<RunListResponse | { status: "loading" }>(() =>
     localMode ? { status: "loading" } : {
       status: "unavailable",
@@ -426,7 +563,7 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
     }
   );
   const [query, setQuery] = useState("");
-  const [methodFilter, setMethodFilter] = useState("all");
+  const [methodFilter, setMethodFilter] = useState(paperOnly ? "paper-simulate" : "all");
   const [selectedRun, setSelectedRun] = useState<RunRecord | null>(null);
   const [detailStatus, setDetailStatus] = useState<"idle" | "loading" | "error">("idle");
 
@@ -458,11 +595,12 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
   const filteredRuns = useMemo(() => {
     const term = query.trim().toLowerCase();
     return runs.filter((run) => {
-      const matchesMethod = methodFilter === "all" || run.command === methodFilter;
+      const matchesMethod = (methodFilter === "all" || run.command === methodFilter) &&
+        (!paperOnly || run.command === "paper-simulate");
       const searchable = [run.experiment, run.instrument_id, run.dataset_file, run.run_id].join(" ").toLowerCase();
       return matchesMethod && (!term || searchable.includes(term));
     });
-  }, [runs, query, methodFilter]);
+  }, [runs, query, methodFilter, paperOnly]);
 
   const refresh = () => {
     setResponse({ status: "loading" });
@@ -487,6 +625,7 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
   const backtests = runs.filter((run) => run.command === "backtest").length;
   const modelRuns = runs.filter((run) => run.command === "train-lightgbm").length;
   const walkForwardRuns = runs.filter((run) => run.command === "walk-forward-lightgbm").length;
+  const paperRuns = runs.filter((run) => run.command === "paper-simulate").length;
 
   if (!localMode) {
     return (
@@ -513,8 +652,10 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
         <div className="experiment-workspace-heading">
           <div>
             <div className="dataset-section-kicker">Research records</div>
-            <h2>Experiment history</h2>
-            <p>Completed CLI runs saved with their dataset checksum, configuration and evaluation results.</p>
+            <h2>{paperOnly ? "Paper simulation history" : "Experiment history"}</h2>
+            <p>{paperOnly
+              ? "Inspect saved paper portfolios, simulated fills and independent Shariah/risk decisions."
+              : "Completed CLI runs saved with their dataset checksum, configuration and evaluation results."}</p>
           </div>
           <div className="experiment-history-actions">
             {response.status === "available" ? (
@@ -532,8 +673,12 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
           <div className="experiment-empty">
             <FlaskConical size={20} />
             <h3>No experiment records yet</h3>
-            <p>Run a backtest or model evaluation from the repository root. Completed runs are saved automatically.</p>
-            <code>atlas research backtest --input datasets/your-data.csv</code>
+            <p>{paperOnly
+              ? "No paper simulation records exist yet. Run the local paper simulator from the repository root."
+              : "Run a backtest, model evaluation or paper simulation from the repository root. Completed runs are saved automatically."}</p>
+            <code>{paperOnly
+              ? "atlas research paper-simulate --input datasets/your-data.csv --account-id paper-demo-001"
+              : "atlas research backtest --input datasets/your-data.csv"}</code>
           </div>
         ) : null}
 
@@ -547,10 +692,21 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
         {response.status === "available" ? (
           <>
             <div className="experiment-summary-grid">
-              <div><span>Total runs</span><strong>{response.run_count}</strong><small>Latest 100 at most</small></div>
-              <div><span>Backtests</span><strong>{backtests}</strong><small>Long-only historical tests</small></div>
-              <div><span>Model tests</span><strong>{modelRuns}</strong><small>Held-out evaluation</small></div>
-              <div><span>Walk-forward</span><strong>{walkForwardRuns}</strong><small>Chronological test folds</small></div>
+              {paperOnly ? (
+                <>
+                  <div><span>Paper runs</span><strong>{paperRuns}</strong><small>Saved local simulations</small></div>
+                  <div><span>Accepted orders</span><strong>{runs.filter((run) => run.command === "paper-simulate").reduce((sum, run) => sum + Number(run.summary.accepted_orders ?? 0), 0)}</strong><small>Passed both gates</small></div>
+                  <div><span>Rejected orders</span><strong>{runs.filter((run) => run.command === "paper-simulate").reduce((sum, run) => sum + Number(run.summary.rejected_orders ?? 0), 0)}</strong><small>Blocked by a gate</small></div>
+                  <div><span>Simulated fills</span><strong>{runs.filter((run) => run.command === "paper-simulate").reduce((sum, run) => sum + Number(run.summary.fill_count ?? 0), 0)}</strong><small>No exchange orders sent</small></div>
+                </>
+              ) : (
+                <>
+                  <div><span>Total runs</span><strong>{response.run_count}</strong><small>Latest 100 at most</small></div>
+                  <div><span>Backtests</span><strong>{backtests}</strong><small>Long-only historical tests</small></div>
+                  <div><span>Model tests</span><strong>{modelRuns}</strong><small>Held-out evaluation</small></div>
+                  <div><span>Walk-forward</span><strong>{walkForwardRuns}</strong><small>Chronological test folds</small></div>
+                </>
+              )}
             </div>
             {response.truncated || response.invalid_artifacts > 0 ? (
               <div className="experiment-list-warning">
@@ -577,6 +733,7 @@ export function ExperimentWorkspace({ localMode }: { localMode: boolean }) {
                   <option value="backtest">Backtest</option>
                   <option value="train-lightgbm">LightGBM test</option>
                   <option value="walk-forward-lightgbm">Walk-forward</option>
+                  <option value="paper-simulate">Paper simulation</option>
                 </select>
               </label>
             </div>

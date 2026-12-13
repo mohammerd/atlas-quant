@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LockKeyhole,
   Menu,
+  Wallet,
   ScrollText,
   ShieldCheck,
   X
@@ -21,7 +22,8 @@ const navigation = [
     items: [
       { href: "/", label: "Overview", icon: LayoutDashboard },
       { href: "/datasets", label: "Datasets", icon: Database },
-      { href: "/experiments", label: "Experiments", icon: FlaskConical }
+      { href: "/experiments", label: "Experiments", icon: FlaskConical },
+      { href: "/paper", label: "Paper portfolio", icon: Wallet }
     ]
   },
   {
