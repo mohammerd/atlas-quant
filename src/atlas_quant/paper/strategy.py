@@ -240,7 +240,6 @@ class PaperStrategyRunner:
         identity_payload: dict[str, Any] = {
             "strategy_id": self.strategy_id,
             "strategy_version": self.strategy_version,
-            "portfolio_snapshot_id": portfolio.snapshot_id,
             "instrument_id": latest.instrument_id,
             "signal_at": signal_at.isoformat(),
             "bars": [
