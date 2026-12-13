@@ -16,6 +16,35 @@ The strategy is passed only a validated, immutable history ending at the signal 
 - A configurable minimum notional threshold to avoid tiny rebalances.
 - The instrument quote currency must equal the portfolio base currency. Multi-currency target-weight calculation requires a future explicit conversion-rate contract.
 
+## Local CLI
+
+Create a paper-only account with starting cash:
+
+```bash
+atlas paper account-create \
+  --database .atlas/paper.sqlite \
+  --account-id research-demo \
+  --base-currency USD \
+  --opening-cash 10000
+```
+
+Generate a long/cash strategy proposal from a validated canonical CSV:
+
+```bash
+atlas paper propose \
+  --database .atlas/paper.sqlite \
+  --account-id research-demo \
+  --input datasets/your-instrument.csv \
+  --strategy moving-average \
+  --strategy-version 1.0.0 \
+  --fast-window 20 \
+  --slow-window 50
+```
+
+The command writes a `pending_review` paper order and audit event when a buy/sell intent is generated. Repeating an identical signal is idempotent. A hold signal creates no order. Non-base-currency balances and positions require explicit `--fx-rate CURRENCY=BASE_RATE` arguments to construct the portfolio snapshot.
+
+The CLI output explicitly reports that risk and Shariah evaluations have **not** been run. It never accepts or executes the order. Until a separate workflow records both approvals, the ledger must keep the order pending or reject it. This first CLI slice supports one instrument whose quote currency matches the account base currency.
+
 ## Governance separation
 
 The caller supplies a `TradeProposal` template. The runner changes only the side to match the calculated rebalance. It does not set or infer cash funding, ownership, possession, leverage, financing charges, FX settlement or Shariah review evidence.
