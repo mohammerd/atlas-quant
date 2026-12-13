@@ -37,6 +37,22 @@ atlas data verify-manifest --input datasets/my-equity.csv
 
 Research reports include manifest status and checksum details when a sidecar exists. A missing sidecar is reported as missing provenance. If a sidecar exists but the CSV has changed, the research command fails rather than silently using a different file.
 
+## Parquet analytical snapshots
+
+Install the optional storage and query dependencies with python -m pip install -e ".[data]".
+
+The CLI can export a validated CSV snapshot to an Atlas Parquet file:
+
+~~~bash
+atlas data export-parquet --input datasets/my-equity.csv --output datasets/processed/my-equity.parquet
+atlas data validate-parquet --input datasets/processed/my-equity.parquet
+atlas data profile-parquet --input datasets/processed/my-equity.parquet
+~~~
+
+The Parquet schema is versioned and stores canonical OHLCV values as Arrow decimal columns, timestamps as UTC, and a SHA-256 checksum of the exact source CSV bytes. If the CSV has a manifest, export verifies it before writing and retains its checksum, provider name, data-rights status and verification state in file metadata. If no manifest exists, the file metadata records that provenance is missing. The exporter does not infer a retrieval time or alter the underlying rights status.
+
+Use the --overwrite option only when intentionally replacing an existing local snapshot. Re-exporting a changed CSV produces a different Parquet checksum. Parquet metadata is not a signed provider attestation, a substitute for an independent data-rights review, or a replacement for the existing CSV manifest. The historical backtest, model-training and paper-simulation CLI commands continue to consume CSV in this milestone.
+
 ## Corporate actions and adjustment limitations
 
 The manifest records the adjustment label already present on the bars; it does not adjust prices or validate the provider's adjustment methodology. Corporate-action coverage defaults to `not_assessed` unless the caller supplies a more specific statement.
