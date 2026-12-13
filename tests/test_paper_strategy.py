@@ -242,6 +242,17 @@ def test_runner_rejects_invalid_or_out_of_order_history():
         runner.propose(bars, make_snapshot(), proposal_template=make_template())
 
 
+@pytest.mark.parametrize("close", ["-1", "NaN", "Infinity"])
+def test_runner_rejects_non_positive_or_non_finite_market_prices(close):
+    runner = make_runner(FixedWeightStrategy(0.2))
+    with pytest.raises(ValueError, match="finite Decimal|prices must be positive"):
+        runner.propose(
+            [make_bar(close=close)],
+            make_snapshot(),
+            proposal_template=make_template(),
+        )
+
+
 def test_runner_rejects_multi_instrument_history():
     runner = make_runner(FixedWeightStrategy(0.2))
     bars = [make_bar(instrument="ABC"), make_bar(timestamp=NOW + timedelta(days=1), instrument="XYZ")]
@@ -279,3 +290,18 @@ def test_runner_identity_changes_with_strategy_version():
     second = second_runner.propose([make_bar()], make_snapshot(), proposal_template=make_template())
     assert first.intent is not None and second.intent is not None
     assert first.intent.intent_id != second.intent.intent_id
+
+
+def test_runner_identity_changes_when_governance_inputs_change():
+    runner = make_runner(FixedWeightStrategy(0.2))
+    standard = runner.propose(
+        [make_bar()], make_snapshot(), proposal_template=make_template()
+    )
+    not_cash_funded = runner.propose(
+        [make_bar()],
+        make_snapshot(),
+        proposal_template=make_template(cash_funded=False),
+    )
+    assert standard.intent is not None and not_cash_funded.intent is not None
+    assert standard.intent.intent_id != not_cash_funded.intent.intent_id
+    assert not_cash_funded.intent.proposal.cash_funded is False
