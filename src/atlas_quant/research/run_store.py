@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -115,8 +116,8 @@ def persist_experiment_run(
     )
     config = result.get("assumptions", result.get("config", {}))
     revision = (
-        __import__("os").environ.get("ATLAS_CODE_REVISION")
-        or __import__("os").environ.get("GITHUB_SHA")
+        os.environ.get("ATLAS_CODE_REVISION")
+        or os.environ.get("GITHUB_SHA")
     )
 
     result["run"] = {
