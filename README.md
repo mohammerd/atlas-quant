@@ -17,6 +17,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 - Preserve provider provenance and distinguish traded volume from FX volume unavailability.
 - Validate timestamps, duplicates, OHLC ranges and non-negative volume.
 - Provide a long-only/cash baseline backtester with a one-bar execution delay.
+- Add a separate fixed-weight, long-only multi-asset portfolio benchmark with exact shared-timestamp alignment and explicit cash residuals.
 - Charge configurable fees and slippage; compare a moving-average trend baseline with buy-and-hold.
 - Keep crypto and FX disabled for transaction authorization by default.
 - No live execution, broker credentials or LLM/foundation-model fine-tuning in this milestone.
@@ -47,6 +48,23 @@ atlas research backtest --input datasets/synthetic_equity.csv --fast-window 20 -
 Synthetic data is not historical data and must not be used to claim a strategy has an edge. For actual research, use licensed historical data from a provider and retain the adjustment policy, source, retrieval timestamp and entitlement notes.
 
 The backtester computes each signal using only the history available at that close and applies it at the next bar close. It defaults to 252 annualization periods for equity/FX and 365 for crypto daily bars; override this when your bar calendar requires it. It supports long/cash positions only. Costs are configurable estimates, not executable quotes. Metrics include total/annualized return, annualized volatility, a zero-hurdle Sharpe-like ratio, maximum drawdown, turnover, average exposure and transaction costs. See docs/RESEARCH_PROTOCOL.md for limitations and required validation.
+
+## Run a multi-asset portfolio baseline
+
+The portfolio command replays a predeclared long-only allocation across multiple instruments. Supply one canonical CSV or Atlas Parquet file per instrument; the identifier before `=` must match the identifier stored in the dataset:
+
+```bash
+atlas research portfolio-backtest \
+  --input SPY=datasets/spy.parquet \
+  --input QQQ=datasets/qqq.csv \
+  --weight SPY=0.60 \
+  --weight QQQ=0.30 \
+  --fee-bps 5 \
+  --slippage-bps 5 \
+  --periods-per-year 252
+```
+
+Without `--weight`, Atlas uses equal weights. Explicit weights must cover every instrument and sum to 1.0 or less; the remainder stays in zero-yield cash. Atlas requires the same quote currency and bar timeframe and uses only exact shared UTC timestamps. Missing prices are not forward-filled. The portfolio is rebalanced at each shared close, with estimated fees and slippage charged on traded weight. The engine does not optimize weights, convert currencies, model corporate actions, or create orders. See [docs/PORTFOLIO_RESEARCH.md](docs/PORTFOLIO_RESEARCH.md) for the execution contract and limitations.
 
 ## Run the predictive research experiment
 
