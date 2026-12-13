@@ -122,17 +122,17 @@ def persist_experiment_run(
         or os.environ.get("GITHUB_SHA")
     )
 
+    result["run"] = {
+        "run_id": run_id,
+        "created_at": created_at,
+        "artifact_file": artifact_name,
+    }
     stored_result = deepcopy(result)
     stored_provenance = _mapping(stored_result.get("data_provenance"))
     if isinstance(stored_provenance.get("manifest_path"), str):
         stored_provenance["manifest_path"] = Path(
             stored_provenance["manifest_path"]
         ).name
-    stored_result["run"] = {
-        "run_id": run_id,
-        "created_at": created_at,
-        "artifact_file": artifact_name,
-    }
     record = {
         "schema_version": RUN_SCHEMA,
         "run_id": run_id,
