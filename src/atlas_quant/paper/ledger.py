@@ -674,6 +674,7 @@ class PaperLedger:
             event_id = f"fill-applied-{sha256(fill.fill_id.encode()).hexdigest()[:20]}"
             self._append_event(
                 connection,
+                account_id,
                 AuditEvent(
                     event_id=event_id,
                     aggregate_type="paper_order",
