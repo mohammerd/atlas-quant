@@ -150,7 +150,7 @@ atlas data profile-parquet --input datasets/processed/spy.parquet
 
 Atlas uses PyArrow to preserve OHLCV values as exact decimal columns and timestamps as UTC. The exporter stores the source CSV SHA-256 and, when present, the verified source-manifest checksum and its current review status in Parquet metadata. DuckDB profiles row counts and date coverage by instrument/venue/timeframe without first materialising the complete dataset in Python. Existing Parquet files are not overwritten unless you pass the --overwrite option.
 
-A verified source manifest does not mean data rights are verified: the current provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The first Parquet milestone provides conversion, schema validation and analytical profiling; backtest, LightGBM and paper-simulation commands still consume canonical CSV input.
+A verified source manifest does not mean data rights are verified: the current provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The research commands `atlas research backtest`, `train-lightgbm`, `walk-forward-lightgbm` and `paper-simulate` now accept either canonical CSV or Atlas Parquet input. Each run records the exact input-file SHA-256 and its format. CSV sidecars are checksum-verified before use. Parquet files are schema/OHLCV validated, and embedded source-manifest details remain explicitly labelled as unauthenticated metadata claims rather than independently verified provenance. The SQLite paper ledger remains separate from Parquet analytics.
 
 ## Atlas research dashboard
 
