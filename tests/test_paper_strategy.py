@@ -292,6 +292,22 @@ def test_runner_identity_changes_with_strategy_version():
     assert first.intent.intent_id != second.intent.intent_id
 
 
+def test_unchanged_signal_deduplicates_across_snapshot_ids():
+    runner = make_runner(FixedWeightStrategy(0.2))
+    first = runner.propose(
+        [make_bar()],
+        make_snapshot(snapshot_id="snap-001"),
+        proposal_template=make_template(),
+    )
+    second = runner.propose(
+        [make_bar()],
+        make_snapshot(snapshot_id="snap-002"),
+        proposal_template=make_template(),
+    )
+    assert first.intent is not None and second.intent is not None
+    assert first.intent.intent_id == second.intent.intent_id
+
+
 def test_runner_identity_changes_when_governance_inputs_change():
     runner = make_runner(FixedWeightStrategy(0.2))
     standard = runner.propose(
