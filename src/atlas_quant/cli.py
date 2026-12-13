@@ -375,6 +375,10 @@ def _run_paper_propose(args: argparse.Namespace) -> int:
             "timeframe": latest.timeframe,
             "quote_currency": latest.currency,
             "latest_bar_at": latest.timestamp.isoformat(),
+            "source": latest.source,
+            "adjustment": latest.adjustment,
+            "volume_type": latest.volume_type.value,
+            "adjustment_notes": _adjustment_notes(bars),
             "provenance": provenance,
         },
         "strategy": {
