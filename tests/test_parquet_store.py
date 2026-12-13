@@ -120,8 +120,8 @@ def test_parquet_write_rejects_decimal_precision_above_arrow_decimal128(tmp_path
     bars[0] = replace(
         bars[0],
         open=huge,
-        high=huge + Decimal("1"),
-        low=huge - Decimal("1"),
+        high=Decimal("1" + "0" * 39),
+        low=Decimal("1" + "0" * 38),
         close=huge,
     )
     with pytest.raises(ValueError, match="precision exceeds 38"):
