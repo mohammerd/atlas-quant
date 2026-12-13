@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 
-from atlas_quant.data.csv_provider import write_bars
+from atlas_quant.data.csv_provider import read_bars_with_checksum, write_bars
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 from atlas_quant.research.run_store import persist_experiment_run
 
@@ -68,6 +68,7 @@ def test_persist_run_records_dataset_config_metrics_and_provenance(tmp_path):
         command="backtest",
         dataset_path=dataset,
         bars=bars,
+        dataset_sha256=sha256(dataset.read_bytes()).hexdigest(),
         result=report,
     )
 
@@ -99,6 +100,7 @@ def test_run_ids_are_unique_and_records_are_immutable_files(tmp_path):
         command="backtest",
         dataset_path=dataset,
         bars=bars,
+        dataset_sha256=sha256(dataset.read_bytes()).hexdigest(),
         result={"strategy": {"metrics": {"total_return": 0.1}}},
     )
     second = persist_experiment_run(
@@ -106,9 +108,35 @@ def test_run_ids_are_unique_and_records_are_immutable_files(tmp_path):
         command="backtest",
         dataset_path=dataset,
         bars=bars,
+        dataset_sha256=sha256(dataset.read_bytes()).hexdigest(),
         result={"strategy": {"metrics": {"total_return": 0.2}}},
     )
 
     assert first["run_id"] != second["run_id"]
     assert (tmp_path / "runs" / first["artifact_file"]).is_file()
     assert (tmp_path / "runs" / second["artifact_file"]).is_file()
+
+
+
+def test_run_store_keeps_hash_of_exact_loaded_bytes(tmp_path):
+    dataset = tmp_path / "bars.csv"
+    bars = _bars()
+    write_bars(dataset, bars)
+    loaded_bars, loaded_checksum = read_bars_with_checksum(dataset)
+    original_bytes = dataset.read_bytes()
+
+    dataset.write_text("changed after parser snapshot", encoding="utf-8")
+    metadata = persist_experiment_run(
+        tmp_path / "runs",
+        command="backtest",
+        dataset_path=dataset,
+        bars=loaded_bars,
+        dataset_sha256=loaded_checksum,
+        result={"strategy": {"metrics": {"total_return": 0.1}}},
+    )
+
+    artifact = tmp_path / "runs" / metadata["artifact_file"]
+    record = json.loads(artifact.read_text(encoding="utf-8"))
+    assert loaded_checksum == sha256(original_bytes).hexdigest()
+    assert record["dataset"]["sha256"] == loaded_checksum
+    assert record["dataset"]["sha256"] != sha256(dataset.read_bytes()).hexdigest()
