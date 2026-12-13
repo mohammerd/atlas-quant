@@ -1,27 +1,28 @@
 import { ArrowRight, Database, FileCheck2, ShieldAlert } from "lucide-react";
-import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
+import { DatasetInventory } from "@/components/dataset-inventory";
+import { PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
 const sources = [
   {
     name: "Canonical CSV",
     type: "Local dataset adapter",
-    description: "Read and write Atlas's canonical OHLC CSV contract. Validates timezone-aware timestamps, price ranges, volume semantics and duplicate observations.",
+    description: "Reads the canonical OHLC contract and checks timezone-aware timestamps, price ranges, duplicate observations and volume semantics.",
     command: "atlas data validate --input datasets/your-data.csv",
-    status: "Implemented",
-    tone: "success" as const
+    status: "CLI available",
+    tone: "neutral" as const
   },
   {
     name: "Binance public spot",
     type: "Read-only public market data",
-    description: "Fetches public spot klines only. The adapter does not use account, order, margin, futures or withdrawal endpoints.",
+    description: "Fetches public spot klines only. Account, order, margin, futures and withdrawal endpoints are not used.",
     command: "atlas data fetch-binance --symbol BTCUSDT --quote USDT --interval 1d --limit 100 --output datasets/raw/btc.csv",
-    status: "Implemented",
-    tone: "success" as const
+    status: "CLI available",
+    tone: "neutral" as const
   },
   {
     name: "Alpha Vantage",
     type: "Daily equity and FX data",
-    description: "Daily equity and FX adapters. Requires an API key. Equity daily OHLCV is currently raw and unadjusted; it is not suitable for return analysis across corporate actions without further treatment.",
+    description: "Daily equity and FX adapters. Requires an API key. Equity daily OHLCV is raw and unadjusted.",
     command: "ALPHAVANTAGE_API_KEY=… atlas data fetch-av-equity --symbol XYZ --currency USD --output datasets/raw/xyz.csv",
     status: "Credentials required",
     tone: "warning" as const
@@ -34,79 +35,79 @@ export default function DatasetsPage() {
       <PageHeader
         eyebrow="Workspace / Data"
         title="Datasets"
-        description="Review Atlas's market-data adapters, integrity checks and provenance requirements."
-        action={<StatusChip tone="neutral">No live feed connected</StatusChip>}
+        description="Inspect local research datasets, validation results and provenance before using them in an experiment."
+        action={<StatusChip tone="neutral">Local inventory preview</StatusChip>}
       />
 
-      <div className="callout" style={{ marginBottom: 18 }}>
+      <div className="callout" style={{ marginBottom: 16 }}>
         <ShieldAlert size={16} />
         Provider access is not the same as permission to redistribute or commercially use market data. Dataset rights remain unverified until reviewed.
       </div>
 
-      <Panel title="Data source adapters" subtitle="Implemented in the Python package · not connected to this dashboard yet">
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Source</th>
-                <th>Purpose</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map((source) => (
-                <tr key={source.name}>
-                  <td>
-                    <div className="table-primary">{source.name}</div>
-                    <div className="table-secondary">{source.type}</div>
-                  </td>
-                  <td>{source.description}</td>
-                  <td><StatusChip tone={source.tone}>{source.status}</StatusChip></td>
+      <DatasetInventory localMode={process.env.NODE_ENV === "development"} />
+
+      <div className="dataset-support-grid">
+        <Panel title="Data source adapters" subtitle="Available in the Python package; connection state is reported separately.">
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Source</th>
+                  <th scope="col">Purpose</th>
+                  <th scope="col">Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-
-      <div className="section-grid" style={{ marginTop: 16 }}>
-        <section className="info-card">
-          <div className="info-card-head">
-            <div className="info-card-title">Provenance and integrity</div>
-            <FileCheck2 size={16} color="#2b8176" />
+              </thead>
+              <tbody>
+                {sources.map((source) => (
+                  <tr key={source.name}>
+                    <td>
+                      <div className="table-primary">{source.name}</div>
+                      <div className="table-secondary">{source.type}</div>
+                    </td>
+                    <td>{source.description}</td>
+                    <td><StatusChip tone={source.tone}>{source.status}</StatusChip></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <p className="info-card-copy">
-            Provider downloads produce a JSON sidecar containing the CSV checksum, instrument identity, time range, non-secret request parameters, retrieval time and adjustment metadata.
-          </p>
-          <code className="info-card-code">atlas data verify-manifest --input datasets/your-data.csv</code>
-        </section>
-        <section className="info-card">
-          <div className="info-card-head">
-            <div className="info-card-title">Corporate-action treatment</div>
-            <Database size={16} color="#6e8799" />
-          </div>
-          <p className="info-card-copy">
-            The current equity daily adapter uses unadjusted OHLCV. Split and dividend treatment is not yet implemented as a normalized, independently validated data workflow.
-          </p>
-          <StatusChip tone="warning">Adjustment review required</StatusChip>
-        </section>
-      </div>
-
-      <div style={{ marginTop: 16 }}>
-        <Panel title="Imported datasets" subtitle="The dashboard does not yet persist or enumerate local CLI imports">
-          <EmptyState
-            icon={Database}
-            title="No datasets registered in this workspace"
-            description="Import and validate a CSV through the Atlas CLI. Read-only API connections will be surfaced here after the dashboard backend and authentication layer are integrated."
-          />
         </Panel>
+
+        <div className="stack">
+          <Panel title="Provenance and integrity" subtitle="Manifest verification is separate from market-data correctness.">
+            <div className="dataset-info-row">
+              <FileCheck2 size={17} />
+              <div>
+                <strong>SHA-256 manifest</strong>
+                <p>Confirms that the current CSV bytes match the checksum in its sidecar.</p>
+                <code>atlas data verify-manifest --input datasets/your-data.csv</code>
+              </div>
+            </div>
+            <div className="dataset-info-row">
+              <Database size={17} />
+              <div>
+                <strong>Corporate-action treatment</strong>
+                <p>Raw equity OHLCV may not support valid return analysis across splits and distributions.</p>
+                <StatusChip tone="warning">Review adjustment coverage</StatusChip>
+              </div>
+            </div>
+          </Panel>
+
+          <Panel title="Inventory refresh" subtitle="Regenerate after adding, replacing or removing a CSV file.">
+            <p className="dataset-refresh-copy">
+              The dashboard reads a metadata-only JSON report created by the Python package. The API is disabled outside local development.
+            </p>
+            <code className="info-card-code">atlas data inventory --root datasets --output .atlas/dataset-inventory.json</code>
+            <a className="text-link" href="https://github.com/mohammerd/atlas-quant/blob/main/docs/DATASET_MANIFESTS.md" target="_blank" rel="noreferrer">
+              Manifest specification <ArrowRight size={13} />
+            </a>
+          </Panel>
+        </div>
       </div>
 
       <footer className="page-footer">
-        <span><strong>Data governance</strong> · Source metadata is not a trading approval.</span>
-        <a className="text-link" href="https://github.com/mohammerd/atlas-quant" target="_blank" rel="noreferrer">
-          Repository <ArrowRight size={12} />
-        </a>
+        <span><strong>Data governance</strong> · Provenance metadata is not a trading approval.</span>
+        <span>Atlas does not independently grant market-data rights.</span>
       </footer>
     </>
   );
