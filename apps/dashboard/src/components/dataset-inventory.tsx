@@ -106,34 +106,40 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
   const [manifestFilter, setManifestFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const loadInventory = useCallback(async (signal?: AbortSignal) => {
-    setResponse({ status: "loading" });
+  const fetchInventory = useCallback(async (signal?: AbortSignal): Promise<InventoryResponse> => {
     try {
       const result = await fetch("/api/datasets", { cache: "no-store", signal });
       if (!result.ok) {
-        setResponse({
+        return {
           status: "unavailable",
           message: "The local inventory endpoint is not available."
-        });
-        return;
+        };
       }
-      const payload = (await result.json()) as InventoryResponse;
-      setResponse(payload);
+      return (await result.json()) as InventoryResponse;
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") return;
-      setResponse({
+      return {
         status: "unavailable",
-        message: "Could not reach the local inventory endpoint."
-      });
+        message:
+          error instanceof Error && error.name === "AbortError"
+            ? "The inventory request was cancelled."
+            : "Could not reach the local inventory endpoint."
+      };
     }
   }, []);
 
   useEffect(() => {
     if (!localMode) return;
     const controller = new AbortController();
-    void loadInventory(controller.signal);
+    void fetchInventory(controller.signal).then((payload) => {
+      if (!controller.signal.aborted) setResponse(payload);
+    });
     return () => controller.abort();
-  }, [localMode, loadInventory]);
+  }, [localMode, fetchInventory]);
+
+  const refreshInventory = () => {
+    setResponse({ status: "loading" });
+    void fetchInventory().then(setResponse);
+  };
 
   const inventory = response.status === "available" ? response.inventory : null;
   const filteredDatasets = useMemo(() => {
@@ -198,7 +204,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           <button
             type="button"
             className="inventory-refresh"
-            onClick={() => void loadInventory()}
+            onClick={refreshInventory}
             disabled={response.status === "loading"}
           >
             <RefreshCw size={14} />
@@ -225,7 +231,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
         <div className="inventory-error" role="alert">
           <AlertTriangle size={16} />
           <span>{response.message ?? "The inventory report is unavailable."}</span>
-          <button type="button" onClick={() => void loadInventory()}>Retry</button>
+          <button type="button" onClick={refreshInventory}>Retry</button>
         </div>
       ) : null}
 
