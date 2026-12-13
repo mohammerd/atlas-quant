@@ -29,7 +29,7 @@ from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
 from atlas_quant.models import AssetClass, MarketBar
-from atlas_quant.research.backtest import BacktestConfig, run_backtest
+from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
 from atlas_quant.research.run_store import persist_experiment_run
 
@@ -243,6 +243,43 @@ def _run_verify_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _equity_curve_chart_points(
+    points: Sequence[EquityPoint],
+    initial_cash: float,
+    *,
+    max_points: int = 1500,
+) -> list[dict[str, float | str]]:
+    """Return a bounded, deterministic chart sample with full-history drawdowns."""
+    if max_points < 2:
+        raise ValueError("max_points must be at least 2")
+    if not points:
+        return []
+
+    point_count = len(points)
+    if point_count <= max_points:
+        selected_indices = set(range(point_count))
+    else:
+        selected_indices = {
+            round(slot * (point_count - 1) / (max_points - 1))
+            for slot in range(max_points)
+        }
+
+    peak = initial_cash
+    sampled: list[dict[str, float | str]] = []
+    for index, point in enumerate(points):
+        peak = max(peak, point.equity)
+        if index not in selected_indices:
+            continue
+        drawdown = (peak - point.equity) / peak if peak > 0 else 0.0
+        sampled.append({
+            "timestamp": point.timestamp,
+            "equity": point.equity,
+            "drawdown": drawdown,
+        })
+    return sampled
+
+
 def _run_research_backtest(args: argparse.Namespace) -> int:
     bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
@@ -285,6 +322,18 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
         "buy_and_hold_benchmark": {
             "name": benchmark_result.strategy_name,
             "metrics": asdict(benchmark_result.metrics),
+        },
+        "equity_curves": {
+            "source_points": len(strategy_result.equity_curve),
+            "display_points": min(len(strategy_result.equity_curve), 1500),
+            "maximum_display_points": 1500,
+            "sampling_method": "evenly_spaced_source_indices_with_endpoints",
+            "strategy": _equity_curve_chart_points(
+                strategy_result.equity_curve, config.initial_cash
+            ),
+            "buy_and_hold": _equity_curve_chart_points(
+                benchmark_result.equity_curve, config.initial_cash
+            ),
         },
         "execution_model": strategy_result.execution_model,
     }

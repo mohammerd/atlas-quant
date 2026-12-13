@@ -3,8 +3,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 
+from atlas_quant.cli import _equity_curve_chart_points
 from atlas_quant.data.csv_provider import read_bars_with_checksum, write_bars
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
+from atlas_quant.research.backtest import EquityPoint
 from atlas_quant.research.run_store import persist_experiment_run
 
 
@@ -140,3 +142,30 @@ def test_run_store_keeps_hash_of_exact_loaded_bytes(tmp_path):
     assert loaded_checksum == sha256(original_bytes).hexdigest()
     assert record["dataset"]["sha256"] == loaded_checksum
     assert record["dataset"]["sha256"] != sha256(dataset.read_bytes()).hexdigest()
+
+
+
+def test_equity_curve_chart_sample_preserves_endpoints_and_full_path_drawdown():
+    equities = (100.0, 110.0, 99.0, 120.0, 108.0)
+    points = tuple(
+        EquityPoint(
+            timestamp=f"2025-01-0{index + 1}T00:00:00+00:00",
+            equity=value,
+            period_return=0.0,
+            position_at_close=1.0,
+            traded_weight=0.0,
+            transaction_cost=0.0,
+        )
+        for index, value in enumerate(equities)
+    )
+
+    sampled = _equity_curve_chart_points(points, initial_cash=100.0, max_points=3)
+
+    assert [point["timestamp"] for point in sampled] == [
+        "2025-01-01T00:00:00+00:00",
+        "2025-01-03T00:00:00+00:00",
+        "2025-01-05T00:00:00+00:00",
+    ]
+    assert [point["equity"] for point in sampled] == [100.0, 99.0, 108.0]
+    assert [point["drawdown"] for point in sampled] == [0.0, 0.1, 0.1]
+    assert len(sampled) <= 3
