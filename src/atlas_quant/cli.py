@@ -18,7 +18,7 @@ from atlas_quant.data.binance_public import (
     BASE_URL as BINANCE_PUBLIC_BASE_URL,
     fetch_binance_spot_bars,
 )
-from atlas_quant.data.csv_provider import read_bars, write_bars
+from atlas_quant.data.csv_provider import read_bars, read_bars_with_checksum, write_bars
 from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_inventory
 from atlas_quant.data.dataset_manifest import (
     create_dataset_manifest,
@@ -168,7 +168,7 @@ def _parse_request_parameters(values: list[str]) -> dict[str, str]:
     return parameters
 
 
-def _manifest_payload(input_path: str) -> dict[str, object]:
+def _manifest_payload(input_path: str, dataset_sha256: str) -> dict[str, object]:
     sidecar = default_manifest_path(input_path)
     if not sidecar.exists():
         return {
@@ -177,6 +177,10 @@ def _manifest_payload(input_path: str) -> dict[str, object]:
             "warning": "No manifest found; dataset provenance and checksum are not verified.",
         }
     manifest = verify_dataset_manifest(input_path)
+    if manifest.sha256 != dataset_sha256:
+        raise ValueError(
+            "dataset changed after it was loaded; restart the research run with a stable input file"
+        )
     return {
         "status": "verified",
         "manifest_path": str(sidecar),
@@ -240,11 +244,11 @@ def _run_verify_manifest(args: argparse.Namespace) -> int:
 
 
 def _run_research_backtest(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
     strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
     periods_per_year = args.periods_per_year or (
@@ -289,6 +293,7 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
         command=args.research_command,
         dataset_path=args.input,
         bars=bars,
+        dataset_sha256=dataset_sha256,
         result=payload,
     )
     print(json.dumps(payload, indent=2, allow_nan=False))
@@ -302,11 +307,11 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
 
 
 def _run_lightgbm_research(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.lightgbm_experiment import (
@@ -331,6 +336,7 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
         command=args.research_command,
         dataset_path=args.input,
         bars=bars,
+        dataset_sha256=dataset_sha256,
         result=result,
     )
     print(json.dumps(result, indent=2, allow_nan=False))
@@ -338,11 +344,11 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
 
 
 def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.walk_forward import (
@@ -369,6 +375,7 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
         command=args.research_command,
         dataset_path=args.input,
         bars=bars,
+        dataset_sha256=dataset_sha256,
         result=result,
     )
     print(json.dumps(result, indent=2, allow_nan=False))
