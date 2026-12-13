@@ -267,3 +267,41 @@ def replace_bar_timestamp(bar, timestamp):
         source=bar.source,
         adjustment=bar.adjustment,
     )
+
+
+def test_strategy_runner_drawdown_breaker_blocks_follow_up_orders(tmp_path):
+    risk = RiskConfig(
+        max_order_notional_base=Decimal("5000"),
+        max_instrument_allocation_ratio=Decimal("0.50"),
+        max_gross_exposure_ratio=Decimal("1.00"),
+        max_daily_loss_ratio=Decimal("1.00"),
+        max_drawdown_ratio=Decimal("0.10"),
+        estimated_fee_bps=Decimal("0"),
+    )
+    config = PaperSimulationConfig(
+        initial_cash=Decimal("10000"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        risk_config=risk,
+    )
+
+    result = run(
+        tmp_path,
+        AlwaysLong(),
+        reviews={"ABC": make_review()},
+        config=config,
+        prices=(100, 100, 2, 2, 2),
+    )
+
+    drawdown_decision = result.pretrade_decisions[1]
+    assert result.snapshots[2].equity == Decimal("5100")
+    assert result.max_drawdown > Decimal("0.10")
+    assert drawdown_decision.allowed is False
+    assert (
+        "maximum_drawdown_breached"
+        in drawdown_decision.risk_decision.rejection_codes
+    )
+    assert result.filled_order_count == 1
+    assert result.rejected_order_count == 2
+    assert len(result.fills) == 1
+    assert result.audit_chain_verified is True
