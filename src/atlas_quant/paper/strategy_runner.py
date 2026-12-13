@@ -192,7 +192,7 @@ def run_paper_strategy(
     *,
     account_id: str,
     reviews: Mapping[str, ShariahReview] | None = None,
-    config: PaperSimulationConfig = PaperSimulationConfig(),
+    config: PaperSimulationConfig | None = None,
 ) -> PaperSimulationResult:
     """Replay a strategy through Shariah/risk gates and the paper ledger.
 
@@ -202,6 +202,7 @@ def run_paper_strategy(
     No future bar is passed to the strategy.
     """
     _validate_bars(bars)
+    config = config if config is not None else PaperSimulationConfig()
     if not isinstance(ledger, PaperLedger):
         raise TypeError("ledger must be a PaperLedger")
     account = _safe_identifier(account_id, "account_id")
