@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 
 from atlas_quant.compliance.policy import (
     ComplianceDecision,
-    ShariahPolicy,
     ReviewStatus,
+    ShariahPolicy,
     ShariahReview,
     evaluate_trade,
 )
@@ -46,6 +46,11 @@ class PreTradeDecision:
             raise ValueError("risk and pre-trade decisions must share an evaluation timestamp")
         if not self.risk_decision.applied_rules:
             raise ValueError("a pre-trade decision requires recorded risk rules")
+        if self.review is not None:
+            if not isinstance(self.review, ShariahReview):
+                raise TypeError("review must be a ShariahReview or None")
+            if not isinstance(self.review.status, ReviewStatus):
+                raise TypeError("review.status must be a ReviewStatus")
         if self.compliance_decision.policy_checks_passed:
             if self.review is None or self.review.status is not ReviewStatus.APPROVED:
                 raise ValueError("a passed Shariah decision requires approved review evidence")
@@ -73,8 +78,6 @@ class PreTradeDecision:
         )
         if self.allowed is not expected_allowed:
             raise ValueError("allowed must require both Shariah and risk approval")
-        if self.review is not None and not isinstance(self.review, ShariahReview):
-            raise TypeError("review must be a ShariahReview or None")
 
     @property
     def rejection_code(self) -> str | None:
