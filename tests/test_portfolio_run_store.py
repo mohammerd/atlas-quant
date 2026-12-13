@@ -17,7 +17,8 @@ def _dataset(instrument_id: str, *, digest_char: str = "a") -> dict[str, object]
     }
 
 
-def test_portfolio_run_store_records_independent_dataset_hashes_and_metrics(tmp_path):
+def test_portfolio_run_store_records_independent_dataset_hashes_and_metrics(tmp_path, monkeypatch):
+    monkeypatch.setenv("ATLAS_CODE_REVISION", "123abc")
     result = {
         "research_only": True,
         "portfolio": {
@@ -45,6 +46,7 @@ def test_portfolio_run_store_records_independent_dataset_hashes_and_metrics(tmp_
     record = json.loads(artifact.read_text(encoding="utf-8"))
     assert record["schema_version"] == "atlas.portfolio-experiment-run.v1"
     assert record["command"] == "portfolio-backtest"
+    assert record["code_revision"] == "123abc"
     assert [item["instrument_id"] for item in record["datasets"]] == ["AAA", "BBB"]
     assert [item["sha256"] for item in record["datasets"]] == ["a" * 64, "b" * 64]
     assert record["summary"]["total_return"] == 0.12
