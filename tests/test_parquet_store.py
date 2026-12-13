@@ -1,7 +1,12 @@
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+
+from atlas_quant.cli import main
+from atlas_quant.data.csv_provider import write_bars
+from atlas_quant.data.dataset_manifest import create_dataset_manifest
 
 from atlas_quant.data.duckdb_analytics import profile_parquet
 from atlas_quant.data.parquet_store import (
@@ -159,3 +164,43 @@ def test_duckdb_profile_reports_series_coverage_and_source_metadata(tmp_path):
     assert series["instrument_id"] == "TEST-EQUITY"
     assert series["observations"] == 2
     assert series["start_timestamp"] == "2025-01-01T04:00:00Z"
+
+
+def test_parquet_cli_export_validate_and_profile(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "source.csv"
+    destination = tmp_path / "source.parquet"
+    bars = _bars()
+    write_bars(source, bars)
+    create_dataset_manifest(
+        source,
+        bars,
+        provider="test_provider",
+        endpoint="not_recorded",
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["atlas", "data", "export-parquet", "--input", str(source), "--output", str(destination)],
+    )
+    assert main() == 0
+    exported = json.loads(capsys.readouterr().out)
+    assert exported["row_count"] == 2
+    assert exported["source_manifest_status"] == "verified"
+    assert exported["source_data_rights_status"] == "unverified"
+    assert destination.is_file()
+
+    monkeypatch.setattr(
+        "sys.argv", ["atlas", "data", "validate-parquet", "--input", str(destination)]
+    )
+    assert main() == 0
+    validated = json.loads(capsys.readouterr().out)
+    assert validated["valid"] is True
+    assert validated["valid_rows"] == 2
+
+    monkeypatch.setattr(
+        "sys.argv", ["atlas", "data", "profile-parquet", "--input", str(destination)]
+    )
+    assert main() == 0
+    profiled = json.loads(capsys.readouterr().out)
+    assert profiled["row_count"] == 2
+    assert profiled["series_count"] == 1
