@@ -29,14 +29,15 @@ atlas research paper-simulate --input datasets/my-data.csv --account-id paper-ru
 
 Each `atlas.experiment-run.v1` record contains:
 - A unique run ID, UTC creation timestamp, command, method name and completed status.
-- Dataset filename, SHA-256 of the exact CSV bytes, observation count, instrument, asset class, venue, timeframe, currency, source, adjustment label and time coverage.
+- Dataset filename and format, SHA-256 of the exact CSV or Parquet bytes, observation count, instrument, asset class, venue, timeframe, currency, source, adjustment label and time coverage.
+- For Parquet inputs, the original CSV checksum and embedded source-manifest/provider/data-rights fields are retained separately as metadata claims; they are not promoted to independently verified manifest evidence.
 - Dataset manifest status, manifest checksum/provider where available, and recorded data-rights status.
 - Research configuration or backtest cost assumptions. Paper-simulation records also include portfolio snapshots, simulated orders and fills, risk/Shariah decisions, and audit-chain verification. They never include broker credentials or live order identifiers.
 - Summary metrics for the run and the complete JSON research report returned by the Python research workflow.
 - For backtests, deterministic display samples of the strategy and buy-and-hold equity curves, including drawdown at each sampled point; up to 1,500 points per series with both endpoints preserved.
 - Code revision only when `ATLAS_CODE_REVISION` or the CI-provided `GITHUB_SHA` environment variable is set.
 
-The artefact does not embed the source CSV observations, local absolute dataset path, provider endpoint, provider request parameters or credentials. A stored dataset checksum allows later comparison with a CSV snapshot; it does not authenticate the data provider, establish market-data rights, or prove that the underlying market data is correct.
+The artefact does not embed the source CSV observations, local absolute dataset path, provider endpoint, provider request parameters or credentials. A stored dataset checksum allows later comparison with the exact CSV or Parquet snapshot used for the run; it does not authenticate the data provider, establish market-data rights, or prove that the underlying market data is correct.
 
 The CLI does not save trained model binaries. LightGBM run records contain configuration, evaluation metrics, feature-importance summaries and fold diagnostics, not a deployable model or trade signal.
 
