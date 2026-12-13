@@ -56,7 +56,7 @@ Install the optional LightGBM research dependency:
 python -m pip install -e ".[dev,research]"
 ```
 
-Then run the next-period direction experiment on one instrument's canonical OHLC CSV:
+Then run the next-period direction experiment on one instrument's canonical OHLC CSV or Atlas Parquet dataset:
 
 ```bash
 atlas research train-lightgbm \
