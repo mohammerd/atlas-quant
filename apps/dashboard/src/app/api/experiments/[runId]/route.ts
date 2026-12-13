@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
@@ -55,7 +55,7 @@ export async function GET(
 
   const path = resolve(runsDirectory(), runId + ".json");
   try {
-    const details = await stat(path);
+    const details = await lstat(path);
     if (!details.isFile() || details.size > MAX_ARTIFACT_BYTES) {
       return new NextResponse(null, { status: 404, headers: NO_STORE });
     }
