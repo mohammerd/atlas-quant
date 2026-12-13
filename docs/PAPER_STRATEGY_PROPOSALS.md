@@ -12,7 +12,7 @@ The strategy is passed only a validated, immutable history ending at the signal 
 - Spot-only transaction proposals.
 - Long/cash target weights from 0 to 1.
 - Explicit strategy ID and version.
-- Deterministic signal and intent IDs derived from the strategy version, portfolio snapshot and supplied historical bars.
+- Deterministic signal and intent IDs derived from the strategy version, target order, governance inputs and supplied historical bars; an unchanged signal remains deduplicated when the snapshot timestamp or ID changes.
 - A configurable minimum notional threshold to avoid tiny rebalances.
 - The instrument quote currency must equal the portfolio base currency. Multi-currency target-weight calculation requires a future explicit conversion-rate contract.
 
