@@ -12,9 +12,8 @@ const NO_STORE = { "Cache-Control": "no-store, max-age=0" };
 function isLocalHost(value: string | null): boolean {
   if (!value) return false;
   try {
-    const hostname = value.includes("://")
-      ? new URL(value).hostname.toLowerCase()
-      : value.toLowerCase().replace(/:\\d+$/, "");
+    const url = new URL(value.includes("://") ? value : "http://" + value);
+    const hostname = url.hostname.toLowerCase();
     return LOCAL_HOSTS.has(hostname);
   } catch {
     return false;
