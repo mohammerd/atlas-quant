@@ -112,8 +112,22 @@ def persist_experiment_run(
     last_bar = bars[-1]
     dataset = {
         "file_name": input_path.name,
+        "format": str(provenance.get("dataset_format", input_path.suffix.lstrip(".").casefold())),
         "sha256": dataset_sha256,
         "observations": len(bars),
+        "embedded_source_csv_sha256": provenance.get("embedded_source_csv_sha256"),
+        "embedded_source_manifest_status_claim": provenance.get(
+            "embedded_source_manifest_status_claim"
+        ),
+        "embedded_source_manifest_sha256_claim": provenance.get(
+            "embedded_source_manifest_sha256_claim"
+        ),
+        "embedded_source_provider_claim": provenance.get(
+            "embedded_source_provider_claim"
+        ),
+        "embedded_data_rights_status_claim": provenance.get(
+            "embedded_data_rights_status_claim"
+        ),
         "instrument_id": getattr(first_bar, "instrument_id", data.get("instrument_id")),
         "asset_class": getattr(getattr(first_bar, "asset_class", None), "value", data.get("asset_class")),
         "venue": getattr(first_bar, "venue", data.get("venue")),
