@@ -128,3 +128,8 @@ For an existing local CSV, use `atlas data create-manifest`; omit `--retrieved-a
 - .github/workflows/ci.yml — CI
 
 Never commit credentials or private datasets. Do not treat model output as a fatwa. The Shariah charter remains an engineering draft pending qualified adviser review.
+
+
+## Research run records
+
+Completed CLI backtests and model evaluations are saved as local run artefacts. See [Experiment run records](docs/EXPERIMENT_RUNS.md) for the schema, provenance fields and local dashboard boundary.
