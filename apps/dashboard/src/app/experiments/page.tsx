@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch, ShieldAlert } from "lucide-react";
+import { ArrowRight, BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch, ShieldAlert, Wallet } from "lucide-react";
 import Link from "next/link";
 import { ExperimentWorkspace } from "@/components/experiment-workspace";
 import { PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
@@ -24,6 +24,13 @@ const workflows = [
     command: "atlas research walk-forward-lightgbm --input datasets/your-instrument.csv",
     icon: GitBranch,
     tag: "Out-of-sample diagnostics"
+  },
+  {
+    name: "Gated paper simulation",
+    description: "Run a long-only strategy through the independent risk and Shariah gates, then inspect next-bar simulated fills and the saved portfolio ledger.",
+    command: "atlas research paper-simulate --input datasets/your-instrument.csv --account-id paper-demo-001",
+    icon: Wallet,
+    tag: "Paper only · no live orders"
   }
 ];
 
@@ -33,7 +40,7 @@ export default function ExperimentsPage() {
       <PageHeader
         eyebrow="Workspace / Research"
         title="Experiments"
-        description="Review completed quantitative research runs, inspect their assumptions and trace results back to the exact input dataset."
+        description="Review quantitative research and paper simulation runs, inspect their assumptions and trace results back to the exact input dataset."
         action={<StatusChip tone="neutral">Research only · no execution</StatusChip>}
       />
 
