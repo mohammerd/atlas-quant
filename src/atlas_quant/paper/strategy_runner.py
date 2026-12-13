@@ -211,7 +211,9 @@ def run_paper_strategy(
         raise TypeError("strategy must implement target_weight(history)")
     review_map = dict(reviews or {})
     for key, review in review_map.items():
-        if key != review.instrument_id or not isinstance(review, ShariahReview):
+        if not isinstance(review, ShariahReview):
+            raise TypeError("review mapping values must be ShariahReview records")
+        if key != review.instrument_id:
             raise ValueError("each review key must match its ShariahReview instrument_id")
 
     risk_config = config.effective_risk_config
