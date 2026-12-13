@@ -6,6 +6,7 @@ import pytest
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 from atlas_quant.paper.ledger import LedgerError, PaperLedger
+from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
@@ -176,6 +177,40 @@ def test_strategy_runner_manual_halt_records_rejected_intents(tmp_path):
         "manual_halt_active" in decision.risk_decision.rejection_codes
         for decision in result.pretrade_decisions
     )
+
+
+def test_daily_loss_limit_resets_at_the_next_utc_session(tmp_path):
+    risk = RiskConfig(
+        max_order_notional_base=Decimal("1000"),
+        max_instrument_allocation_ratio=Decimal("0.20"),
+        max_gross_exposure_ratio=Decimal("1.00"),
+        max_daily_loss_ratio=Decimal("0.02"),
+        max_drawdown_ratio=Decimal("0.10"),
+        estimated_fee_bps=Decimal("0"),
+    )
+    config = PaperSimulationConfig(
+        initial_cash=Decimal("10000"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        risk_config=risk,
+    )
+    result = run(
+        tmp_path,
+        AlwaysLong(),
+        reviews={"ABC": make_review()},
+        config=config,
+        prices=(100, 70, 70, 70, 70),
+    )
+
+    assert len(result.pretrade_decisions) >= 3
+    first_day_loss = result.pretrade_decisions[1]
+    next_day = result.pretrade_decisions[2]
+
+    assert first_day_loss.allowed is False
+    assert "daily_loss_limit_breached" in first_day_loss.risk_decision.rejection_codes
+    assert next_day.allowed is True
+    assert "daily_loss_limit_breached" not in next_day.risk_decision.rejection_codes
+    assert result.audit_chain_verified is True
 
 
 def test_strategy_runner_rejects_mixed_instruments_and_unordered_bars(tmp_path):
