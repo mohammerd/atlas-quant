@@ -31,6 +31,13 @@ from atlas_quant.data.dataset_manifest import (
 )
 from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
+from atlas_quant.data.parquet_store import (
+    read_bars_parquet,
+    read_parquet_metadata,
+    sha256_file,
+    write_bars_parquet,
+)
+from atlas_quant.data.duckdb_analytics import profile_parquet
 from atlas_quant.demo import run_demo
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar
@@ -113,6 +120,25 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output", default=".atlas/dataset-inventory.json", help="JSON inventory output path"
     )
     inventory.add_argument("--max-files", type=int, default=1000)
+
+    export_parquet = commands.add_parser(
+        "export-parquet", help="Convert a validated canonical CSV dataset into Parquet"
+    )
+    export_parquet.add_argument("--input", required=True, help="Source canonical Atlas CSV")
+    export_parquet.add_argument("--output", required=True, help="Destination Parquet file")
+    export_parquet.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing Parquet snapshot"
+    )
+
+    validate_parquet = commands.add_parser(
+        "validate-parquet", help="Validate an Atlas Parquet schema and all market bars"
+    )
+    validate_parquet.add_argument("--input", required=True)
+
+    profile_parquet_command = commands.add_parser(
+        "profile-parquet", help="Profile Parquet datasets with DuckDB"
+    )
+    profile_parquet_command.add_argument("--input", required=True)
 
     research = sub.add_parser("research", help="Quantitative research utilities")
     research_commands = research.add_subparsers(dest="research_command", required=True)
@@ -459,6 +485,78 @@ def _adjustment_notes(bars: Sequence[MarketBar]) -> list[str]:
     return notes
 
 
+def _run_export_parquet(args: argparse.Namespace) -> int:
+    """Export one validated CSV snapshot with its source checksum and review status."""
+    bars, source_sha256 = read_bars_with_checksum(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+
+    source_metadata: dict[str, str] = {
+        "source_csv_sha256": source_sha256,
+        "source_manifest_status": "missing",
+        "source_data_rights_status": "unverified",
+    }
+    sidecar = default_manifest_path(args.input)
+    if sidecar.exists():
+        manifest = verify_dataset_manifest(args.input)
+        if manifest.sha256 != source_sha256:
+            raise ValueError(
+                "source CSV changed after it was loaded; restart the Parquet export"
+            )
+        source_metadata.update({
+            "source_manifest_status": "verified",
+            "source_manifest_sha256": sha256_file(sidecar),
+            "source_provider": manifest.provider,
+            "source_data_rights_status": manifest.data_rights_status,
+        })
+
+    output_sha256 = write_bars_parquet(
+        args.output,
+        bars,
+        metadata=source_metadata,
+        overwrite=args.overwrite,
+    )
+    print(json.dumps({
+        "output": Path(args.output).as_posix(),
+        "row_count": len(bars),
+        "source_csv_sha256": source_sha256,
+        "source_manifest_status": source_metadata["source_manifest_status"],
+        "source_data_rights_status": source_metadata["source_data_rights_status"],
+        "parquet_sha256": output_sha256,
+        "notice": (
+            "Parquet preserves the source checksum and manifest status. "
+            "It does not authenticate the provider or grant market-data rights."
+        ),
+    }, indent=2, allow_nan=False))
+    return 0
+
+
+def _run_validate_parquet(args: argparse.Namespace) -> int:
+    bars = read_bars_parquet(args.input)
+    report = validate_bars(bars)
+    metadata = read_parquet_metadata(args.input)
+    print(json.dumps({
+        "valid": report.is_valid,
+        "row_count": report.total_rows,
+        "valid_rows": report.valid_rows,
+        "issue_count": len(report.issues),
+        "schema_version": "atlas.market-bars.parquet.v1",
+        "parquet_sha256": sha256_file(args.input),
+        "source_metadata": metadata,
+        "notice": (
+            "Validation covers the Atlas schema and OHLCV invariants; "
+            "it does not establish source authenticity, licensing or Shariah permissibility."
+        ),
+    }, indent=2, allow_nan=False))
+    return 0 if report.is_valid else 1
+
+
+def _run_profile_parquet(args: argparse.Namespace) -> int:
+    print(json.dumps(profile_parquet(args.input), indent=2, allow_nan=False))
+    return 0
+
+
 def _run_create_manifest(args: argparse.Namespace) -> int:
     bars = read_bars(args.input)
     report = validate_bars(bars)
@@ -696,6 +794,12 @@ def main() -> int:
             if args.research_command == "walk-forward-lightgbm":
                 return _run_walk_forward_lightgbm(args)
             return _run_paper_simulation(args)
+        if args.data_command == "export-parquet":
+            return _run_export_parquet(args)
+        if args.data_command == "validate-parquet":
+            return _run_validate_parquet(args)
+        if args.data_command == "profile-parquet":
+            return _run_profile_parquet(args)
         if args.data_command == "create-manifest":
             return _run_create_manifest(args)
         if args.data_command == "verify-manifest":
