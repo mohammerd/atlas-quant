@@ -4,14 +4,24 @@ import sqlite3
 
 import pytest
 
-from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
+from atlas_quant.compliance.policy import (
+    ComplianceDecision,
+    ReviewStatus,
+    ShariahReview,
+    Side,
+    TradeProposal,
+    TransactionKind,
+)
 from atlas_quant.models import AssetClass
 from atlas_quant.paper.contracts import (
     OrderIntent,
     PaperFill,
     PaperOrder,
     PaperOrderStatus,
+    RiskDecision,
+    RiskOutcome,
 )
+from atlas_quant.paper.pretrade import PreTradeDecision
 from atlas_quant.paper.ledger import (
     AccountNotFoundError,
     InsufficientCashError,
@@ -97,14 +107,55 @@ def make_ledger(tmp_path):
     return ledger
 
 
+def make_gate_decision(order, *, allowed=True, evaluated_at=None, rejection_code=None):
+    evaluated = evaluated_at or (order.updated_at + timedelta(seconds=1))
+    review = ShariahReview(
+        instrument_id=order.intent.proposal.instrument_id,
+        status=ReviewStatus.APPROVED if allowed else ReviewStatus.UNKNOWN,
+        reviewer="TEST FIXTURE ONLY",
+        methodology="TEST FIXTURE ONLY",
+        decision_reference="TEST-ONLY-NOT-ADVISER-APPROVAL",
+        reviewed_at=NOW - timedelta(days=1),
+        expires_at=NOW + timedelta(days=30),
+        transaction_scope="spot",
+    )
+    compliance = ComplianceDecision(
+        policy_checks_passed=allowed,
+        code="policy_checks_passed" if allowed else (rejection_code or "missing_shariah_review"),
+        explanation="Test fixture only; not a religious ruling.",
+        policy_version="test-policy",
+    )
+    risk = RiskDecision(
+        decision_id=f"risk-{order.intent.intent_id}",
+        intent_id=order.intent.intent_id,
+        outcome=RiskOutcome.APPROVED,
+        evaluated_at=evaluated,
+        policy_version="test-risk",
+        applied_rules=("test_fixture_only",),
+        rejection_codes=(),
+        explanation="Test fixture only.",
+    )
+    return PreTradeDecision(
+        decision_id=f"gate-{order.intent.intent_id}",
+        intent_id=order.intent.intent_id,
+        evaluated_at=evaluated,
+        compliance_decision=compliance,
+        risk_decision=risk,
+        review=review,
+        allowed=allowed,
+    )
+
+
 def accept_order(ledger, order):
     ledger.record_order("paper-account-001", order)
+    gate = make_gate_decision(order)
+    ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
     accepted = PaperOrder(
         order_id=order.order_id,
         intent=order.intent,
         status=PaperOrderStatus.ACCEPTED,
         submitted_at=order.submitted_at,
-        updated_at=order.updated_at + timedelta(seconds=1),
+        updated_at=gate.evaluated_at + timedelta(seconds=1),
     )
     ledger.record_order("paper-account-001", accepted)
     return accepted
@@ -132,14 +183,7 @@ def test_order_lifecycle_persists_and_rejects_invalid_transition(tmp_path):
     order = make_order()
     assert ledger.record_order("paper-account-001", order) is True
     assert ledger.record_order("paper-account-001", order) is False
-    accepted = PaperOrder(
-        order_id=order.order_id,
-        intent=order.intent,
-        status=PaperOrderStatus.ACCEPTED,
-        submitted_at=NOW,
-        updated_at=NOW + timedelta(seconds=1),
-    )
-    assert ledger.record_order("paper-account-001", accepted) is True
+    accepted = accept_order(ledger, order)
     assert ledger.get_order("paper-account-001", order.order_id) == accepted
     cancelled = PaperOrder(
         order_id=order.order_id,
