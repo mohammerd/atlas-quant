@@ -10,6 +10,8 @@ This file tracks what Atlas uses, what it has adopted for a narrow purpose, and 
 | LightGBM | Optional next-period direction classifier with chronological, leakage-aware evaluation | MIT; optional `research` extra |
 | CCXT | Public spot OHLCV adapter through `atlas data fetch-ccxt` | MIT; optional `crypto` extra; read-only Atlas integration |
 | NumPy | Numeric dependency for LightGBM research | BSD; optional `research` extra |
+| PyArrow | Exact-decimal, UTC-aware canonical market-bar Parquet snapshots and schema metadata | Apache-2.0; optional `data` extra; integrated for storage and validation |
+| DuckDB | SQL-based row counts and per-series coverage profiling over Parquet | MIT; optional `data` extra; integrated for local profiling |
 | pytest / Ruff / mypy | Tests, lint and static typing | Development tools |
 | Hatchling | Python package build | Build backend |
 | Next.js / React / TypeScript | Analyst dashboard | MIT / MIT / Apache-2.0; pinned in dashboard package |
@@ -20,15 +22,13 @@ This file tracks what Atlas uses, what it has adopted for a narrow purpose, and 
 
 ## Declared optional data stack
 
-These libraries are declared in the `data` extra but are not yet core dependencies of the research engine. Integrate them only where tests and real dataset sizes demonstrate value.
+Polars remains declared in the `data` extra but is not yet used by the core workflows. Add it only when profiling demonstrates a concrete transformation bottleneck and benchmarks show a material benefit.
 
 | Project | Intended role | Licence | V1 decision |
 |---|---|---|---|
-| DuckDB | Local analytical SQL over CSV and Parquet | MIT | First choice for local research queries if needed |
-| Polars | Typed, lazy DataFrame transforms | MIT | Use selectively for measured data processing |
-| PyArrow | Parquet and Arrow interchange | Apache-2.0 | Use when writing/reading interoperable columnar datasets |
+| Polars | Typed, lazy DataFrame transforms | MIT | Deferred; benchmark against the existing Python/Arrow path before adoption |
 
-The transactional paper ledger should remain separate from analytical Parquet files. SQLite from the Python standard library is sufficient for the first local V1 ledger.
+The transactional paper ledger remains separate from analytical Parquet files. SQLite from the Python standard library is sufficient for the first local V1 ledger. The current research and paper-simulation commands still read canonical CSV input; Parquet conversion and profiling do not yet change their execution path.
 
 ## Evaluated engines, frameworks and research libraries
 
