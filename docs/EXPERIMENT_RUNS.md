@@ -22,7 +22,8 @@ The run directory is ignored by Git. No existing run is updated by a later exper
 atlas research backtest --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research train-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research walk-forward-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
-atlas research paper-simulate --input datasets/my-data.csv --account-id paper-run-001 --run-dir reports/local-runs\natlas research portfolio-backtest --input AAA=datasets/aaa.csv --input BBB=datasets/bbb.parquet --run-dir reports/local-runs
+atlas research paper-simulate --input datasets/my-data.csv --account-id paper-run-001 --run-dir reports/local-runs
+atlas research portfolio-backtest --input AAA=datasets/aaa.csv --input BBB=datasets/bbb.parquet --run-dir reports/local-runs
 ```
 
 ## Record contents
