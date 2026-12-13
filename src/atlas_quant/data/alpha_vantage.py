@@ -29,6 +29,14 @@ def _download_csv(params: dict[str, str], api_key: str, timeout: float) -> list[
 def _date_label(value: str) -> datetime:
     return datetime.strptime(value.strip(), "%Y-%m-%d").replace(tzinfo=UTC)
 
+
+def _chronological_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Normalize provider row order before constructing the canonical time series."""
+    try:
+        return sorted(rows, key=lambda row: _date_label(row["timestamp"]))
+    except (KeyError, ValueError) as exc:
+        raise RuntimeError("Alpha Vantage returned malformed daily CSV data") from exc
+
 def fetch_alpha_vantage_equity_daily(
     symbol: str, *, currency: str, api_key: str, outputsize: str = "compact",
     timeout: float = 20.0,
