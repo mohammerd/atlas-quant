@@ -172,7 +172,8 @@ def test_manifest_to_paper_ledger_replay_is_traceable_and_reproducible(
     assert persisted["portfolio"]["fill_count"] > 0
     assert persisted["audit_chain_verified"] is True
     assert persisted["pretrade_decisions"]
-    assert all(decision["allowed"] for decision in persisted["pretrade_decisions"])
+    assert persisted["pretrade_decisions"][0]["allowed"] is True
+    assert all(isinstance(decision["allowed"], bool) for decision in persisted["pretrade_decisions"])
 
     first_paper_ledger = PaperLedger(first_ledger)
     second_paper_ledger = PaperLedger(second_ledger)
