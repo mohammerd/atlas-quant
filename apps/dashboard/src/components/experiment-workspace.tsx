@@ -15,6 +15,7 @@ import {
   X
 } from "lucide-react";
 import { StatusChip } from "@/components/atlas-ui";
+import { EquityAnalyticsCharts, type EquityCurvePoint } from "@/components/equity-analytics-charts";
 
 type MetricMap = Record<string, number | string | null>;
 
@@ -125,6 +126,28 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null
     ? value as Record<string, unknown>
     : {};
+}
+
+function parseEquityCurve(value: unknown): EquityCurvePoint[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const point = asRecord(entry);
+    if (
+      typeof point.timestamp !== "string" ||
+      typeof point.equity !== "number" ||
+      !Number.isFinite(point.equity) ||
+      typeof point.drawdown !== "number" ||
+      !Number.isFinite(point.drawdown) ||
+      point.drawdown < 0
+    ) {
+      return [];
+    }
+    return [{
+      timestamp: point.timestamp,
+      equity: point.equity,
+      drawdown: point.drawdown
+    }];
+  });
 }
 
 function formatDate(value: string): string {
@@ -290,6 +313,15 @@ function RunDetail({ run }: { run: RunRecord }) {
     ? result.data_adjustment_notes.filter((note): note is string => typeof note === "string")
     : [];
   const walkFolds = Array.isArray(result.folds) ? result.folds : [];
+  const curveRecord = asRecord(result.equity_curves);
+  const strategyCurve = parseEquityCurve(curveRecord.strategy);
+  const benchmarkCurve = parseEquityCurve(curveRecord.buy_and_hold);
+  const curveSourcePoints = typeof curveRecord.source_points === "number"
+    ? curveRecord.source_points
+    : run.dataset.observations;
+  const curveDisplayPoints = typeof curveRecord.display_points === "number"
+    ? curveRecord.display_points
+    : strategyCurve.length;
 
   return (
     <section className="experiment-detail">
@@ -328,6 +360,21 @@ function RunDetail({ run }: { run: RunRecord }) {
       ))}
 
       <MetricTiles summary={run.summary} />
+
+      {run.command === "backtest" && strategyCurve.length > 1 && benchmarkCurve.length > 1 ? (
+        <EquityAnalyticsCharts
+          strategy={strategyCurve}
+          buyAndHold={benchmarkCurve}
+          currency={run.dataset.currency}
+          sourcePoints={curveSourcePoints}
+          displayPoints={curveDisplayPoints}
+        />
+      ) : null}
+      {run.command === "backtest" && strategyCurve.length <= 1 ? (
+        <div className="experiment-chart-empty">
+          This saved run predates equity-curve capture. Rerun the backtest to generate chart data.
+        </div>
+      ) : null}
 
       {run.command === "backtest" ? (
         <MetricComparison
