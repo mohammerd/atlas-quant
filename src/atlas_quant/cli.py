@@ -31,6 +31,7 @@ from atlas_quant.demo import run_demo
 from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.research.backtest import BacktestConfig, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
+from atlas_quant.research.run_store import persist_experiment_run
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -99,6 +100,7 @@ def _build_parser() -> argparse.ArgumentParser:
     research_commands = research.add_subparsers(dest="research_command", required=True)
     backtest = research_commands.add_parser("backtest", help="Run long-only baseline vs buy-and-hold")
     backtest.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    backtest.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     backtest.add_argument("--fast-window", type=int, default=20)
     backtest.add_argument("--slow-window", type=int, default=50)
     backtest.add_argument("--fee-bps", type=float, default=5.0)
@@ -112,6 +114,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "train-lightgbm", help="Train and evaluate a chronological next-period classifier"
     )
     train.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    train.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     train.add_argument("--lookback", type=int, default=20)
     train.add_argument("--horizon", type=int, default=1)
     train.add_argument("--train-ratio", type=float, default=0.60)
@@ -124,6 +127,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Evaluate LightGBM over multiple chronological out-of-sample windows",
     )
     walk_forward.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    walk_forward.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     walk_forward.add_argument("--lookback", type=int, default=20)
     walk_forward.add_argument("--horizon", type=int, default=1)
     walk_forward.add_argument("--initial-train-ratio", type=float, default=0.50)
@@ -280,6 +284,13 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
         },
         "execution_model": strategy_result.execution_model,
     }
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        result=payload,
+    )
     print(json.dumps(payload, indent=2, allow_nan=False))
     if len(bars) < args.slow_window:
         print(
@@ -315,6 +326,13 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
     result = run_lightgbm_experiment(bars, config)
     result["data_provenance"] = data_provenance
     result["data_adjustment_notes"] = adjustment_notes
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        result=result,
+    )
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
