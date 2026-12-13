@@ -153,6 +153,21 @@ def test_order_lifecycle_persists_and_rejects_invalid_transition(tmp_path):
         ledger.record_order("paper-account-001", accepted)
 
 
+def test_one_intent_cannot_be_submitted_as_two_orders(tmp_path):
+    ledger = make_ledger(tmp_path)
+    first = make_order()
+    ledger.record_order("paper-account-001", first)
+    second = PaperOrder(
+        order_id="order-buy-duplicate",
+        intent=first.intent,
+        status=PaperOrderStatus.PENDING_REVIEW,
+        submitted_at=NOW,
+        updated_at=NOW,
+    )
+    with pytest.raises(LedgerIntegrityError, match="already exists for this intent_id"):
+        ledger.record_order("paper-account-001", second)
+
+
 def test_new_order_must_start_pending_review(tmp_path):
     ledger = make_ledger(tmp_path)
     order = make_order()
@@ -345,6 +360,42 @@ def test_mark_to_market_is_idempotent_for_same_timestamp_and_price(tmp_path):
     assert not ledger.mark_to_market("paper-account-001", "ABC", price=Decimal("105"), marked_at=at)
     with pytest.raises(LedgerIntegrityError, match="reused"):
         ledger.mark_to_market("paper-account-001", "ABC", price=Decimal("106"), marked_at=at)
+
+
+def test_snapshot_cannot_be_backdated_before_latest_ledger_event(tmp_path):
+    ledger = make_ledger(tmp_path)
+    with pytest.raises(LedgerError, match="cannot precede"):
+        ledger.get_portfolio_snapshot(
+            "paper-account-001",
+            snapshot_id="backdated",
+            captured_at=NOW - timedelta(seconds=1),
+        )
+
+
+def test_fill_cannot_overwrite_a_newer_position_mark(tmp_path):
+    ledger = make_ledger(tmp_path)
+    accept_order(ledger, make_order())
+    ledger.apply_fill("paper-account-001", make_fill())
+    ledger.mark_to_market(
+        "paper-account-001",
+        "ABC",
+        price=Decimal("105"),
+        marked_at=NOW + timedelta(seconds=4),
+    )
+
+    sell_order = make_order(side=Side.SELL, quantity="1")
+    accept_order(ledger, sell_order)
+    stale_fill = make_fill(
+        fill_id="fill-stale-after-mark",
+        order_id="order-sell",
+        intent_id="intent-sell",
+        side=Side.SELL,
+        quantity="1",
+        price="106",
+        at=NOW + timedelta(seconds=3),
+    )
+    with pytest.raises(LedgerError, match="current position mark"):
+        ledger.apply_fill("paper-account-001", stale_fill)
 
 
 def test_portfolio_snapshot_requires_explicit_fx_conversion(tmp_path):
