@@ -132,13 +132,14 @@ def evaluate_pretrade(
     risk_context: RiskContext,
     *,
     decision_id: str,
-    shariah_policy: ShariahPolicy = ShariahPolicy(),
+    shariah_policy: ShariahPolicy | None = None,
 ) -> PreTradeDecision:
     """Run both gates; a paper order is eligible only when both approve."""
+    policy = shariah_policy if shariah_policy is not None else ShariahPolicy()
     compliance = evaluate_trade(
         intent.proposal,
         review,
-        shariah_policy,
+        policy,
         now=risk_context.now,
     )
     risk = risk_engine.evaluate(
