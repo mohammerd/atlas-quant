@@ -192,7 +192,7 @@ function formatMetric(key: string, value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   if (percentageMetrics.has(key)) return (value * 100).toFixed(2) + "%";
-  if (key === "periods" || key === "fold_count" || key === "out_of_sample_samples") {
+  if (key === "periods" || key === "fold_count" || key === "out_of_sample_samples" || key === "rebalance_count") {
     return value.toLocaleString();
   }
   return value.toFixed(3);
