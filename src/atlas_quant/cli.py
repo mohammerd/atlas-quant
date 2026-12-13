@@ -276,7 +276,7 @@ def _run_paper_propose(args: argparse.Namespace) -> int:
             break
 
     snapshot_fingerprint = sha256(
-        f"{args.account_id}|{dataset_sha256}|{latest.timestamp.isoformat()}".encode("utf-8")
+        f"{args.account_id}|{dataset_sha256}|{latest.timestamp.isoformat()}".encode()
     ).hexdigest()[:20]
     snapshot = ledger.get_portfolio_snapshot(
         args.account_id,
