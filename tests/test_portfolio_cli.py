@@ -66,6 +66,9 @@ def test_portfolio_cli_accepts_csv_and_parquet_and_saves_run(
     assert payload["portfolio"]["alignment"]["method"] == (
         "exact_utc_timestamp_intersection_no_forward_fill"
     )
+    assert payload["portfolio"]["equity_curve_source_points"] == 4
+    assert payload["portfolio"]["equity_curve_display_points"] == 4
+    assert len(payload["portfolio"]["equity_curve"]) == 4
     assert {item["format"] for item in payload["inputs"]} == {"csv", "parquet"}
     assert payload["run"]["run_id"]
 
