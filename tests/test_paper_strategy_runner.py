@@ -5,7 +5,7 @@ import pytest
 
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
-from atlas_quant.paper.ledger import PaperLedger
+from atlas_quant.paper.ledger import LedgerError, PaperLedger
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
@@ -150,7 +150,7 @@ def test_strategy_runner_requires_fresh_account_for_reproducibility(tmp_path):
         opening_cash={"USD": Decimal("10000")},
         created_at=NOW,
     )
-    with pytest.raises(Exception, match="fresh account id"):
+    with pytest.raises(LedgerError, match="fresh account id"):
         run_paper_strategy(
             make_bars(),
             AlwaysLong(),
