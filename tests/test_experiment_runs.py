@@ -1,0 +1,109 @@
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+
+from atlas_quant.data.csv_provider import write_bars
+from atlas_quant.models import AssetClass, MarketBar, VolumeType
+from atlas_quant.research.run_store import persist_experiment_run
+
+
+def _bars():
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    bars = []
+    for index in range(5):
+        close = Decimal(100 + index)
+        bars.append(
+            MarketBar(
+                instrument_id="RUN-TEST",
+                asset_class=AssetClass.EQUITY,
+                venue="TEST_EXCHANGE",
+                timestamp=start + timedelta(days=index),
+                timeframe="1d",
+                open=close,
+                high=close * Decimal("1.01"),
+                low=close * Decimal("0.99"),
+                close=close,
+                volume=Decimal("1000"),
+                volume_unit="shares",
+                currency="USD",
+                volume_type=VolumeType.TRADED,
+                source="run_store_test",
+                adjustment="unadjusted",
+            )
+        )
+    return bars
+
+
+def test_persist_run_records_dataset_config_metrics_and_provenance(tmp_path):
+    dataset = tmp_path / "bars.csv"
+    bars = _bars()
+    write_bars(dataset, bars)
+    report = {
+        "research_only": True,
+        "data": {"instrument_id": "RUN-TEST", "observations": len(bars)},
+        "data_provenance": {"status": "missing"},
+        "assumptions": {"fee_bps": 5.0, "slippage_bps": 2.0},
+        "strategy": {
+            "name": "moving_average_trend",
+            "metrics": {
+                "total_return": 0.12,
+                "annualized_return": 0.22,
+                "max_drawdown": 0.08,
+                "periods": 4,
+            },
+        },
+        "buy_and_hold_benchmark": {
+            "name": "buy_and_hold",
+            "metrics": {"total_return": 0.10, "max_drawdown": 0.11},
+        },
+        "execution_model": "signal_at_close_filled_next_close",
+    }
+
+    metadata = persist_experiment_run(
+        tmp_path / "runs",
+        command="backtest",
+        dataset_path=dataset,
+        bars=bars,
+        result=report,
+    )
+
+    artifact = tmp_path / "runs" / metadata["artifact_file"]
+    record = json.loads(artifact.read_text(encoding="utf-8"))
+    assert record["schema_version"] == "atlas.experiment-run.v1"
+    assert record["run_id"] == metadata["run_id"]
+    assert record["command"] == "backtest"
+    assert record["dataset"]["file_name"] == "bars.csv"
+    assert record["dataset"]["sha256"] == sha256(dataset.read_bytes()).hexdigest()
+    assert record["dataset"]["observations"] == 5
+    assert record["dataset"]["manifest_status"] == "missing"
+    assert record["config"] == {"fee_bps": 5.0, "slippage_bps": 2.0}
+    assert record["summary"]["total_return"] == 0.12
+    assert record["summary"]["benchmark_total_return"] == 0.10
+    assert report["run"]["run_id"] == metadata["run_id"]
+    assert "100" not in artifact.read_text(encoding="utf-8")
+
+
+def test_run_ids_are_unique_and_records_are_immutable_files(tmp_path):
+    dataset = tmp_path / "bars.csv"
+    bars = _bars()
+    write_bars(dataset, bars)
+
+    first = persist_experiment_run(
+        tmp_path / "runs",
+        command="backtest",
+        dataset_path=dataset,
+        bars=bars,
+        result={"strategy": {"metrics": {"total_return": 0.1}}},
+    )
+    second = persist_experiment_run(
+        tmp_path / "runs",
+        command="backtest",
+        dataset_path=dataset,
+        bars=bars,
+        result={"strategy": {"metrics": {"total_return": 0.2}}},
+    )
+
+    assert first["run_id"] != second["run_id"]
+    assert (tmp_path / "runs" / first["artifact_file"]).is_file()
+    assert (tmp_path / "runs" / second["artifact_file"]).is_file()
