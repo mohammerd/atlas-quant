@@ -45,6 +45,21 @@ The command writes a `pending_review` paper order and audit event when a buy/sel
 
 The CLI output explicitly reports that risk and Shariah evaluations have **not** been run. It never accepts or executes the order. Until a separate workflow records both approvals, the ledger must keep the order pending or reject it. This first CLI slice supports one instrument whose quote currency matches the account base currency.
 
+## Local dashboard snapshot
+
+Export a sanitized account projection after creating or changing paper records:
+
+```bash
+atlas paper dashboard-export \
+  --database .atlas/paper.sqlite \
+  --account-id research-demo \
+  --output .atlas/paper-dashboard.json
+```
+
+The export contains the base-currency portfolio snapshot, cash balances, marked positions, the latest 100 orders, gate-record state, fill count and audit-chain verification result. It does not include the SQLite database, account secrets, provider credentials or source market-data rows. Non-base currencies require explicit `--fx-rate CURRENCY=BASE_RATE` arguments.
+
+The dashboard reads only this JSON projection through `GET /api/paper`. That route is disabled outside Next.js development mode and rejects non-local host/origin requests. Re-export the snapshot after ledger changes; the displayed generation time makes its age visible. This is a local development integration, not an authenticated production account API.
+
 ## Governance separation
 
 The caller supplies a `TradeProposal` template. The runner changes only the side to match the calculated rebalance. It does not set or infer cash funding, ownership, possession, leverage, financing charges, FX settlement or Shariah review evidence.

@@ -5,11 +5,13 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
+from pathlib import Path
 
 from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
 
@@ -182,6 +184,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "--minimum-trade-notional", type=_nonnegative_decimal, default=Decimal("1")
     )
     paper_propose.add_argument(
+        "--fx-rate", action="append", default=[], metavar="CURRENCY=BASE_CURRENCY_RATE"
+    )
+
+    dashboard_export = paper_commands.add_parser(
+        "dashboard-export", help="Write a sanitized local dashboard snapshot for one paper account"
+    )
+    dashboard_export.add_argument("--database", default=".atlas/paper.sqlite")
+    dashboard_export.add_argument("--account-id", required=True)
+    dashboard_export.add_argument("--output", default=".atlas/paper-dashboard.json")
+    dashboard_export.add_argument(
         "--fx-rate", action="append", default=[], metavar="CURRENCY=BASE_CURRENCY_RATE"
     )
 
@@ -407,6 +419,148 @@ def _run_paper_propose(args: argparse.Namespace) -> int:
         ),
     }
     print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0
+
+
+def _run_paper_dashboard_export(args: argparse.Namespace) -> int:
+    ledger = PaperLedger(args.database)
+    generated_at = datetime.now(UTC)
+    fx_rates = _parse_fx_rates(args.fx_rate)
+    snapshot = ledger.get_portfolio_snapshot(
+        args.account_id,
+        snapshot_id=f"dashboard-{generated_at.strftime('%Y%m%dT%H%M%SZ')}",
+        captured_at=generated_at,
+        fx_rates=fx_rates,
+    )
+
+    orders_payload: list[dict[str, object]] = []
+    for order in ledger.get_orders(args.account_id, limit=100):
+        pretrade = ledger.get_pretrade_decision_payload(args.account_id, order.order_id)
+        risk = pretrade.get("risk", {}) if isinstance(pretrade, dict) else {}
+        compliance = pretrade.get("compliance", {}) if isinstance(pretrade, dict) else {}
+        review = pretrade.get("review") if isinstance(pretrade, dict) else None
+        intent = order.intent
+        orders_payload.append({
+            "order_id": order.order_id,
+            "intent_id": intent.intent_id,
+            "instrument_id": intent.proposal.instrument_id,
+            "asset_class": intent.proposal.asset_class.value,
+            "side": intent.proposal.side.value,
+            "transaction_kind": intent.proposal.transaction_kind.value,
+            "quantity": str(intent.quantity),
+            "quote_currency": intent.quote_currency,
+            "reference_price": (
+                str(intent.reference_price) if intent.reference_price is not None else None
+            ),
+            "strategy_id": intent.strategy_id,
+            "strategy_version": intent.strategy_version,
+            "submitted_at": order.submitted_at.isoformat(),
+            "updated_at": order.updated_at.isoformat(),
+            "status": order.status.value,
+            "filled_quantity": str(order.filled_quantity),
+            "average_fill_price": (
+                str(order.average_fill_price)
+                if order.average_fill_price is not None
+                else None
+            ),
+            "rejection_code": order.rejection_code,
+            "pretrade_allowed": pretrade.get("allowed") if isinstance(pretrade, dict) else None,
+            "risk_outcome": risk.get("outcome", "not_evaluated"),
+            "risk_rejection_codes": risk.get("rejection_codes", []),
+            "shariah_passed": (
+                compliance.get("policy_checks_passed")
+                if isinstance(compliance, dict)
+                else None
+            ),
+            "shariah_review_status": (
+                review.get("status", "not_recorded")
+                if isinstance(review, dict)
+                else "not_recorded"
+            ),
+            "pretrade_rejection_code": (
+                pretrade.get("rejection_code") if isinstance(pretrade, dict) else None
+            ),
+        })
+
+    cash_payload = [
+        {
+            "currency": item.currency,
+            "settled": str(item.settled_amount),
+            "reserved": str(item.reserved_amount),
+            "available": str(item.available_amount),
+        }
+        for item in snapshot.cash_balances
+    ]
+    positions_payload = [
+        {
+            "instrument_id": item.instrument_id,
+            "asset_class": item.asset_class.value,
+            "quantity": str(item.quantity),
+            "average_entry_price": str(item.average_entry_price),
+            "mark_price": str(item.mark_price),
+            "quote_currency": item.quote_currency,
+            "market_value": str(item.market_value),
+            "unrealized_pnl": str(item.unrealized_pnl),
+            "marked_at": item.marked_at.isoformat(),
+        }
+        for item in snapshot.positions
+    ]
+    fills = ledger.get_fills(args.account_id)
+    payload: dict[str, object] = {
+        "schema_version": "atlas.paper-dashboard.v1",
+        "generated_at": generated_at.isoformat(),
+        "paper_only": True,
+        "execution_enabled": False,
+        "account_id": args.account_id,
+        "base_currency": snapshot.base_currency,
+        "audit_chain_valid": ledger.verify_audit_chain(args.account_id),
+        "snapshot": {
+            "captured_at": snapshot.captured_at.isoformat(),
+            "equity": str(snapshot.equity),
+            "gross_exposure": str(snapshot.gross_exposure),
+            "realized_pnl": str(snapshot.realized_pnl),
+            "unrealized_pnl": str(snapshot.unrealized_pnl),
+        },
+        "cash_balances": cash_payload,
+        "positions": positions_payload,
+        "orders": orders_payload,
+        "fill_count": len(fills),
+        "notice": (
+            "Local paper-account projection. Values are simulated ledger records, "
+            "not live brokerage balances, executable quotes or investment advice."
+        ),
+    }
+
+    output_path = Path(args.output).expanduser()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=output_path.parent,
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            json.dump(payload, temporary_file, indent=2, allow_nan=False)
+            temporary_file.write("\n")
+        temporary_path.replace(output_path)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
+
+    print(json.dumps({
+        "paper_only": True,
+        "account_id": args.account_id,
+        "generated_at": generated_at.isoformat(),
+        "output": output_path.as_posix(),
+        "order_count": len(orders_payload),
+        "position_count": len(positions_payload),
+        "fill_count": len(fills),
+        "audit_chain_valid": payload["audit_chain_valid"],
+    }, indent=2, allow_nan=False))
     return 0
 
 
@@ -711,7 +865,9 @@ def main() -> int:
         if args.command == "paper":
             if args.paper_command == "account-create":
                 return _run_paper_account_create(args)
-            return _run_paper_propose(args)
+            if args.paper_command == "propose":
+                return _run_paper_propose(args)
+            return _run_paper_dashboard_export(args)
         if args.command == "research":
             if args.research_command == "backtest":
                 return _run_research_backtest(args)
