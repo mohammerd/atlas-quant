@@ -35,22 +35,37 @@ function runsDirectory(): string {
     : resolve(process.cwd(), "../../.atlas/runs");
 }
 
-function isRunRecord(value: unknown): value is Record<string, unknown> {
+type RunRecordPayload = {
+  schema_version: "atlas.experiment-run.v1";
+  run_id: string;
+  created_at: string;
+  command: string;
+  experiment: string;
+  status: string;
+  dataset: Record<string, unknown>;
+  summary: Record<string, unknown>;
+  result: Record<string, unknown>;
+};
+
+function isRunRecord(value: unknown): value is RunRecordPayload {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
   return (
     candidate.schema_version === "atlas.experiment-run.v1" &&
     typeof candidate.run_id === "string" &&
     typeof candidate.created_at === "string" &&
-    typeof candidate.command === "string" &&
+    ["backtest", "train-lightgbm", "walk-forward-lightgbm"].includes(String(candidate.command)) &&
     typeof candidate.experiment === "string" &&
-    typeof candidate.status === "string" &&
+    candidate.status === "completed" &&
     typeof candidate.dataset === "object" &&
     candidate.dataset !== null &&
+    !Array.isArray(candidate.dataset) &&
     typeof candidate.summary === "object" &&
     candidate.summary !== null &&
+    !Array.isArray(candidate.summary) &&
     typeof candidate.result === "object" &&
-    candidate.result !== null
+    candidate.result !== null &&
+    !Array.isArray(candidate.result)
   );
 }
 
@@ -90,7 +105,7 @@ export async function GET() {
           continue;
         }
 
-        const dataset = parsed.dataset as Record<string, unknown>;
+        const dataset = parsed.dataset;
         runs.push({
           run_id: parsed.run_id,
           created_at: parsed.created_at,
