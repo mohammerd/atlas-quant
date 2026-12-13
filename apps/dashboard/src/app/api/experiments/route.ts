@@ -54,7 +54,7 @@ function isRunRecord(value: unknown): value is RunRecordPayload {
     candidate.schema_version === "atlas.experiment-run.v1" &&
     typeof candidate.run_id === "string" &&
     typeof candidate.created_at === "string" &&
-    ["backtest", "train-lightgbm", "walk-forward-lightgbm"].includes(String(candidate.command)) &&
+    ["backtest", "train-lightgbm", "walk-forward-lightgbm", "paper-simulate"].includes(String(candidate.command)) &&
     typeof candidate.experiment === "string" &&
     candidate.status === "completed" &&
     typeof candidate.dataset === "object" &&
