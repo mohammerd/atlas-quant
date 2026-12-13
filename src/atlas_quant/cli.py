@@ -755,7 +755,7 @@ def _run_portfolio_research(args: argparse.Namespace) -> int:
         "portfolio": portfolio_payload,
         "execution_model": portfolio_result.execution_model,
     }
-    run_metadata = persist_portfolio_experiment_run(
+    persist_portfolio_experiment_run(
         args.run_dir,
         datasets=dataset_records,
         config=asdict(config),
