@@ -18,6 +18,11 @@ from atlas_quant.paper.contracts import (
 )
 from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
 from atlas_quant.paper.risk import MarketDataStatus, RiskConfig, RiskContext, RiskEngine
+from atlas_quant.paper.strategy import (
+    PaperStrategyProposal,
+    PaperStrategyRunner,
+    ProposalAction,
+)
 
 __all__ = [
     "AuditEvent",
@@ -36,4 +41,7 @@ __all__ = [
     "RiskConfig",
     "RiskContext",
     "RiskEngine",
+    "PaperStrategyProposal",
+    "PaperStrategyRunner",
+    "ProposalAction",
 ]
