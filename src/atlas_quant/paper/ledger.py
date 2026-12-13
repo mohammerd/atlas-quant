@@ -16,8 +16,9 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
+from atlas_quant.compliance.policy import ReviewStatus, Side, TradeProposal, TransactionKind
 from atlas_quant.models import AssetClass
+from atlas_quant.paper.pretrade import PreTradeDecision
 from atlas_quant.paper.contracts import (
     AuditEvent,
     CashBalance,
@@ -339,6 +340,21 @@ class PaperLedger:
                 CREATE UNIQUE INDEX IF NOT EXISTS orders_unique_intent
                 ON orders(account_id, intent_id);
 
+                CREATE TABLE IF NOT EXISTS pretrade_decisions (
+                    account_id TEXT NOT NULL,
+                    decision_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    allowed INTEGER NOT NULL,
+                    evaluated_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, decision_id),
+                    UNIQUE (account_id, order_id),
+                    FOREIGN KEY (account_id, order_id)
+                        REFERENCES orders(account_id, order_id)
+                        ON DELETE RESTRICT
+                );
+
                 CREATE TABLE IF NOT EXISTS fills (
                     account_id TEXT NOT NULL,
                     fill_id TEXT NOT NULL,
@@ -368,6 +384,18 @@ class PaperLedger:
                     FOREIGN KEY (account_id) REFERENCES accounts(account_id)
                         ON DELETE RESTRICT
                 );
+
+                CREATE TRIGGER IF NOT EXISTS pretrade_decisions_no_update
+                BEFORE UPDATE ON pretrade_decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'pre-trade decisions are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS pretrade_decisions_no_delete
+                BEFORE DELETE ON pretrade_decisions
+                BEGIN
+                    SELECT RAISE(ABORT, 'pre-trade decisions are append-only');
+                END;
 
                 CREATE TRIGGER IF NOT EXISTS fills_no_update
                 BEFORE UPDATE ON fills
@@ -555,6 +583,32 @@ class PaperLedger:
                     )
                 if order.updated_at < previous.updated_at:
                     raise LedgerError("order transition timestamp cannot move backwards")
+                if order.status in {
+                    PaperOrderStatus.ACCEPTED,
+                    PaperOrderStatus.REJECTED,
+                }:
+                    gate_row = connection.execute(
+                        """
+                        SELECT allowed, payload_json FROM pretrade_decisions
+                        WHERE account_id = ? AND order_id = ?
+                        """,
+                        (account_id, order.order_id),
+                    ).fetchone()
+                    if gate_row is None:
+                        raise LedgerError(
+                            "a recorded pre-trade decision is required before order approval or rejection"
+                        )
+                    gate_payload = json.loads(gate_row["payload_json"])
+                    gate_allowed = bool(gate_row["allowed"])
+                    if order.status is PaperOrderStatus.ACCEPTED and not gate_allowed:
+                        raise LedgerError("a blocked pre-trade decision cannot be accepted")
+                    if order.status is PaperOrderStatus.REJECTED:
+                        if gate_allowed:
+                            raise LedgerError("an approved pre-trade decision cannot be rejected")
+                        if order.rejection_code != gate_payload.get("rejection_code"):
+                            raise LedgerIntegrityError(
+                                "order rejection_code must match the recorded pre-trade decision"
+                            )
                 connection.execute(
                     """
                     UPDATE orders SET status = ?, payload_json = ?
@@ -584,6 +638,125 @@ class PaperLedger:
                 ),
             )
         return True
+
+    def record_pretrade_decision(
+        self,
+        account_id: str,
+        order_id: str,
+        decision: PreTradeDecision,
+    ) -> bool:
+        """Persist the combined Shariah/risk result for a pending paper order."""
+        _require_text(order_id, "order_id")
+        if not isinstance(decision, PreTradeDecision):
+            raise TypeError("decision must be a PreTradeDecision")
+        payload_json = _json_dumps(decision.to_payload())
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            order_row = connection.execute(
+                """
+                SELECT payload_json FROM orders
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+            if order_row is None:
+                raise LedgerError("pre-trade decision requires a recorded pending order")
+            order = _order_from_payload(order_row["payload_json"])
+            if order.status is not PaperOrderStatus.PENDING_REVIEW:
+                raise LedgerError("pre-trade decisions can only be recorded for pending orders")
+            if decision.intent_id != order.intent.intent_id:
+                raise LedgerIntegrityError("pre-trade decision intent_id does not match order")
+            if decision.evaluated_at < order.updated_at:
+                raise LedgerError("pre-trade decision cannot precede order submission")
+
+            if decision.compliance_decision.policy_checks_passed:
+                review = decision.review
+                if review is None:
+                    raise LedgerError("Shariah approval requires stored review evidence")
+                if (
+                    review.instrument_id != order.intent.proposal.instrument_id
+                    or review.status is not ReviewStatus.APPROVED
+                    or review.transaction_scope != "spot"
+                ):
+                    raise LedgerIntegrityError(
+                        "Shariah review does not match the order's exact spot instrument"
+                    )
+                if not all((
+                    review.reviewer.strip(),
+                    review.methodology.strip(),
+                    review.decision_reference.strip(),
+                )):
+                    raise LedgerError("Shariah approval requires complete reviewer evidence")
+                if (
+                    review.reviewed_at.tzinfo is None
+                    or review.expires_at.tzinfo is None
+                    or review.reviewed_at.astimezone(UTC) > decision.evaluated_at
+                    or review.expires_at.astimezone(UTC) <= decision.evaluated_at
+                ):
+                    raise LedgerError("Shariah review is not current at decision time")
+
+            existing = connection.execute(
+                """
+                SELECT decision_id, payload_json FROM pretrade_decisions
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["decision_id"] == decision.decision_id
+                    and existing["payload_json"] == payload_json
+                ):
+                    return False
+                raise LedgerIntegrityError("a pre-trade decision is already recorded for this order")
+
+            connection.execute(
+                """
+                INSERT INTO pretrade_decisions(
+                    account_id, decision_id, order_id, intent_id, allowed,
+                    evaluated_at, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    account_id,
+                    decision.decision_id,
+                    order_id,
+                    decision.intent_id,
+                    1 if decision.allowed else 0,
+                    decision.evaluated_at.isoformat(),
+                    payload_json,
+                ),
+            )
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"pretrade-decision-{sha256(decision.decision_id.encode()).hexdigest()[:20]}",
+                    aggregate_type="paper_order",
+                    aggregate_id=order_id,
+                    event_type="pretrade_decision_recorded",
+                    occurred_at=decision.evaluated_at,
+                    actor="atlas-pretrade-gate",
+                    source="paper-ledger",
+                    payload_json=payload_json,
+                ),
+            )
+        return True
+
+    def get_pretrade_decision_payload(
+        self, account_id: str, order_id: str
+    ) -> dict[str, Any] | None:
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            row = connection.execute(
+                """
+                SELECT payload_json FROM pretrade_decisions
+                WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+        return json.loads(row["payload_json"]) if row is not None else None
 
     def apply_fill(self, account_id: str, fill: PaperFill) -> bool:
         """Apply one simulated fill exactly once in a single SQLite transaction."""
