@@ -1,6 +1,6 @@
 # Local experiment run records
 
-The Atlas CLI saves one JSON artefact for each completed backtest, LightGBM test run, expanding walk-forward evaluation and gated paper simulation.
+The Atlas CLI saves one JSON artefact for each completed single-instrument backtest, multi-asset portfolio benchmark, LightGBM test run, expanding walk-forward evaluation and gated paper simulation.
 
 ## Default location
 
@@ -22,7 +22,7 @@ The run directory is ignored by Git. No existing run is updated by a later exper
 atlas research backtest --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research train-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
 atlas research walk-forward-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
-atlas research paper-simulate --input datasets/my-data.csv --account-id paper-run-001 --run-dir reports/local-runs
+atlas research paper-simulate --input datasets/my-data.csv --account-id paper-run-001 --run-dir reports/local-runs\natlas research portfolio-backtest --input AAA=datasets/aaa.csv --input BBB=datasets/bbb.parquet --run-dir reports/local-runs
 ```
 
 ## Record contents
@@ -40,6 +40,17 @@ Each `atlas.experiment-run.v1` record contains:
 The artefact does not embed the source CSV observations, local absolute dataset path, provider endpoint, provider request parameters or credentials. A stored dataset checksum allows later comparison with the exact CSV or Parquet snapshot used for the run; it does not authenticate the data provider, establish market-data rights, or prove that the underlying market data is correct.
 
 The CLI does not save trained model binaries. LightGBM run records contain configuration, evaluation metrics, feature-importance summaries and fold diagnostics, not a deployable model or trade signal.
+
+## Multi-asset portfolio records
+
+The fixed-weight multi-asset command writes a separate `atlas.portfolio-experiment-run.v1` schema. A portfolio run records:
+- One dataset record per instrument, including that input's file name, format, SHA-256, observation count, venue, timeframe, quote currency, adjustment label, manifest status and recorded data-rights status.
+- Exact UTC shared-timestamp coverage and per-instrument observation counts and exclusions.
+- Target weights, residual cash weight, fees, slippage, annualization assumptions, the complete portfolio equity history and summary performance metrics.
+- Each input's provenance record separately. Parquet-embedded source-manifest claims remain explicitly unauthenticated metadata; CSV sidecars are verified against their source bytes before loading.
+- No raw source observations or local absolute dataset paths.
+
+The dashboard reads both run schemas in development mode. Portfolio records display all input hashes and provenance statuses, target allocations, cash allocation, equity history and risk/performance metrics. Each input's data rights must be assessed independently; there is no single portfolio-level rights approval.
 
 ## Local dashboard
 
