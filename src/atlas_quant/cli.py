@@ -6,8 +6,11 @@ import json
 import os
 import sys
 from collections.abc import Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import UTC, datetime
+from decimal import Decimal
+from enum import Enum
+from pathlib import Path
 
 from atlas_quant.data.alpha_vantage import (
     BASE_URL as ALPHA_VANTAGE_BASE_URL,
@@ -29,7 +32,11 @@ from atlas_quant.data.dataset_manifest import (
 from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
+from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar
+from atlas_quant.paper.ledger import PaperLedger
+from atlas_quant.paper.risk import RiskConfig
+from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
 from atlas_quant.research.run_store import persist_experiment_run
@@ -148,7 +155,218 @@ def _build_parser() -> argparse.ArgumentParser:
     walk_forward.add_argument("--early-stopping-rounds", type=int, default=20)
     walk_forward.add_argument("--min-data-in-leaf", type=int, default=10)
     walk_forward.add_argument("--seed", type=int, default=17)
+
+    paper = research_commands.add_parser(
+        "paper-simulate",
+        help="Run a next-bar paper simulation through Shariah and risk gates",
+    )
+    paper.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    paper.add_argument("--account-id", required=True, help="Fresh local paper account identifier")
+    paper.add_argument("--ledger", default=".atlas/paper-ledger.sqlite3")
+    paper.add_argument(
+        "--strategy", choices=("moving-average", "buy-and-hold"), default="moving-average"
+    )
+    paper.add_argument("--fast-window", type=int, default=20)
+    paper.add_argument("--slow-window", type=int, default=50)
+    paper.add_argument("--initial-cash", type=Decimal, default=Decimal("10000"))
+    paper.add_argument("--fee-bps", type=Decimal, default=Decimal("5"))
+    paper.add_argument("--slippage-bps", type=Decimal, default=Decimal("5"))
+    paper.add_argument(
+        "--minimum-trade-notional", type=Decimal, default=Decimal("1")
+    )
+    paper.add_argument("--quantity-precision", type=int, default=8)
+    paper.add_argument("--max-order-notional", type=Decimal, default=Decimal("1000"))
+    paper.add_argument(
+        "--max-instrument-allocation", type=Decimal, default=Decimal("0.20")
+    )
+    paper.add_argument("--max-gross-exposure", type=Decimal, default=Decimal("1.00"))
+    paper.add_argument("--max-daily-loss", type=Decimal, default=Decimal("0.02"))
+    paper.add_argument("--max-drawdown", type=Decimal, default=Decimal("0.10"))
+    paper.add_argument("--max-market-data-age-seconds", type=int, default=172800)
+    paper.add_argument("--max-orders-per-hour", type=int, default=8)
+    paper.add_argument("--cooldown-seconds", type=int, default=30)
+    paper.add_argument("--manual-halt", action="store_true")
+    paper.add_argument("--manual-halt-reason")
+    paper.add_argument("--shariah-reviews", help="JSON file with exact-instrument adviser review records")
+    paper.add_argument("--run-dir", default=".atlas/runs")
+
     return parser
+
+
+def _json_safe(value: object) -> object:
+    """Convert domain records to deterministic JSON-compatible values."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    if is_dataclass(value):
+        return {field.name: _json_safe(getattr(value, field.name)) for field in fields(value)}
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
+    """Load adviser review records. Missing file means default-deny for every asset."""
+    if path is None:
+        return {}
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("--shariah-reviews must contain a JSON object keyed by instrument_id")
+    reviews: dict[str, ShariahReview] = {}
+    for instrument_id, payload in raw.items():
+        if not isinstance(instrument_id, str) or not instrument_id.strip():
+            raise ValueError("Shariah review keys must be non-empty instrument identifiers")
+        if not isinstance(payload, dict):
+            raise ValueError(f"Shariah review for {instrument_id} must be a JSON object")
+        reviewed_at = _parse_optional_timestamp(str(payload.get("reviewed_at", "")))
+        expires_at = _parse_optional_timestamp(str(payload.get("expires_at", "")))
+        if reviewed_at is None or expires_at is None:
+            raise ValueError(
+                f"Shariah review for {instrument_id} requires timezone-aware reviewed_at and expires_at"
+            )
+        try:
+            status = ReviewStatus(str(payload.get("status", "unknown")))
+        except ValueError as exc:
+            raise ValueError(f"Shariah review for {instrument_id} has an unknown status") from exc
+        reviews[instrument_id] = ShariahReview(
+            instrument_id=instrument_id,
+            status=status,
+            reviewer=str(payload.get("reviewer", "")),
+            methodology=str(payload.get("methodology", "")),
+            decision_reference=str(payload.get("decision_reference", "")),
+            reviewed_at=reviewed_at,
+            expires_at=expires_at,
+            transaction_scope=str(payload.get("transaction_scope", "spot")),
+        )
+    return reviews
+
+
+def _run_paper_simulation(args: argparse.Namespace) -> int:
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
+    report = validate_bars(bars)
+    if not report.is_valid:
+        raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
+    adjustment_notes = _adjustment_notes(bars)
+
+    if args.strategy == "moving-average":
+        strategy = MovingAverageTrend(
+            fast_window=args.fast_window,
+            slow_window=args.slow_window,
+        )
+    else:
+        strategy = BuyAndHold()
+
+    fee_bps = args.fee_bps
+    slippage_bps = args.slippage_bps
+    risk = RiskConfig(
+        max_order_notional_base=args.max_order_notional,
+        max_instrument_allocation_ratio=args.max_instrument_allocation,
+        max_gross_exposure_ratio=args.max_gross_exposure,
+        max_daily_loss_ratio=args.max_daily_loss,
+        max_drawdown_ratio=args.max_drawdown,
+        estimated_fee_bps=fee_bps + slippage_bps,
+        max_market_data_age_seconds=args.max_market_data_age_seconds,
+        max_orders_per_hour=args.max_orders_per_hour,
+        cooldown_seconds=args.cooldown_seconds,
+    )
+    config = PaperSimulationConfig(
+        initial_cash=args.initial_cash,
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        minimum_trade_notional=args.minimum_trade_notional,
+        quantity_precision=args.quantity_precision,
+        risk_config=risk,
+        manual_halt=args.manual_halt,
+        manual_halt_reason=args.manual_halt_reason,
+    )
+    ledger = PaperLedger(args.ledger)
+    simulation = run_paper_strategy(
+        bars,
+        strategy,
+        ledger,
+        account_id=args.account_id,
+        reviews=_read_shariah_reviews(args.shariah_reviews),
+        config=config,
+    )
+    final_snapshot = simulation.snapshots[-1]
+    payload = {
+        "research_only": True,
+        "paper_only": True,
+        "notice": (
+            "Historical next-bar paper simulation only. No live order was sent. "
+            "A software Shariah policy pass is not a fatwa or proof of permissibility. "
+            "Results are not evidence of future profitability."
+        ),
+        "experiment": f"paper_simulation_{simulation.strategy_name}",
+        "data": {
+            "instrument_id": bars[0].instrument_id,
+            "asset_class": bars[0].asset_class.value,
+            "venue": bars[0].venue,
+            "timeframe": bars[0].timeframe,
+            "observations": len(bars),
+            "source": bars[0].source,
+            "adjustment": bars[0].adjustment,
+        },
+        "data_provenance": data_provenance,
+        "data_adjustment_notes": adjustment_notes,
+        "config": {
+            "strategy": args.strategy,
+            "strategy_version": config.strategy_version,
+            "initial_cash": str(config.initial_cash),
+            "fee_bps": str(config.fee_bps),
+            "slippage_bps": str(config.slippage_bps),
+            "minimum_trade_notional": str(config.minimum_trade_notional),
+            "quantity_precision": config.quantity_precision,
+            "risk_config": _json_safe(risk),
+            "manual_halt": config.manual_halt,
+            "shariah_review_file_supplied": args.shariah_reviews is not None,
+            "ledger_file": Path(args.ledger).name,
+        },
+        "portfolio": {
+            "ending_equity": float(final_snapshot.equity),
+            "total_return": float(simulation.total_return),
+            "max_drawdown": float(simulation.max_drawdown),
+            "realized_pnl": float(final_snapshot.realized_pnl),
+            "unrealized_pnl": float(final_snapshot.unrealized_pnl),
+            "gross_exposure": float(final_snapshot.gross_exposure),
+            "accepted_order_count": simulation.accepted_order_count,
+            "rejected_order_count": simulation.rejected_order_count,
+            "filled_order_count": simulation.filled_order_count,
+            "fill_count": len(simulation.fills),
+        },
+        "final_snapshot": _json_safe(final_snapshot),
+        "snapshots": _json_safe(simulation.snapshots),
+        "orders": _json_safe(simulation.orders),
+        "fills": _json_safe(simulation.fills),
+        "pretrade_decisions": [
+            _json_safe(decision.to_payload()) for decision in simulation.pretrade_decisions
+        ],
+        "target_weights": _json_safe(simulation.target_weights),
+        "audit_chain_verified": simulation.audit_chain_verified,
+        "execution_model": "signal_at_close_filled_at_next_bar_close",
+    }
+    run_record = persist_experiment_run(
+        args.run_dir,
+        command="paper-simulate",
+        dataset_path=args.input,
+        bars=bars,
+        dataset_sha256=dataset_sha256,
+        result=payload,
+    )
+    print(json.dumps({
+        "run_record": run_record,
+        "paper_only": True,
+        "portfolio": payload["portfolio"],
+        "audit_chain_verified": payload["audit_chain_verified"],
+        "notice": payload["notice"],
+    }, indent=2, allow_nan=False))
+    return 0
 
 
 def _parse_optional_timestamp(value: str | None) -> datetime | None:
@@ -454,7 +672,9 @@ def main() -> int:
                 return _run_research_backtest(args)
             if args.research_command == "train-lightgbm":
                 return _run_lightgbm_research(args)
-            return _run_walk_forward_lightgbm(args)
+            if args.research_command == "walk-forward-lightgbm":
+                return _run_walk_forward_lightgbm(args)
+            return _run_paper_simulation(args)
         if args.data_command == "create-manifest":
             return _run_create_manifest(args)
         if args.data_command == "verify-manifest":
