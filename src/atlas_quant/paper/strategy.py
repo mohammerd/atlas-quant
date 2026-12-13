@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
 from math import isfinite
-from typing import Any
 from enum import StrEnum
 
 from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
@@ -34,7 +34,7 @@ class PaperStrategyProposal:
     strategy_id: str
     strategy_version: str
     instrument_id: str
-    signal_at: Any
+    signal_at: datetime
     action: ProposalAction
     current_weight: Decimal
     target_weight: Decimal
@@ -49,6 +49,11 @@ class PaperStrategyProposal:
                 raise ValueError(f"{field_name} must not be empty")
         if not isinstance(self.action, ProposalAction):
             raise TypeError("action must be a ProposalAction")
+        if not isinstance(self.signal_at, datetime):
+            raise TypeError("signal_at must be a datetime")
+        if self.signal_at.tzinfo is None or self.signal_at.utcoffset() is None:
+            raise ValueError("signal_at must be timezone-aware")
+        object.__setattr__(self, "signal_at", self.signal_at.astimezone(UTC))
         for field_name in ("current_weight", "target_weight", "notional_delta"):
             value = getattr(self, field_name)
             if not isinstance(value, Decimal) or not value.is_finite():
@@ -61,6 +66,18 @@ class PaperStrategyProposal:
             raise ValueError("a hold proposal cannot contain an order intent")
         if self.action is not ProposalAction.HOLD and self.intent is None:
             raise ValueError("a buy/sell proposal requires an order intent")
+        if self.action is ProposalAction.BUY and self.notional_delta <= 0:
+            raise ValueError("a buy proposal requires a positive notional_delta")
+        if self.action is ProposalAction.SELL and self.notional_delta >= 0:
+            raise ValueError("a sell proposal requires a negative notional_delta")
+        if self.intent is not None:
+            if self.intent.proposal.instrument_id != self.instrument_id:
+                raise ValueError("intent instrument must match the strategy proposal")
+            if self.intent.proposed_at != self.signal_at:
+                raise ValueError("intent timestamp must match the strategy signal timestamp")
+            expected_side = Side.BUY if self.action is ProposalAction.BUY else Side.SELL
+            if self.intent.proposal.side is not expected_side:
+                raise ValueError("intent side must match the strategy proposal action")
 
 
 def _require_history(history: Sequence[MarketBar]) -> tuple[MarketBar, ...]:
@@ -123,9 +140,9 @@ class PaperStrategyRunner:
         strategy_version: str,
         minimum_trade_notional: Decimal = Decimal("1"),
     ) -> None:
-        if not strategy_id.strip():
+        if not isinstance(strategy_id, str) or not strategy_id.strip():
             raise ValueError("strategy_id must not be empty")
-        if not strategy_version.strip():
+        if not isinstance(strategy_version, str) or not strategy_version.strip():
             raise ValueError("strategy_version must not be empty")
         if not isinstance(minimum_trade_notional, Decimal):
             raise TypeError("minimum_trade_notional must use Decimal")
@@ -219,12 +236,19 @@ class PaperStrategyRunner:
             "signal_at": signal_at.isoformat(),
             "bars": [
                 {
+                    "instrument_id": bar.instrument_id,
+                    "asset_class": bar.asset_class.value,
+                    "venue": bar.venue,
                     "timestamp": bar.timestamp.isoformat(),
+                    "timeframe": bar.timeframe,
                     "open": str(bar.open),
                     "high": str(bar.high),
                     "low": str(bar.low),
                     "close": str(bar.close),
                     "volume": str(bar.volume),
+                    "volume_unit": bar.volume_unit,
+                    "currency": bar.currency,
+                    "volume_type": bar.volume_type.value,
                     "source": bar.source,
                     "adjustment": bar.adjustment,
                 }
@@ -233,6 +257,19 @@ class PaperStrategyRunner:
             "side": side.value,
             "quantity": str(quantity),
             "quote_currency": latest.currency,
+            "governance_template": {
+                "asset_class": proposal.asset_class.value,
+                "transaction_kind": proposal.transaction_kind.value,
+                "cash_funded": proposal.cash_funded,
+                "borrowed_funds": proposal.borrowed_funds,
+                "leverage": proposal.leverage,
+                "interest_or_swap_charge": proposal.interest_or_swap_charge,
+                "short_selling": proposal.short_selling,
+                "ownership_confirmed": proposal.ownership_confirmed,
+                "possession_confirmed": proposal.possession_confirmed,
+                "same_session_settlement": proposal.same_session_settlement,
+                "fx_sarf_review_confirmed": proposal.fx_sarf_review_confirmed,
+            },
         }
         fingerprint = sha256(
             json.dumps(identity_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
