@@ -192,3 +192,86 @@ def persist_experiment_run(
         "created_at": created_at,
         "artifact_file": artifact_name,
     }
+
+
+
+def persist_portfolio_experiment_run(
+    run_dir: str | Path,
+    *,
+    datasets: list[dict[str, Any]],
+    config: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, str]:
+    """Persist a multi-dataset portfolio replay without storing raw observations."""
+    if len(datasets) < 2:
+        raise ValueError("portfolio experiment records require at least two datasets")
+
+    safe_datasets: list[dict[str, Any]] = []
+    seen_instruments: set[str] = set()
+    for dataset in datasets:
+        instrument_id = dataset.get("instrument_id")
+        digest = dataset.get("sha256")
+        if not isinstance(instrument_id, str) or not instrument_id.strip():
+            raise ValueError("each portfolio dataset requires an instrument_id")
+        if instrument_id in seen_instruments:
+            raise ValueError("portfolio experiment contains duplicate instrument identifiers")
+        seen_instruments.add(instrument_id)
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+        ):
+            raise ValueError(f"{instrument_id}: sha256 must be lowercase SHA-256 hex")
+        observations = dataset.get("observations")
+        if not isinstance(observations, int) or observations < 3:
+            raise ValueError(f"{instrument_id}: at least three observations must be recorded")
+        file_name = dataset.get("file_name")
+        data_format = dataset.get("format")
+        if not isinstance(file_name, str) or not file_name:
+            raise ValueError(f"{instrument_id}: dataset file_name is required")
+        if data_format not in {"csv", "parquet"}:
+            raise ValueError(f"{instrument_id}: dataset format must be csv or parquet")
+        safe_datasets.append(deepcopy(dataset))
+
+    safe_datasets.sort(key=lambda item: str(item["instrument_id"]))
+    now = datetime.now(UTC)
+    created_at = now.isoformat().replace("+00:00", "Z")
+    run_id = now.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
+    artifact_name = f"{run_id}.json"
+    destination = Path(run_dir).expanduser() / artifact_name
+    temporary = destination.with_name(destination.name + ".tmp")
+
+    result["run"] = {
+        "run_id": run_id,
+        "created_at": created_at,
+        "artifact_file": artifact_name,
+    }
+    stored_result = deepcopy(result)
+    portfolio = _mapping(stored_result.get("portfolio"))
+    metrics = _mapping(portfolio.get("metrics"))
+    record = {
+        "schema_version": "atlas.portfolio-experiment-run.v1",
+        "run_id": run_id,
+        "created_at": created_at,
+        "command": "portfolio-backtest",
+        "status": "completed",
+        "datasets": safe_datasets,
+        "config": deepcopy(config),
+        "summary": deepcopy(metrics),
+        "result": stored_result,
+    }
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        encoded = json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\\n"
+        temporary.write_text(encoded, encoding="utf-8")
+        temporary.replace(destination)
+    except (OSError, TypeError, ValueError):
+        temporary.unlink(missing_ok=True)
+        raise
+
+    return {
+        "run_id": run_id,
+        "created_at": created_at,
+        "artifact_file": artifact_name,
+    }
