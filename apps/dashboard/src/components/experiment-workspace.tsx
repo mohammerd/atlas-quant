@@ -22,7 +22,7 @@ type MetricMap = Record<string, number | string | null>;
 type RunSummary = {
   run_id: string;
   created_at: string;
-  command: "backtest" | "train-lightgbm" | "walk-forward-lightgbm" | "paper-simulate";
+  command: "backtest" | "train-lightgbm" | "walk-forward-lightgbm" | "paper-simulate" | "portfolio-backtest";
   experiment: string;
   status: string;
   instrument_id: string;
@@ -46,11 +46,11 @@ type RunListResponse =
     }
   | { status: "not_generated" | "unavailable"; message?: string };
 
-type RunRecord = {
+type SingleInstrumentRunRecord = {
   schema_version: "atlas.experiment-run.v1";
   run_id: string;
   created_at: string;
-  command: RunSummary["command"];
+  command: Exclude<RunSummary["command"], "portfolio-backtest">;
   experiment: string;
   status: string;
   code_revision: string | null;
@@ -77,6 +77,20 @@ type RunRecord = {
   result: Record<string, unknown>;
 };
 
+type PortfolioRunRecord = {
+  schema_version: "atlas.portfolio-experiment-run.v1";
+  run_id: string;
+  created_at: string;
+  command: "portfolio-backtest";
+  status: string;
+  datasets: Record<string, unknown>[];
+  config: Record<string, unknown>;
+  summary: MetricMap;
+  result: Record<string, unknown>;
+};
+
+type RunRecord = SingleInstrumentRunRecord | PortfolioRunRecord;
+
 type RunDetailResponse =
   | { status: "available"; run: RunRecord }
   | { status: "unavailable" | "invalid_artifact"; message?: string };
@@ -85,7 +99,8 @@ const commandLabels: Record<RunSummary["command"], string> = {
   backtest: "Baseline backtest",
   "train-lightgbm": "LightGBM test",
   "walk-forward-lightgbm": "Walk-forward",
-  "paper-simulate": "Paper simulation"
+  "paper-simulate": "Paper simulation",
+  "portfolio-backtest": "Portfolio backtest"
 };
 
 const metricLabels: Record<string, string> = {
@@ -96,6 +111,9 @@ const metricLabels: Record<string, string> = {
   max_drawdown: "Maximum drawdown",
   total_turnover: "Total turnover",
   average_exposure: "Average exposure",
+  average_gross_exposure: "Average gross exposure",
+  average_cash_weight: "Average cash weight",
+  rebalance_count: "Rebalance count",
   total_transaction_cost: "Transaction costs",
   periods: "Evaluation periods",
   benchmark_total_return: "Benchmark total return",
@@ -125,6 +143,8 @@ const percentageMetrics = new Set([
   "annualized_volatility",
   "max_drawdown",
   "average_exposure",
+  "average_gross_exposure",
+  "average_cash_weight",
   "positive_rate",
   "predicted_up_rate",
   "accuracy_at_0_5",
@@ -182,7 +202,8 @@ function metricLabel(key: string): string {
 }
 
 function primaryMetric(run: RunSummary): { label: string; value: string } {
-  const key = run.command === "backtest" || run.command === "paper-simulate"
+  const key = run.command === "backtest" || run.command === "paper-simulate" ||
+    run.command === "portfolio-backtest"
     ? "total_return"
     : "accuracy_at_0_5";
   const value = run.summary[key];
@@ -424,7 +445,136 @@ function PaperSimulationDetail({ result }: { result: Record<string, unknown> }) 
   );
 }
 
+function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
+  const result = asRecord(run.result);
+  const portfolio = asRecord(result.portfolio);
+  const alignment = asRecord(portfolio.alignment);
+  const weights = asRecord(portfolio.weights);
+  const equityCurve = Array.isArray(portfolio.equity_curve)
+    ? portfolio.equity_curve.map(asRecord).slice(-15)
+    : [];
+  const totalInputs = run.datasets.length;
+  const cashWeight = portfolio.cash_weight;
+
+  return (
+    <section className="experiment-detail">
+      <div className="experiment-detail-heading">
+        <div>
+          <div className="dataset-section-kicker">Run detail</div>
+          <h3>Multi-asset portfolio baseline</h3>
+          <p>{run.run_id} · {formatDate(run.created_at)}</p>
+        </div>
+        <StatusChip tone="neutral">{commandLabels[run.command]}</StatusChip>
+      </div>
+
+      {typeof result.notice === "string" ? (
+        <div className="experiment-notice"><ShieldAlert size={15} />{result.notice}</div>
+      ) : null}
+
+      <MetricTiles summary={run.summary} />
+
+      <div className="experiment-record-grid">
+        <div><span>Instruments</span><strong>{totalInputs}</strong></div>
+        <div><span>Shared observations</span><strong>{String(alignment.common_timestamps ?? 0)}</strong></div>
+        <div><span>Coverage start</span><strong>{formatDate(String(alignment.start_timestamp ?? ""))}</strong></div>
+        <div><span>Coverage end</span><strong>{formatDate(String(alignment.end_timestamp ?? ""))}</strong></div>
+        <div><span>Quote currency</span><strong>{String(portfolio.currency ?? "Unknown")}</strong></div>
+        <div><span>Bar timeframe</span><strong>{String(portfolio.timeframe ?? "Unknown")}</strong></div>
+        <div><span>Alignment policy</span><strong>Exact timestamps only</strong></div>
+        <div><span>Execution model</span><strong>Close-to-close rebalance</strong></div>
+      </div>
+
+      <section className="experiment-detail-section">
+        <h4>Input datasets and provenance</h4>
+        <p className="experiment-local-note">
+          Each input is identified independently. Embedded Parquet provenance remains a metadata claim, not an authenticated provider attestation.
+        </p>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead>
+              <tr><th>Instrument</th><th>Dataset</th><th>Format / rows</th><th>Adjustment</th><th>Manifest</th><th>Data rights</th><th>SHA-256</th></tr>
+            </thead>
+            <tbody>
+              {run.datasets.map((item, index) => (
+                <tr key={String(item.instrument_id ?? index)}>
+                  <td>{String(item.instrument_id ?? "Unknown")}</td>
+                  <td>{String(item.file_name ?? "Unknown")}</td>
+                  <td>{String(item.format ?? "Unknown")} · {String(item.observations ?? 0)}</td>
+                  <td>{String(item.adjustment ?? "Unknown")}</td>
+                  <td>{String(item.manifest_status ?? "missing")}</td>
+                  <td>{String(item.data_rights_status ?? "unverified")}</td>
+                  <td><code>{String(item.sha256 ?? "").slice(0, 12)}…</code></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Target allocation</h4>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead><tr><th>Allocation</th><th>Target weight</th><th>Role</th></tr></thead>
+            <tbody>
+              {Object.entries(weights).map(([instrumentId, weight]) => (
+                <tr key={instrumentId}>
+                  <td>{instrumentId}</td>
+                  <td>{formatMetric("average_gross_exposure", weight)}</td>
+                  <td>Long position</td>
+                </tr>
+              ))}
+              <tr>
+                <td>Cash</td>
+                <td>{formatMetric("average_cash_weight", cashWeight)}</td>
+                <td>Uninvested residual; zero return assumed</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Portfolio equity history</h4>
+        <p className="experiment-local-note">
+          Showing the most recent {equityCurve.length} points from the saved, complete portfolio curve.
+        </p>
+        <div className="experiment-metric-table-wrap">
+          <table className="experiment-metric-table">
+            <thead>
+              <tr><th>Timestamp</th><th>Equity</th><th>Period return</th><th>Exposure</th><th>Turnover</th><th>Transaction cost</th></tr>
+            </thead>
+            <tbody>
+              {equityCurve.map((point, index) => (
+                <tr key={String(point.timestamp ?? index)}>
+                  <td>{typeof point.timestamp === "string" ? formatDate(point.timestamp) : "Unknown"}</td>
+                  <td>{formatMetric("ending_equity", point.equity)}</td>
+                  <td>{formatMetric("total_return", point.period_return)}</td>
+                  <td>{formatMetric("average_gross_exposure", point.gross_exposure)}</td>
+                  <td>{formatMetric("total_turnover", point.turnover)}</td>
+                  <td>{formatMetric("total_transaction_cost", point.transaction_cost)}</td>
+                </tr>
+              ))}
+              {equityCurve.length === 0 ? <tr><td colSpan={6}>No equity-curve points were saved.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <ConfigurationList config={run.config} />
+      <div className="experiment-boundary">
+        <Activity size={14} />
+        This is a fixed-weight historical benchmark. It does not perform optimization, FX conversion, a Shariah review or live execution.
+      </div>
+    </section>
+  );
+}
+
 function RunDetail({ run }: { run: RunRecord }) {
+  if (run.schema_version === "atlas.portfolio-experiment-run.v1") {
+    return <PortfolioRunDetail run={run} />;
+  }
+
   const result = asRecord(run.result);
   const strategy = asRecord(result.strategy);
   const strategyMetrics = asRecord(strategy.metrics);
@@ -625,6 +775,7 @@ export function ExperimentWorkspace({
   const backtests = runs.filter((run) => run.command === "backtest").length;
   const modelRuns = runs.filter((run) => run.command === "train-lightgbm").length;
   const walkForwardRuns = runs.filter((run) => run.command === "walk-forward-lightgbm").length;
+  const portfolioRuns = runs.filter((run) => run.command === "portfolio-backtest").length;
   const paperRuns = runs.filter((run) => run.command === "paper-simulate").length;
 
   if (!localMode) {
@@ -705,6 +856,7 @@ export function ExperimentWorkspace({
                   <div><span>Backtests</span><strong>{backtests}</strong><small>Long-only historical tests</small></div>
                   <div><span>Model tests</span><strong>{modelRuns}</strong><small>Held-out evaluation</small></div>
                   <div><span>Walk-forward</span><strong>{walkForwardRuns}</strong><small>Chronological test folds</small></div>
+                  <div><span>Portfolio runs</span><strong>{portfolioRuns}</strong><small>Multi-asset replay</small></div>
                 </>
               )}
             </div>
@@ -734,6 +886,7 @@ export function ExperimentWorkspace({
                   <option value="train-lightgbm">LightGBM test</option>
                   <option value="walk-forward-lightgbm">Walk-forward</option>
                   <option value="paper-simulate">Paper simulation</option>
+                  <option value="portfolio-backtest">Portfolio backtest</option>
                 </select>
               </label>
             </div>
