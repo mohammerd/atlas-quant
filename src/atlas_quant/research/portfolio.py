@@ -291,7 +291,7 @@ def run_portfolio_backtest(
     ]
     held_weights = dict(target_weights)
 
-    for previous_timestamp, timestamp in zip(timestamps, timestamps[1:]):
+    for previous_timestamp, timestamp in zip(timestamps, timestamps[1:], strict=False):
         asset_returns: dict[str, float] = {}
         portfolio_return = 0.0
         for instrument_id in instrument_ids:
