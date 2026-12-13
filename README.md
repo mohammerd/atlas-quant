@@ -80,6 +80,22 @@ Each fold expands the historical training window, chooses the boosting iteration
 
 Do not repeatedly tune parameters against the same walk-forward periods and then treat those periods as independent confirmation. Preserve a separate final locked holdout for the final model assessment. This command is a classification research tool, not a strategy backtest, expected-return model, transaction instruction, or evidence of profitability.
 
+## Run the local paper proposal workflow
+
+Create a local paper account (no broker or exchange credentials):
+
+```bash
+atlas paper account-create --database .atlas/paper.sqlite --account-id research-demo --base-currency USD --opening-cash 10000
+```
+
+Generate and persist a strategy proposal from a validated canonical dataset:
+
+```bash
+atlas paper propose --database .atlas/paper.sqlite --account-id research-demo --input datasets/your-instrument.csv --strategy moving-average --strategy-version 1.0.0 --fast-window 20 --slow-window 50
+```
+
+This writes a `pending_review` paper order only. It does not approve, fill or execute it. The CLI reports that risk and Shariah evaluations have not been run. See [Paper strategy proposals](docs/PAPER_STRATEGY_PROPOSALS.md).
+
 ## Optional read-only data connectors
 
 ```bash
