@@ -199,12 +199,12 @@ def test_daily_loss_limit_resets_at_the_next_utc_session(tmp_path):
         AlwaysLong(),
         reviews={"ABC": make_review()},
         config=config,
-        prices=(100, 70, 70, 70, 70),
+        prices=(100, 70, 40, 40, 40, 40),
     )
 
-    assert len(result.pretrade_decisions) >= 3
-    first_day_loss = result.pretrade_decisions[1]
-    next_day = result.pretrade_decisions[2]
+    assert len(result.pretrade_decisions) >= 4
+    first_day_loss = result.pretrade_decisions[2]
+    next_day = result.pretrade_decisions[3]
 
     assert first_day_loss.allowed is False
     assert "daily_loss_limit_breached" in first_day_loss.risk_decision.rejection_codes
