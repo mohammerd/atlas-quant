@@ -212,6 +212,93 @@ def test_one_intent_cannot_be_submitted_as_two_orders(tmp_path):
         ledger.record_order("paper-account-001", second)
 
 
+def test_order_cannot_be_accepted_without_a_pretrade_decision(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order()
+    ledger.record_order("paper-account-001", order)
+    accepted = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.ACCEPTED,
+        submitted_at=order.submitted_at,
+        updated_at=NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(LedgerError, match="pre-trade decision is required"):
+        ledger.record_order("paper-account-001", accepted)
+
+
+def test_blocked_pretrade_decision_rejects_order_and_preserves_reason(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order()
+    ledger.record_order("paper-account-001", order)
+    gate = make_gate_decision(
+        order,
+        allowed=False,
+        rejection_code="missing_shariah_review",
+    )
+    assert ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+    assert not ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+
+    accepted = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.ACCEPTED,
+        submitted_at=order.submitted_at,
+        updated_at=gate.evaluated_at + timedelta(seconds=1),
+    )
+    with pytest.raises(LedgerError, match="cannot be accepted"):
+        ledger.record_order("paper-account-001", accepted)
+
+    mismatched_rejection = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.REJECTED,
+        submitted_at=order.submitted_at,
+        updated_at=gate.evaluated_at + timedelta(seconds=1),
+        rejection_code="different_reason",
+    )
+    with pytest.raises(LedgerIntegrityError, match="must match"):
+        ledger.record_order("paper-account-001", mismatched_rejection)
+
+    rejected = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.REJECTED,
+        submitted_at=order.submitted_at,
+        updated_at=gate.evaluated_at + timedelta(seconds=1),
+        rejection_code="missing_shariah_review",
+    )
+    assert ledger.record_order("paper-account-001", rejected)
+    assert ledger.get_order("paper-account-001", order.order_id) == rejected
+
+
+def test_pretrade_decision_must_match_pending_order_intent(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order()
+    ledger.record_order("paper-account-001", order)
+    other_order = make_order(side=Side.SELL)
+    gate = make_gate_decision(other_order)
+    with pytest.raises(LedgerIntegrityError, match="intent_id"):
+        ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+
+
+def test_order_decision_cannot_be_backdated_before_pretrade_evaluation(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order()
+    ledger.record_order("paper-account-001", order)
+    gate = make_gate_decision(order)
+    ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+    backdated = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.ACCEPTED,
+        submitted_at=order.submitted_at,
+        updated_at=gate.evaluated_at - timedelta(microseconds=1),
+    )
+    with pytest.raises(LedgerError, match="cannot precede pre-trade evaluation"):
+        ledger.record_order("paper-account-001", backdated)
+
+
 def test_new_order_must_start_pending_review(tmp_path):
     ledger = make_ledger(tmp_path)
     order = make_order()
@@ -472,6 +559,22 @@ def test_audit_hash_chain_verifies_and_contains_fill_events(tmp_path):
     accept_order(ledger, make_order())
     ledger.apply_fill("paper-account-001", make_fill())
     assert ledger.verify_audit_chain("paper-account-001") is True
+
+
+def test_pretrade_decisions_are_append_only(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order()
+    ledger.record_order("paper-account-001", order)
+    gate = make_gate_decision(order)
+    ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+    connection = sqlite3.connect(ledger.database_path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE pretrade_decisions SET payload_json = '{}' WHERE order_id = 'order-buy'"
+            )
+    finally:
+        connection.close()
 
 
 def test_fills_and_audit_events_are_append_only(tmp_path):
