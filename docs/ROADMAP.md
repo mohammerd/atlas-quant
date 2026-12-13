@@ -1,13 +1,237 @@
-# Demo roadmap — 13–19 December 2026
+# Atlas V1 — seven-day build and test plan
 
-Target: Saturday, 19 December 2026. This is a local research-only demo target, not a guarantee of live provider access.
+**Planning window:** Monday 14 December to Sunday 20 December 2026  
+**Repository baseline:** `main`, after merged PR #13  
+**Release target:** local-first V1 research and paper-trading demo  
+**Operating boundary:** no real-money orders, broker credentials, exchange private APIs, custody, withdrawals, leverage or unattended live execution.
 
-- **13 Dec:** environment, private repository, charter review questions, no-live-trading scope.
-- **14 Dec:** canonical schema and read-only connectors where access permits.
-- **15 Dec:** timezone normalization, duplicate/OHLC checks and volume semantics.
-- **16 Dec:** default-deny Shariah gate; FX and crypto transaction authorization remain disabled.
-- **17 Dec:** simulated cash/holdings ledger only if earlier checks are stable.
-- **18 Dec:** CLI integration, tests and demo walkthrough.
-- **19 Dec:** demonstrate ingestion, validation, coverage report and blocked proposals.
+## 1. What V1 means
 
-Exit criteria: reproducible install, passing tests, three asset classes represented, provenance visible, FX volume semantics explicit, unknown/disputed/expired reviews blocked, no live broker or order functionality. Fixture data must be labelled.
+Atlas V1 is a reproducible quantitative research and paper-trading system:
+
+`market data → validation and provenance → strategy signal → independent risk gate → Shariah policy gate → paper fill → portfolio ledger → audit history → dashboard`
+
+The aim is to prove the complete system works safely and consistently, not to claim that a strategy is profitable. A strategy is not promoted because it looks good on one backtest. It must survive chronological out-of-sample evaluation, realistic cost assumptions, baseline comparisons and forward paper observation.
+
+The Python research package remains the source of truth for calculations and policy decisions. The dashboard is an analyst interface, not an execution authority.
+
+### In scope by 20 December
+
+- Read-only historical and public market-data ingestion using existing CSV, Binance public spot, Alpha Vantage and merged CCXT spot adapters.
+- Validation, dataset checksums, provenance manifests and clear adjustment/data-rights warnings.
+- Repeatable baseline backtests, existing LightGBM experiments and purged walk-forward evaluation.
+- A deterministic long-only, cash-funded paper execution simulator with a persistent ledger.
+- Independent pre-trade risk checks and the existing default-deny Shariah review gate.
+- Paper portfolio, positions, order decisions, risk state, experiment history and audit evidence in the local dashboard.
+- Automated tests, an end-to-end replay and a forward paper-observation run using public data only.
+
+### Explicitly out of scope for V1
+
+- Real-money trading or live order placement.
+- Exchange private API keys, broker credentials, deposits, withdrawals or custody.
+- Margin, borrowing, leverage, short selling, options, futures, perpetuals, CFDs, spread betting or other derivatives.
+- Autonomous ML execution or reinforcement-learning agents.
+- Automatic Shariah rulings or automatic instrument approval.
+- A public multi-user deployment or production financial-data redistribution.
+- Claims of expected returns, guaranteed profitability or a proven trading edge.
+
+The current policy enables equities only subject to an exact-instrument, current, approved review record and all transaction checks. FX and crypto transaction authorization remain disabled by default. Missing, conditional, disputed, expired or mismatched evidence must continue to block a proposal. Any test-only approval fixture must be visibly marked as test data and must never appear as real religious approval.
+
+## 2. Seven-day delivery schedule
+
+### Day 1 — Monday, 14 December: freeze contracts and V1 architecture
+
+**Build**
+- Freeze the paper-only boundary and the event flow above.
+- Define typed domain contracts for order intent, paper order, fill, cash balance, position, portfolio snapshot, risk decision and audit event.
+- Define deterministic identifiers, UTC timestamps, currency/quantity precision and run/config version fields.
+- Define the strategy interface: strategy proposes an intent; it never submits or executes an order.
+- Define the independent gate order: schema/data checks, instrument review, Shariah policy, then risk controls; any unknown state fails closed.
+
+**Deliverables**
+- Architecture decision record and typed interfaces.
+- Test cases for event ordering, duplicate events and blocked proposals.
+- No dashboard or strategy feature may invent a price, fill or compliance status.
+
+**Exit check**
+- One paper-trade proposal can be represented end-to-end without calling any broker/exchange private API.
+
+### Day 2 — Tuesday, 15 December: paper ledger and deterministic simulator
+
+**Build**
+- Implement cash, holdings, average cost, realised/unrealised P&L, fees, slippage and portfolio equity using decimal-safe arithmetic.
+- Implement a small paper-order lifecycle: proposed, accepted, rejected, filled and cancelled.
+- Support market-style simulated fills only, with a documented next-bar execution rule. Do not pretend daily OHLC data models queue position, partial fills or executable intraday prices.
+- Persist ledger events append-only and make event processing idempotent.
+- Add ledger invariants: cash cannot go negative, holdings cannot go negative, sells cannot exceed confirmed owned units, a fill cannot be applied twice, and each balance change must reconcile to a ledger event.
+
+**Deliverables**
+- Local paper portfolio ledger and deterministic fill simulator.
+- Unit tests for buys, sells, fees, slippage, rounding, rejection and restart/replay.
+
+**Exit check**
+- Replaying the same dataset and configuration produces the same fills and ending balances.
+
+### Day 3 — Wednesday, 16 December: independent risk and Shariah gates
+
+**Build**
+- Add configurable per-order notional and per-instrument allocation limits.
+- Add total gross exposure ceiling of 100% of portfolio equity; no negative cash or short exposure.
+- Add maximum daily loss and portfolio drawdown circuit breakers, cooldown/maximum-order-frequency controls and a manual kill switch.
+- Reject stale, missing, duplicated, out-of-order or invalid prices; stop safely when market data is unavailable.
+- Run every proposal through the existing exact-instrument Shariah review contract. Require approved status, current dates, reviewer, methodology, decision reference and matching transaction scope.
+- Preserve every accept/reject decision with rule IDs, policy version, timestamps and explanation.
+
+**Deliverables**
+- Risk policy module independent of strategy logic.
+- Pre-trade decision report and auditable reject reasons.
+
+**Exit check**
+- Tests prove that violating any limit, lacking review evidence or using a disabled asset class prevents paper execution. A strategy cannot override a rejection.
+
+### Day 4 — Thursday, 17 December: strategy runner and research promotion rules
+
+**Build**
+- Wrap the existing moving-average baseline and buy-and-hold comparator in the strategy interface.
+- Keep LightGBM as a research signal/evaluation component only; do not turn its classification output into an automatic order source in V1.
+- Use the existing purged chronological splits and expanding-window walk-forward process.
+- Require fee/slippage sensitivity, benchmark comparison, untouched final holdout and fold-level reporting before a strategy can be labelled research-qualified.
+- Store code revision, data checksum, strategy parameters, policy version and evaluation window with each run.
+
+**Deliverables**
+- Repeatable strategy-runner CLI path and saved paper simulation report.
+- Baseline and negative-result reporting with clear warnings.
+
+**Exit check**
+- Unit tests demonstrate no look-ahead: a signal made at time t cannot earn a return from before its permitted fill time.
+
+### Day 5 — Friday, 18 December: data, persistence and dashboard integration
+
+**Build**
+- Keep CCXT public spot ingestion read-only; preserve provider, exchange, symbol, timeframe and request provenance.
+- Use DuckDB as the first local analytical store only where it removes real CSV/query friction; use Polars for measured columnar transformations and PyArrow/Parquet for interoperable dataset snapshots. Do not add them merely to increase the dependency count.
+- Keep the paper ledger's transactional persistence separate from analytical files. SQLite from the Python standard library is sufficient for this local V1 ledger.
+- Connect the dashboard to local paper portfolio snapshots, order decisions, positions, experiment runs, data warnings and audit events.
+- Clearly label local/demo mode, stale data, test fixtures and disabled capabilities.
+
+**Deliverables**
+- Local paper portfolio visible in the dashboard.
+- Dataset → run → simulated order → ledger event traceability.
+- No fake account balance, live price or profitable-performance placeholder.
+
+**Exit check**
+- Every displayed number can be traced to an input dataset and a saved run or ledger event.
+
+### Day 6 — Saturday, 19 December: integration, fault testing and forward-paper start
+
+**Build and test**
+- Run the full test suite, Python lint, dashboard typecheck, dashboard lint and production build.
+- Test feed timeout, rate limiting, empty response, stale candles, gaps, duplicate/out-of-order candles, malformed OHLCV, manifest mismatch, corrupted run artefact, process restart and duplicate event replay.
+- Test insufficient cash, oversell, order-size limit, exposure limit, daily-loss stop, drawdown stop, stale-data stop and manual halt.
+- Test missing, unknown, conditional, disputed, expired, wrong-instrument and wrong-transaction-scope Shariah reviews.
+- Run a full historical replay from data ingestion through dashboard and ledger.
+- Start a forward paper-observation session using public data only. Record feed gaps and system availability; do not place any exchange order.
+
+**Deliverables**
+- CI run links, test report, fault-test report and a versioned forward-paper run record.
+
+**Exit check**
+- No unresolved critical issue, no real-money endpoint, no secrets and no strategy bypass of risk/governance gates.
+
+### Day 7 — Sunday, 20 December: complete observation and V1 sign-off
+
+**Build and test**
+- Review the forward paper-observation record and reconcile event counts, portfolio ledger and displayed metrics.
+- Re-run the final historical replay from a clean environment.
+- Confirm repeatability from the documented setup.
+- Fix only release-blocking defects; defer new features.
+- Tag the V1 research/paper release only if every acceptance criterion below passes.
+
+**Deliverables**
+- V1 demo walkthrough, reproducibility instructions, known-limitations list and test evidence.
+- Explicit go/no-go decision for any post-V1 testnet or live-execution research.
+
+## 3. V1 acceptance criteria
+
+V1 is complete only when all of these are true:
+
+1. **Reproducibility:** a clean install, documented data input and fixed configuration reproduce the same simulation output.
+2. **Data integrity:** invalid OHLCV, duplicate timestamps, stale data and manifest/checksum mismatches are detected and surfaced.
+3. **No leakage:** strategy signals obey the documented next-bar execution contract; chronological splits are purged and final holdout remains untouched.
+4. **Accounting:** cash, units, fills, costs and portfolio equity reconcile. No duplicate fill, negative cash or negative holdings is possible.
+5. **Risk:** every paper order passes independent limits; any breach pauses/rejects execution and records a reason.
+6. **Shariah governance:** only exact-instrument, current, approved, in-scope review evidence can pass. FX/crypto remain disabled unless the policy is explicitly changed after qualified review.
+7. **Auditability:** each run, proposed order, gate decision, simulated fill and ledger change has a timestamp, stable ID and traceable source.
+8. **Dashboard honesty:** no fabricated prices, fills, P&L, data connectivity or compliance approvals; charts and metrics are traceable to stored records.
+9. **Reliability:** timeout, malformed data, restart and replay tests fail safely and do not duplicate financial events.
+10. **CI:** Python tests and lint plus dashboard typecheck, lint and production build all pass on the final commit.
+11. **Paper observation:** one documented forward observation is reviewed; this is operational testing, not proof of profitability.
+12. **Safety boundary:** there are no real order routes, broker secrets or unreviewed live-trading capabilities in the V1 release.
+
+If any critical accounting, risk, Shariah, data-integrity or security criterion fails, V1 is not signed off. A one-week date is a target, not a reason to weaken a gate.
+
+## 4. Open-source technology policy
+
+Atlas should reuse mature, permissively licensed components where they provide a clear advantage, while owning its canonical domain model, strategy interface, risk engine, Shariah policy integration, paper ledger and evidence trail.
+
+| Component | Atlas decision | Why |
+|---|---|---|
+| CCXT — MIT | Adopted; public spot data only | Unified market-data API. Private account/order methods stay unused in V1. |
+| LightGBM — MIT | Already adopted | Strong tabular research baseline; not an automatic trading authority. |
+| DuckDB — MIT | Adopt selectively in V1 | Local analytical queries across CSV/Parquet without running a database server. |
+| Polars — MIT | Optional, use when measured | Efficient typed and lazy columnar transformations. |
+| PyArrow — Apache-2.0 | Optional, use for Parquet interoperability | Columnar data format and interchange. |
+| QuantConnect LEAN — Apache-2.0 | Best full-engine candidate to benchmark after V1 | Mature event-driven multi-asset research/backtesting engine. First prove data, fee, fill and portfolio parity against Atlas. |
+| Hummingbot — Apache-2.0/MIT components | Strong later connector/execution candidate; reference now | Mature exchange connector architecture and multi-venue automation. V1 must not import live execution or derivatives paths. Audit component notices and connector-specific behaviour before reuse. |
+| PyPortfolioOpt — MIT | Later research candidate | Portfolio allocation and risk-model experiments; never a substitute for hard pre-trade limits. |
+| Microsoft Qlib — MIT | Research reference; defer adoption | Broad AI-oriented quant research pipeline, but much wider dependency surface than the current LightGBM workflow. |
+| NautilusTrader — LGPL | Defer | Strong event-driven framework, but its current 2.x docs describe Python 3.13–3.15 wheels and release-candidate status; not a one-week fit for Atlas Python 3.12. |
+| Freqtrade — GPL-3.0 | Reference only pending legal review | Useful crypto bot/backtesting/dry-run design patterns, but GPL obligations require review before embedding or distributing combined software. |
+| vectorbt — Apache-2.0 with Commons Clause | Do not embed in a commercial Atlas product without a separate licence | The Commons Clause restricts selling products/services whose value substantially derives from the software. |
+
+### Selection rules
+
+- Do not add a dependency solely because it is popular or has many stars.
+- Pin versions and retain upstream licence/copyright notices and a third-party notices file.
+- Review optional dependencies, transitive dependencies, model weights and data-provider terms separately.
+- Run a small compatibility and parity spike before adopting a whole trading engine.
+- Keep all exchange connectors behind Atlas-owned interfaces. Only explicitly permitted spot products may ever reach the paper simulator.
+- Do not treat backtest frameworks, ML libraries or portfolio optimizers as risk controls.
+- No library, model or backtest can establish Shariah permissibility or prove future profitability.
+
+## 5. V1 architecture boundary
+
+```text
+Read-only market data
+        |
+Canonical schema + provenance
+        |
+Validation + freshness checks
+        |
+Research strategy proposes intent
+        |
+Shariah policy gate ---- Risk gate
+        |                    |
+        +------ both pass ---+
+                   |
+            Paper simulator
+                   |
+       Immutable ledger events
+                   |
+       Portfolio / audit views
+                   |
+           Local dashboard
+```
+
+The strategy proposes; it does not authorize. The governance and risk layers are independent of strategy implementation. The paper simulator is the only execution destination in V1.
+
+## 6. Next after V1
+
+Only after the paper V1 passes its test evidence should Atlas evaluate:
+- LEAN engine parity on a small, fixed historical dataset.
+- Hummingbot connector architecture in an isolated environment with no production credentials.
+- An authenticated read-only API and protected multi-user research workspace.
+- A separate, qualified Shariah review of exact assets and transaction mechanics.
+- Exchange testnet work, subject to separate security, legal, operational and religious review.
+
+Live-money execution is a separate product milestone and is not implied by completion of V1.
