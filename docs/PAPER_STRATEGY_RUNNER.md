@@ -96,6 +96,7 @@ The decision means only that the evidence package is complete enough to begin fo
 - Fills use the next bar close. Intrabar order timing, spread, queue position, partial fills, market impact, exchange precision rules and taxes are not modelled.
 - If a next-bar price gap makes a previously accepted buy unaffordable, the ledger rejects the fill and the simulation fails rather than inventing a fill.
 - The pre-trade gate uses the information and portfolio snapshot at signal time. The runner does not represent a production real-time order-monitoring or execution service.
+- The daily-loss circuit breaker resets at each UTC calendar-date boundary, using the previous bar's closing equity as the next session baseline. UTC date is a V1 approximation of an exchange trading session; venue-specific holiday and timezone calendars are not modelled.
 - The strategy output is not a machine-learning prediction. The existing LightGBM classifier remains a research experiment and is not connected to paper orders.
 - The runner does not establish a statistical edge. Use the existing leakage-aware walk-forward research and the separate promotion evidence gate before forward observation.
 
