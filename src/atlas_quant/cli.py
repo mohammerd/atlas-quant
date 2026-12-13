@@ -675,9 +675,12 @@ def _run_portfolio_research(args: argparse.Namespace) -> int:
             safe_provenance["manifest_path"] = Path(manifest_path).name
         provenance_records[instrument_id] = safe_provenance
         first = bars[0]
+        last = bars[-1]
         dataset_records.append({
             "instrument_id": instrument_id,
             "file_name": Path(input_path).name,
+            "start_timestamp": first.timestamp.isoformat(),
+            "end_timestamp": last.timestamp.isoformat(),
             "format": dataset_format,
             "sha256": digest,
             "observations": len(bars),
