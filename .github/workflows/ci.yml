@@ -25,3 +25,24 @@ jobs:
         run: pytest
       - name: Lint
         run: ruff check src tests
+
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.3.0"
+      - name: Install dashboard dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check dashboard
+        run: npm run typecheck
+      - name: Lint dashboard
+        run: npm run lint
+      - name: Build dashboard
+        run: npm run build
