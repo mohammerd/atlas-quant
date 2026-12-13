@@ -47,14 +47,14 @@ def make_intent(*, side=Side.BUY, quantity="2", **proposal_changes):
     )
 
 
-def make_order(*, side=Side.BUY, quantity="2"):
+def make_order(*, side=Side.BUY, quantity="2", submitted_at=NOW):
     intent = make_intent(side=side, quantity=quantity)
     return PaperOrder(
         order_id=f"order-{side.value}",
         intent=intent,
         status=PaperOrderStatus.PENDING_REVIEW,
-        submitted_at=NOW,
-        updated_at=NOW,
+        submitted_at=submitted_at,
+        updated_at=submitted_at,
     )
 
 
@@ -104,7 +104,7 @@ def accept_order(ledger, order):
         intent=order.intent,
         status=PaperOrderStatus.ACCEPTED,
         submitted_at=order.submitted_at,
-        updated_at=NOW + timedelta(seconds=1),
+        updated_at=order.updated_at + timedelta(seconds=1),
     )
     ledger.record_order("paper-account-001", accepted)
     return accepted
@@ -242,7 +242,9 @@ def test_sell_fill_checks_owned_quantity_and_calculates_realized_pnl(tmp_path):
     accept_order(ledger, make_order())
     ledger.apply_fill("paper-account-001", make_fill())
 
-    sell_order = make_order(side=Side.SELL, quantity="1")
+    sell_order = make_order(
+        side=Side.SELL, quantity="1", submitted_at=NOW + timedelta(seconds=3)
+    )
     accept_order(ledger, sell_order)
     sell_fill = make_fill(
         fill_id="fill-sell-001",
@@ -252,7 +254,7 @@ def test_sell_fill_checks_owned_quantity_and_calculates_realized_pnl(tmp_path):
         quantity="1",
         price="110",
         fee="0.10",
-        at=NOW + timedelta(seconds=4),
+        at=NOW + timedelta(seconds=5),
     )
     assert ledger.apply_fill("paper-account-001", sell_fill) is True
     position = ledger.get_positions("paper-account-001")[0]
@@ -263,7 +265,7 @@ def test_sell_fill_checks_owned_quantity_and_calculates_realized_pnl(tmp_path):
     snapshot = ledger.get_portfolio_snapshot(
         "paper-account-001",
         snapshot_id="snapshot-1",
-        captured_at=NOW + timedelta(seconds=5),
+        captured_at=NOW + timedelta(seconds=6),
     )
     assert snapshot.realized_pnl == Decimal("9.80")
     assert snapshot.unrealized_pnl == Decimal("9.90")
@@ -274,7 +276,9 @@ def test_oversell_is_rejected_without_mutating_ledger(tmp_path):
     ledger = make_ledger(tmp_path)
     accept_order(ledger, make_order())
     ledger.apply_fill("paper-account-001", make_fill())
-    sell_order = make_order(side=Side.SELL, quantity="3")
+    sell_order = make_order(
+        side=Side.SELL, quantity="3", submitted_at=NOW + timedelta(seconds=3)
+    )
     accept_order(ledger, sell_order)
     oversell = make_fill(
         fill_id="fill-oversell",
@@ -282,7 +286,7 @@ def test_oversell_is_rejected_without_mutating_ledger(tmp_path):
         intent_id="intent-sell",
         side=Side.SELL,
         quantity="3",
-        at=NOW + timedelta(seconds=4),
+        at=NOW + timedelta(seconds=5),
     )
     with pytest.raises(InsufficientPositionError):
         ledger.apply_fill("paper-account-001", oversell)
