@@ -249,12 +249,17 @@ def persist_portfolio_experiment_run(
     stored_result = deepcopy(result)
     portfolio = _mapping(stored_result.get("portfolio"))
     metrics = _mapping(portfolio.get("metrics"))
+    revision = (
+        os.environ.get("ATLAS_CODE_REVISION")
+        or os.environ.get("GITHUB_SHA")
+    )
     record = {
         "schema_version": "atlas.portfolio-experiment-run.v1",
         "run_id": run_id,
         "created_at": created_at,
         "command": "portfolio-backtest",
         "status": "completed",
+        "code_revision": revision,
         "datasets": safe_datasets,
         "config": deepcopy(config),
         "summary": deepcopy(metrics),
