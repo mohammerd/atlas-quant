@@ -5,7 +5,8 @@ import pytest
 
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
-from atlas_quant.paper.ledger import LedgerError, PaperLedger
+from atlas_quant.paper.contracts import PaperOrderStatus
+from atlas_quant.paper.ledger import InsufficientCashError, LedgerError, PaperLedger
 from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 
@@ -267,3 +268,79 @@ def replace_bar_timestamp(bar, timestamp):
         source=bar.source,
         adjustment=bar.adjustment,
     )
+
+
+def test_strategy_runner_drawdown_breaker_blocks_follow_up_orders(tmp_path):
+    risk = RiskConfig(
+        max_order_notional_base=Decimal("5000"),
+        max_instrument_allocation_ratio=Decimal("0.50"),
+        max_gross_exposure_ratio=Decimal("1.00"),
+        max_daily_loss_ratio=Decimal("1.00"),
+        max_drawdown_ratio=Decimal("0.10"),
+        estimated_fee_bps=Decimal("0"),
+    )
+    config = PaperSimulationConfig(
+        initial_cash=Decimal("10000"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        risk_config=risk,
+    )
+
+    result = run(
+        tmp_path,
+        AlwaysLong(),
+        reviews={"ABC": make_review()},
+        config=config,
+        prices=(100, 100, 2, 2, 2),
+    )
+
+    drawdown_decision = result.pretrade_decisions[1]
+    assert result.snapshots[2].equity == Decimal("5100")
+    assert result.max_drawdown > Decimal("0.10")
+    assert drawdown_decision.allowed is False
+    assert (
+        "maximum_drawdown_breached"
+        in drawdown_decision.risk_decision.rejection_codes
+    )
+    assert result.filled_order_count == 1
+    assert result.rejected_order_count == 2
+    assert len(result.fills) == 1
+    assert result.audit_chain_verified is True
+
+
+def test_strategy_runner_fails_closed_on_unaffordable_next_bar_gap(tmp_path):
+    risk = RiskConfig(
+        max_order_notional_base=Decimal("1000"),
+        max_instrument_allocation_ratio=Decimal("1.00"),
+        max_gross_exposure_ratio=Decimal("1.00"),
+        max_daily_loss_ratio=Decimal("1.00"),
+        max_drawdown_ratio=Decimal("1.00"),
+        estimated_fee_bps=Decimal("0"),
+    )
+    config = PaperSimulationConfig(
+        initial_cash=Decimal("1000"),
+        fee_bps=Decimal("0"),
+        slippage_bps=Decimal("0"),
+        risk_config=risk,
+    )
+    ledger = PaperLedger(tmp_path / "next-bar-gap.sqlite3")
+
+    with pytest.raises(InsufficientCashError, match="insufficient"):
+        run_paper_strategy(
+            make_bars((10, 20, 20)),
+            AlwaysLong(),
+            ledger,
+            account_id="paper-gap-case",
+            reviews={"ABC": make_review()},
+            config=config,
+        )
+
+    assert ledger.get_fills("paper-gap-case") == ()
+    assert (
+        ledger.get_cash_balances("paper-gap-case")[0].settled_amount
+        == Decimal("1000")
+    )
+    order = ledger.get_order("paper-gap-case", "paper-gap-case-000000-order")
+    assert order is not None
+    assert order.status is PaperOrderStatus.ACCEPTED
+    assert ledger.verify_audit_chain("paper-gap-case") is True
