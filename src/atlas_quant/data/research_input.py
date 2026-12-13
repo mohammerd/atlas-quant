@@ -62,9 +62,15 @@ def load_research_input(
         return bars, digest, provenance
 
     if suffix == ".parquet":
+        digest_before = sha256_file(source)
         metadata = read_parquet_metadata(source)
         bars = read_bars_parquet(source)
-        digest = sha256_file(source)
+        digest_after = sha256_file(source)
+        if digest_before != digest_after:
+            raise ValueError(
+                "Parquet dataset changed while it was being loaded; restart the research run"
+            )
+        digest = digest_after
         provenance = {
             # There is no detached manifest for the Parquet file itself.
             "status": "missing",
