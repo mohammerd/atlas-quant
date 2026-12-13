@@ -50,6 +50,8 @@ function isPaperSnapshot(value: unknown): value is Record<string, unknown> {
     Number.isNaN(Date.parse(value.generated_at)) ||
     typeof value.audit_chain_valid !== "boolean" ||
     !isRecord(snapshot) ||
+    typeof snapshot.captured_at !== "string" ||
+    Number.isNaN(Date.parse(snapshot.captured_at)) ||
     !isDecimalString(snapshot.equity) ||
     !isDecimalString(snapshot.gross_exposure) ||
     !isDecimalString(snapshot.realized_pnl) ||
@@ -84,9 +86,13 @@ function isPaperSnapshot(value: unknown): value is Record<string, unknown> {
       typeof position.instrument_id !== "string" ||
       typeof position.asset_class !== "string" ||
       !isDecimalString(position.quantity) ||
+      !isDecimalString(position.average_entry_price) ||
       !isDecimalString(position.mark_price) ||
       !isDecimalString(position.market_value) ||
-      typeof position.quote_currency !== "string"
+      !isDecimalString(position.unrealized_pnl) ||
+      typeof position.quote_currency !== "string" ||
+      typeof position.marked_at !== "string" ||
+      Number.isNaN(Date.parse(position.marked_at))
     ) return false;
   }
 
@@ -96,12 +102,21 @@ function isPaperSnapshot(value: unknown): value is Record<string, unknown> {
       typeof order.order_id !== "string" ||
       typeof order.intent_id !== "string" ||
       typeof order.instrument_id !== "string" ||
+      typeof order.asset_class !== "string" ||
       typeof order.side !== "string" ||
       typeof order.status !== "string" ||
       !isDecimalString(order.quantity) ||
       !isDecimalString(order.filled_quantity) ||
+      typeof order.quote_currency !== "string" ||
+      typeof order.strategy_id !== "string" ||
+      typeof order.strategy_version !== "string" ||
+      typeof order.updated_at !== "string" ||
+      Number.isNaN(Date.parse(order.updated_at)) ||
       typeof order.risk_outcome !== "string" ||
+      !Array.isArray(order.risk_rejection_codes) ||
+      order.risk_rejection_codes.some((code) => typeof code !== "string") ||
       typeof order.shariah_review_status !== "string" ||
+      !(order.shariah_passed === null || typeof order.shariah_passed === "boolean") ||
       !(order.pretrade_allowed === null || typeof order.pretrade_allowed === "boolean")
     ) return false;
   }
