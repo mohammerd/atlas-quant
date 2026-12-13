@@ -57,7 +57,7 @@ def fetch_alpha_vantage_equity_daily(
         close=Decimal(row["close"]), volume=Decimal(row["volume"]), volume_unit="shares",
         currency=quote, volume_type=VolumeType.TRADED, source="alpha_vantage_time_series_daily",
         adjustment="unadjusted",
-    ) for row in rows]
+    ) for row in _chronological_rows(rows)]
 
 def fetch_alpha_vantage_fx_daily(
     from_currency: str, to_currency: str, *, api_key: str, outputsize: str = "compact",
@@ -79,4 +79,4 @@ def fetch_alpha_vantage_fx_daily(
         low=Decimal(row["low"]), close=Decimal(row["close"]), volume=Decimal("0"),
         volume_unit="not_available", currency=quote, volume_type=VolumeType.NOT_AVAILABLE,
         source="alpha_vantage_fx_daily", adjustment="unadjusted",
-    ) for row in rows]
+    ) for row in _chronological_rows(rows)]
