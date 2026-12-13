@@ -545,7 +545,7 @@ def _run_paper_dashboard_export(args: argparse.Namespace) -> int:
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
             json.dump(payload, temporary_file, indent=2, allow_nan=False)
-            temporary_file.write("\\n")
+            temporary_file.write("\n")
         temporary_path.replace(output_path)
     finally:
         if temporary_path is not None and temporary_path.exists():
