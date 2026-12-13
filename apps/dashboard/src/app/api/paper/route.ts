@@ -29,7 +29,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isDecimalString(value: unknown): value is string {
-  return typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value);
+  return typeof value === "string" && /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(value);
 }
 
 function isPaperSnapshot(value: unknown): value is Record<string, unknown> {
