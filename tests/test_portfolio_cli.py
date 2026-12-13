@@ -143,3 +143,4 @@ def test_portfolio_equity_curve_sample_preserves_endpoints_and_full_history_draw
     ]
     assert [point["equity"] for point in sampled] == [100.0, 99.0, 108.0]
     assert [point["drawdown"] for point in sampled] == pytest.approx([0.0, 0.1, 0.1])
+    assert "asset_returns" not in sampled[0]
