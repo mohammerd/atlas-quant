@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 
 from atlas_quant.compliance.policy import ShariahPolicy, ShariahReview, Side, TradeProposal, TransactionKind
 from atlas_quant.data.validation import validate_bars
-from atlas_quant.models import AssetClass, MarketBar
+from atlas_quant.models import MarketBar
 from atlas_quant.paper.contracts import (
     OrderIntent,
     PaperFill,
