@@ -125,8 +125,8 @@ def test_zero_weights_produce_an_all_cash_baseline():
     [
         ({"AAA": 0.5}, "cover every instrument"),
         ({"AAA": 0.6, "BBB": 0.5}, "sum to 1.0 or less"),
-        ({"AAA": -0.1, "BBB": 0.2}, "in [0, 1]"),
-        ({"AAA": float("nan"), "BBB": 0.2}, "finite and in [0, 1]"),
+        ({"AAA": -0.1, "BBB": 0.2}, r"in \\[0, 1\\]"),
+        ({"AAA": float("nan"), "BBB": 0.2}, r"finite and in \\[0, 1\\]"),
     ],
 )
 def test_invalid_portfolio_weights_are_rejected(weights, message):
