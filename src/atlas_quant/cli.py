@@ -210,6 +210,27 @@ def _json_safe(value: object) -> object:
     return value
 
 
+def _parse_review_timestamp(value: object, instrument_id: str, field_name: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            f"Shariah review for {instrument_id} requires {field_name} as a timezone-aware ISO-8601 timestamp"
+        )
+    candidate = value.strip()
+    if candidate.endswith("Z"):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError as exc:
+        raise ValueError(
+            f"Shariah review for {instrument_id} has an invalid {field_name} timestamp"
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(
+            f"Shariah review for {instrument_id} {field_name} must be timezone-aware"
+        )
+    return parsed.astimezone(UTC)
+
+
 def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
     """Load adviser review records. Missing file means default-deny for every asset."""
     if path is None:
@@ -223,12 +244,12 @@ def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
             raise ValueError("Shariah review keys must be non-empty instrument identifiers")
         if not isinstance(payload, dict):
             raise ValueError(f"Shariah review for {instrument_id} must be a JSON object")
-        reviewed_at = _parse_optional_timestamp(str(payload.get("reviewed_at", "")))
-        expires_at = _parse_optional_timestamp(str(payload.get("expires_at", "")))
-        if reviewed_at is None or expires_at is None:
-            raise ValueError(
-                f"Shariah review for {instrument_id} requires timezone-aware reviewed_at and expires_at"
-            )
+        reviewed_at = _parse_review_timestamp(
+            payload.get("reviewed_at"), instrument_id, "reviewed_at"
+        )
+        expires_at = _parse_review_timestamp(
+            payload.get("expires_at"), instrument_id, "expires_at"
+        )
         try:
             status = ReviewStatus(str(payload.get("status", "unknown")))
         except ValueError as exc:
