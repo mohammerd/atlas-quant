@@ -152,6 +152,26 @@ Atlas uses PyArrow to preserve OHLCV values as exact decimal columns and timesta
 
 A verified source manifest does not mean data rights are verified: the current provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The research commands `atlas research backtest`, `train-lightgbm`, `walk-forward-lightgbm` and `paper-simulate` now accept either canonical CSV or Atlas Parquet input. Each run records the exact input-file SHA-256 and its format. CSV sidecars are checksum-verified before use. Parquet files are schema/OHLCV validated, and embedded source-manifest details remain explicitly labelled as unauthenticated metadata claims rather than independently verified provenance. The SQLite paper ledger remains separate from Parquet analytics.
 
+Use the same workflow commands with a Parquet input:
+
+~~~bash
+python -m pip install -e ".[dev,research,data]"
+
+atlas research backtest --input datasets/processed/spy.parquet
+atlas research train-lightgbm --input datasets/processed/spy.parquet
+atlas research walk-forward-lightgbm --input datasets/processed/spy.parquet
+~~~
+
+The historical paper simulator also accepts Parquet. Without an exact-instrument review record, the default-deny Shariah gate blocks proposals:
+
+~~~bash
+atlas research paper-simulate \
+  --input datasets/processed/spy.parquet \
+  --account-id paper-parquet-demo
+~~~
+
+
+
 ## Atlas research dashboard
 
 The responsive research interface is under `apps/dashboard`. It uses Next.js App Router, React, TypeScript, Tailwind CSS, shadcn/ui-compatible local components, Lucide icons and TradingView Lightweight Charts.
