@@ -1,0 +1,165 @@
+"""Immutable local experiment-run artefacts for reproducible research records."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+RUN_SCHEMA = "atlas.experiment-run.v1"
+
+
+def _mapping(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _run_summary(command: str, result: dict[str, Any]) -> dict[str, object]:
+    if command == "backtest":
+        strategy = _mapping(_mapping(result.get("strategy")).get("metrics"))
+        benchmark = _mapping(_mapping(result.get("buy_and_hold_benchmark")).get("metrics"))
+        keys = (
+            "total_return",
+            "annualized_return",
+            "annualized_volatility",
+            "zero_hurdle_sharpe",
+            "max_drawdown",
+            "total_turnover",
+            "average_exposure",
+            "total_transaction_cost",
+            "periods",
+        )
+        summary: dict[str, object] = {
+            key: strategy.get(key) for key in keys if key in strategy
+        }
+        summary.update({
+            "benchmark_total_return": benchmark.get("total_return"),
+            "benchmark_max_drawdown": benchmark.get("max_drawdown"),
+        })
+        return summary
+
+    if command == "train-lightgbm":
+        model = _mapping(_mapping(result.get("test_metrics")).get("lightgbm"))
+        baseline = _mapping(_mapping(result.get("test_metrics")).get("majority_class_baseline"))
+        keys = ("accuracy_at_0_5", "log_loss", "brier_score", "positive_rate", "predicted_up_rate")
+        summary = {key: model.get(key) for key in keys if key in model}
+        summary["baseline_accuracy"] = baseline.get("accuracy")
+        summary["baseline_log_loss"] = baseline.get("log_loss")
+        return summary
+
+    evaluation = _mapping(result.get("evaluation"))
+    model = _mapping(_mapping(result.get("out_of_sample_metrics")).get("lightgbm"))
+    baseline = _mapping(_mapping(result.get("out_of_sample_metrics")).get("training_rate_baseline"))
+    keys = ("accuracy_at_0_5", "log_loss", "brier_score", "positive_rate", "predicted_up_rate")
+    summary = {key: model.get(key) for key in keys if key in model}
+    summary.update({
+        "fold_count": evaluation.get("fold_count"),
+        "out_of_sample_samples": evaluation.get("out_of_sample_samples"),
+        "baseline_accuracy": baseline.get("accuracy_at_0_5"),
+        "baseline_log_loss": baseline.get("log_loss"),
+    })
+    return summary
+
+
+def persist_experiment_run(
+    run_dir: str | Path,
+    *,
+    command: str,
+    dataset_path: str | Path,
+    bars: list[Any],
+    dataset_sha256: str,
+    result: dict[str, Any],
+) -> dict[str, str]:
+    """Persist one completed research report without storing raw input observations."""
+    if command not in {"backtest", "train-lightgbm", "walk-forward-lightgbm"}:
+        raise ValueError("unsupported experiment command")
+    if not bars:
+        raise ValueError("cannot persist an experiment without dataset observations")
+    if len(dataset_sha256) != 64 or any(char not in "0123456789abcdef" for char in dataset_sha256):
+        raise ValueError("dataset_sha256 must be a lowercase SHA-256 hex digest")
+
+    input_path = Path(dataset_path)
+    if not input_path.is_file():
+        raise FileNotFoundError(f"experiment dataset does not exist: {input_path}")
+
+    now = datetime.now(UTC)
+    created_at = now.isoformat().replace("+00:00", "Z")
+    run_id = now.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:12]
+    artifact_name = f"{run_id}.json"
+    destination = Path(run_dir).expanduser() / artifact_name
+    temporary = destination.with_name(destination.name + ".tmp")
+
+    data = _mapping(result.get("data"))
+    provenance = _mapping(result.get("data_provenance"))
+    first_bar = bars[0]
+    last_bar = bars[-1]
+    dataset = {
+        "file_name": input_path.name,
+        "sha256": dataset_sha256,
+        "observations": len(bars),
+        "instrument_id": getattr(first_bar, "instrument_id", data.get("instrument_id")),
+        "asset_class": getattr(getattr(first_bar, "asset_class", None), "value", data.get("asset_class")),
+        "venue": getattr(first_bar, "venue", data.get("venue")),
+        "timeframe": getattr(first_bar, "timeframe", data.get("timeframe")),
+        "currency": getattr(first_bar, "currency", data.get("currency")),
+        "source": getattr(first_bar, "source", data.get("source")),
+        "adjustment": getattr(first_bar, "adjustment", data.get("adjustment")),
+        "start_timestamp": first_bar.timestamp.isoformat(),
+        "end_timestamp": last_bar.timestamp.isoformat(),
+        "manifest_status": provenance.get("status", "missing"),
+        "manifest_sha256": provenance.get("sha256"),
+        "manifest_provider": provenance.get("provider"),
+        "data_rights_status": provenance.get("data_rights_status", "unverified"),
+    }
+    experiment_name = (
+        result.get("experiment")
+        or _mapping(result.get("strategy")).get("name")
+        or command
+    )
+    config = result.get("assumptions", result.get("config", {}))
+    revision = (
+        os.environ.get("ATLAS_CODE_REVISION")
+        or os.environ.get("GITHUB_SHA")
+    )
+
+    result["run"] = {
+        "run_id": run_id,
+        "created_at": created_at,
+        "artifact_file": artifact_name,
+    }
+    stored_result = deepcopy(result)
+    stored_provenance = _mapping(stored_result.get("data_provenance"))
+    if isinstance(stored_provenance.get("manifest_path"), str):
+        stored_provenance["manifest_path"] = Path(
+            stored_provenance["manifest_path"]
+        ).name
+    record = {
+        "schema_version": RUN_SCHEMA,
+        "run_id": run_id,
+        "created_at": created_at,
+        "command": command,
+        "experiment": experiment_name,
+        "status": "completed",
+        "code_revision": revision,
+        "dataset": dataset,
+        "config": config,
+        "summary": _run_summary(command, stored_result),
+        "result": stored_result,
+    }
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        encoded = json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        temporary.write_text(encoded, encoding="utf-8")
+        temporary.replace(destination)
+    except (OSError, TypeError, ValueError):
+        temporary.unlink(missing_ok=True)
+        raise
+
+    return {
+        "run_id": run_id,
+        "created_at": created_at,
+        "artifact_file": artifact_name,
+    }

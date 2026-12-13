@@ -42,6 +42,7 @@ def test_lightgbm_cli_emits_research_only_report(tmp_path, monkeypatch, capsys):
         "--rounds", "20",
         "--early-stopping-rounds", "5",
         "--seed", "11",
+        "--run-dir", str(tmp_path / "runs"),
     ])
 
     assert main() == 0
@@ -50,3 +51,4 @@ def test_lightgbm_cli_emits_research_only_report(tmp_path, monkeypatch, capsys):
     assert result["experiment"] == "lightgbm_next_period_direction"
     assert result["execution"].startswith("none;")
     assert result["test_metrics"]["majority_class_baseline"]["accuracy"] >= 0
+    assert result["run"]["artifact_file"]

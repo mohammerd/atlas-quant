@@ -53,6 +53,7 @@ def test_research_cli_runs_and_emits_comparable_json(
         "atlas", "research", "backtest", "--input", str(input_path),
         "--fast-window", "2", "--slow-window", "3", "--fee-bps", "0",
         "--slippage-bps", "0",
+        "--run-dir", str(tmp_path / "runs"),
     ])
 
     assert main() == 0
@@ -64,3 +65,8 @@ def test_research_cli_runs_and_emits_comparable_json(
     assert result["strategy"]["name"] == "moving_average_trend"
     assert result["buy_and_hold_benchmark"]["name"] == "buy_and_hold"
     assert result["execution_model"] == "signal_at_close_filled_next_close"
+    assert result["run"]["run_id"]
+    artifact = tmp_path / "runs" / result["run"]["artifact_file"]
+    persisted = json.loads(artifact.read_text(encoding="utf-8"))
+    assert persisted["dataset"]["sha256"]
+    assert persisted["config"]["fee_bps"] == 0.0

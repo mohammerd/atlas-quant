@@ -43,6 +43,7 @@ def test_walk_forward_cli_emits_research_only_report(tmp_path, monkeypatch, caps
         "--early-stopping-rounds", "5",
         "--min-data-in-leaf", "5",
         "--seed", "19",
+        "--run-dir", str(tmp_path / "runs"),
     ])
 
     assert main() == 0
@@ -51,3 +52,4 @@ def test_walk_forward_cli_emits_research_only_report(tmp_path, monkeypatch, caps
     assert result["experiment"] == "lightgbm_walk_forward_next_period_direction"
     assert result["evaluation"]["fold_count"] >= 2
     assert result["execution"].startswith("none;")
+    assert result["run"]["artifact_file"]

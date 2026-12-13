@@ -18,7 +18,7 @@ from atlas_quant.data.binance_public import (
     BASE_URL as BINANCE_PUBLIC_BASE_URL,
     fetch_binance_spot_bars,
 )
-from atlas_quant.data.csv_provider import read_bars, write_bars
+from atlas_quant.data.csv_provider import read_bars, read_bars_with_checksum, write_bars
 from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_inventory
 from atlas_quant.data.dataset_manifest import (
     create_dataset_manifest,
@@ -29,8 +29,9 @@ from atlas_quant.data.reporting import build_market_report
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.demo import run_demo
 from atlas_quant.models import AssetClass, MarketBar
-from atlas_quant.research.backtest import BacktestConfig, run_backtest
+from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
+from atlas_quant.research.run_store import persist_experiment_run
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -99,6 +100,7 @@ def _build_parser() -> argparse.ArgumentParser:
     research_commands = research.add_subparsers(dest="research_command", required=True)
     backtest = research_commands.add_parser("backtest", help="Run long-only baseline vs buy-and-hold")
     backtest.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    backtest.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     backtest.add_argument("--fast-window", type=int, default=20)
     backtest.add_argument("--slow-window", type=int, default=50)
     backtest.add_argument("--fee-bps", type=float, default=5.0)
@@ -112,6 +114,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "train-lightgbm", help="Train and evaluate a chronological next-period classifier"
     )
     train.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    train.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     train.add_argument("--lookback", type=int, default=20)
     train.add_argument("--horizon", type=int, default=1)
     train.add_argument("--train-ratio", type=float, default=0.60)
@@ -124,6 +127,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Evaluate LightGBM over multiple chronological out-of-sample windows",
     )
     walk_forward.add_argument("--input", required=True, help="Canonical Atlas OHLC CSV")
+    walk_forward.add_argument("--run-dir", default=".atlas/runs", help="Directory for immutable run JSON artefacts")
     walk_forward.add_argument("--lookback", type=int, default=20)
     walk_forward.add_argument("--horizon", type=int, default=1)
     walk_forward.add_argument("--initial-train-ratio", type=float, default=0.50)
@@ -164,7 +168,7 @@ def _parse_request_parameters(values: list[str]) -> dict[str, str]:
     return parameters
 
 
-def _manifest_payload(input_path: str) -> dict[str, object]:
+def _manifest_payload(input_path: str, dataset_sha256: str) -> dict[str, object]:
     sidecar = default_manifest_path(input_path)
     if not sidecar.exists():
         return {
@@ -173,6 +177,10 @@ def _manifest_payload(input_path: str) -> dict[str, object]:
             "warning": "No manifest found; dataset provenance and checksum are not verified.",
         }
     manifest = verify_dataset_manifest(input_path)
+    if manifest.sha256 != dataset_sha256:
+        raise ValueError(
+            "dataset changed after it was loaded; restart the research run with a stable input file"
+        )
     return {
         "status": "verified",
         "manifest_path": str(sidecar),
@@ -235,12 +243,49 @@ def _run_verify_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _equity_curve_chart_points(
+    points: Sequence[EquityPoint],
+    initial_cash: float,
+    *,
+    max_points: int = 1500,
+) -> list[dict[str, float | str]]:
+    """Return a bounded, deterministic chart sample with full-history drawdowns."""
+    if max_points < 2:
+        raise ValueError("max_points must be at least 2")
+    if not points:
+        return []
+
+    point_count = len(points)
+    if point_count <= max_points:
+        selected_indices = set(range(point_count))
+    else:
+        selected_indices = {
+            round(slot * (point_count - 1) / (max_points - 1))
+            for slot in range(max_points)
+        }
+
+    peak = initial_cash
+    sampled: list[dict[str, float | str]] = []
+    for index, point in enumerate(points):
+        peak = max(peak, point.equity)
+        if index not in selected_indices:
+            continue
+        drawdown = (peak - point.equity) / peak if peak > 0 else 0.0
+        sampled.append({
+            "timestamp": point.timestamp,
+            "equity": point.equity,
+            "drawdown": drawdown,
+        })
+    return sampled
+
+
 def _run_research_backtest(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
     strategy = MovingAverageTrend(fast_window=args.fast_window, slow_window=args.slow_window)
     periods_per_year = args.periods_per_year or (
@@ -278,8 +323,28 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
             "name": benchmark_result.strategy_name,
             "metrics": asdict(benchmark_result.metrics),
         },
+        "equity_curves": {
+            "source_points": len(strategy_result.equity_curve),
+            "display_points": min(len(strategy_result.equity_curve), 1500),
+            "maximum_display_points": 1500,
+            "sampling_method": "evenly_spaced_source_indices_with_endpoints",
+            "strategy": _equity_curve_chart_points(
+                strategy_result.equity_curve, config.initial_cash
+            ),
+            "buy_and_hold": _equity_curve_chart_points(
+                benchmark_result.equity_curve, config.initial_cash
+            ),
+        },
         "execution_model": strategy_result.execution_model,
     }
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        dataset_sha256=dataset_sha256,
+        result=payload,
+    )
     print(json.dumps(payload, indent=2, allow_nan=False))
     if len(bars) < args.slow_window:
         print(
@@ -291,11 +356,11 @@ def _run_research_backtest(args: argparse.Namespace) -> int:
 
 
 def _run_lightgbm_research(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.lightgbm_experiment import (
@@ -315,16 +380,24 @@ def _run_lightgbm_research(args: argparse.Namespace) -> int:
     result = run_lightgbm_experiment(bars, config)
     result["data_provenance"] = data_provenance
     result["data_adjustment_notes"] = adjustment_notes
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        dataset_sha256=dataset_sha256,
+        result=result,
+    )
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 
 
 def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
-    bars = read_bars(args.input)
+    bars, dataset_sha256 = read_bars_with_checksum(args.input)
     report = validate_bars(bars)
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
-    data_provenance = _manifest_payload(args.input)
+    data_provenance = _manifest_payload(args.input, dataset_sha256)
     adjustment_notes = _adjustment_notes(bars)
 
     from atlas_quant.research.walk_forward import (
@@ -346,6 +419,14 @@ def _run_walk_forward_lightgbm(args: argparse.Namespace) -> int:
     result = run_walk_forward_lightgbm_experiment(bars, config)
     result["data_provenance"] = data_provenance
     result["data_adjustment_notes"] = adjustment_notes
+    persist_experiment_run(
+        args.run_dir,
+        command=args.research_command,
+        dataset_path=args.input,
+        bars=bars,
+        dataset_sha256=dataset_sha256,
+        result=result,
+    )
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 

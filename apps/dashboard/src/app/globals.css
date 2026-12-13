@@ -2080,3 +2080,733 @@ a:focus-visible {
     flex-direction: column;
   }
 }
+
+
+/* Experiment run workspace */
+.experiment-workspace {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.experiment-history-panel,
+.experiment-selected-run {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: var(--shadow-card);
+}
+
+.experiment-workspace-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  border-bottom: 1px solid #e6ecef;
+  padding: 19px 20px 16px;
+}
+
+.experiment-workspace-heading h2 {
+  margin: 0;
+  color: #203645;
+  font-size: 17px;
+  font-weight: 710;
+  letter-spacing: -0.025em;
+}
+
+.experiment-workspace-heading p {
+  max-width: 700px;
+  margin: 5px 0 0;
+  color: #637581;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.experiment-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.experiment-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid #e7ecef;
+}
+
+.experiment-summary-grid > div {
+  min-width: 0;
+  border-right: 1px solid #e7ecef;
+  padding: 14px 18px;
+}
+
+.experiment-summary-grid > div:last-child {
+  border-right: 0;
+}
+
+.experiment-summary-grid span,
+.experiment-summary-grid small {
+  display: block;
+  color: #637581;
+  font-size: 11px;
+}
+
+.experiment-summary-grid strong {
+  display: block;
+  margin-top: 5px;
+  color: #213947;
+  font-size: 22px;
+  font-weight: 710;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.experiment-summary-grid small {
+  margin-top: 3px;
+  font-size: 10px;
+}
+
+.experiment-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  border-bottom: 1px solid #e7ecef;
+  padding: 13px 16px;
+}
+
+.experiment-toolbar .inventory-search {
+  flex: 1;
+}
+
+.experiment-table-wrap {
+  overflow-x: auto;
+}
+
+.experiment-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.experiment-table th {
+  border-bottom: 1px solid #dfe6ea;
+  background: #f7f9fa;
+  padding: 11px 12px;
+  color: #576c79;
+  font-size: 10px;
+  font-weight: 740;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.experiment-table td {
+  border-bottom: 1px solid #e9eef1;
+  padding: 12px;
+  color: #485e6c;
+  font-size: 11px;
+  vertical-align: middle;
+}
+
+.experiment-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.experiment-table tbody tr:hover,
+.experiment-table tbody tr.selected {
+  background: #f7faf9;
+}
+
+.experiment-table td strong,
+.experiment-table td > span {
+  display: block;
+}
+
+.experiment-table td strong {
+  color: #344b5a;
+  font-size: 11px;
+  font-weight: 670;
+}
+
+.experiment-table td > span:not(.status-chip) {
+  margin-top: 3px;
+  color: #637581;
+  font-size: 10px;
+}
+
+.experiment-run-link {
+  display: block;
+  max-width: 230px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #1d5f59;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.experiment-run-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.experiment-run-id {
+  display: block;
+  margin-top: 4px;
+  color: #6b7c87;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+}
+
+.experiment-date {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.experiment-date svg {
+  flex: 0 0 auto;
+}
+
+.experiment-empty {
+  display: flex;
+  min-height: 215px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 24px;
+  color: #607684;
+  text-align: center;
+}
+
+.experiment-empty > svg {
+  color: #6d8794;
+}
+
+.experiment-empty h3 {
+  margin: 12px 0 0;
+  color: #344b5a;
+  font-size: 14px;
+  font-weight: 690;
+}
+
+.experiment-empty p {
+  max-width: 540px;
+  margin: 6px 0 0;
+  color: #637581;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.experiment-empty code {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-top: 12px;
+  border: 1px solid #dfe6ea;
+  border-radius: 6px;
+  background: #f5f8f9;
+  padding: 10px 12px;
+  color: #355565;
+  font-size: 11px;
+  white-space: pre;
+}
+
+.experiment-list-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-bottom: 1px solid #eadbbd;
+  background: #fbf6ec;
+  padding: 10px 17px;
+  color: #76551f;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.experiment-list-warning svg {
+  flex: 0 0 auto;
+}
+
+.experiment-selected-run {
+  position: relative;
+  padding: 18px 19px 20px;
+}
+
+.experiment-dismiss {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  display: grid;
+  width: 31px;
+  height: 31px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #5c6f7c;
+}
+
+.experiment-detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding-right: 42px;
+}
+
+.experiment-detail-heading h3 {
+  margin: 0;
+  color: #243d4c;
+  font-size: 16px;
+  font-weight: 720;
+}
+
+.experiment-detail-heading p {
+  margin: 4px 0 0;
+  color: #637581;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.experiment-record-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 13px 17px;
+  margin-top: 17px;
+  border-top: 1px solid #e7ecef;
+  border-bottom: 1px solid #e7ecef;
+  padding: 15px 0;
+}
+
+.experiment-record-grid > div {
+  min-width: 0;
+}
+
+.experiment-record-grid span {
+  display: block;
+  margin-bottom: 4px;
+  color: #647581;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.experiment-record-grid strong {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #304957;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.experiment-integrity {
+  display: grid;
+  gap: 7px;
+  margin-top: 13px;
+}
+
+.experiment-integrity > div {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+  color: #647581;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.experiment-integrity svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.experiment-integrity code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #405a68;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.experiment-notice,
+.experiment-warning,
+.experiment-boundary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 13px;
+  border: 1px solid #dce5e8;
+  border-radius: 6px;
+  background: #f2f6f7;
+  padding: 10px 11px;
+  color: #506874;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.experiment-notice svg,
+.experiment-warning svg,
+.experiment-boundary svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.experiment-warning {
+  border-color: #eadbbd;
+  background: #fbf6ec;
+  color: #76551f;
+}
+
+.experiment-boundary {
+  border-color: #dce5e8;
+  background: #f7f9fa;
+  color: #637581;
+}
+
+.experiment-metric-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 15px;
+}
+
+.experiment-metric-tile {
+  min-width: 0;
+  border: 1px solid #e0e7ea;
+  border-radius: 7px;
+  background: #fbfcfc;
+  padding: 11px 12px;
+}
+
+.experiment-metric-tile span {
+  display: block;
+  color: #647581;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.experiment-metric-tile strong {
+  display: block;
+  margin-top: 6px;
+  color: #233b49;
+  font-size: 17px;
+  font-weight: 710;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.experiment-detail-section {
+  margin-top: 17px;
+}
+
+.experiment-detail-section h4 {
+  margin: 0 0 9px;
+  color: #304958;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.experiment-metric-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e3e9ec;
+  border-radius: 7px;
+}
+
+.experiment-metric-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.experiment-metric-table th {
+  background: #f6f8f9;
+  padding: 9px 11px;
+  color: #617480;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.experiment-metric-table td {
+  border-top: 1px solid #e8edef;
+  padding: 9px 11px;
+  color: #425967;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.experiment-metric-table th:not(:first-child),
+.experiment-metric-table td:not(:first-child) {
+  text-align: right;
+}
+
+.experiment-config-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 15px;
+  margin: 0;
+}
+
+.experiment-config-grid > div {
+  min-width: 0;
+}
+
+.experiment-config-grid dt {
+  color: #657783;
+  font-size: 10px;
+}
+
+.experiment-config-grid dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  color: #354e5d;
+  font-size: 11px;
+  font-weight: 630;
+}
+
+.experiment-methods-heading {
+  display: flex;
+  justify-content: space-between;
+  margin: 19px 0 12px;
+}
+
+.experiment-methods-heading h2 {
+  margin: 0;
+  color: #203645;
+  font-size: 17px;
+  font-weight: 710;
+}
+
+.experiment-methods-heading p {
+  margin: 5px 0 0;
+  color: #637581;
+  font-size: 12px;
+}
+
+.experiment-integrity-checks {
+  display: grid;
+  gap: 11px;
+}
+
+.experiment-integrity-checks > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: #596e7a;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.experiment-integrity-checks svg {
+  flex: 0 0 auto;
+  color: #66818d;
+}
+
+.experiment-local-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: #647581;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.experiment-local-note svg {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1000px) {
+  .experiment-record-grid,
+  .experiment-config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .experiment-workspace-heading,
+  .experiment-detail-heading {
+    flex-direction: column;
+  }
+
+  .experiment-history-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .experiment-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .experiment-summary-grid > div:nth-child(2) {
+    border-right: 0;
+  }
+
+  .experiment-summary-grid > div:nth-child(-n + 2) {
+    border-bottom: 1px solid #e7ecef;
+  }
+
+  .experiment-toolbar .inventory-search {
+    min-width: 100%;
+    flex-basis: 100%;
+  }
+
+  .experiment-record-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .experiment-metric-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .experiment-config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .experiment-record-grid,
+  .experiment-config-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+
+/* Backtest analytics */
+.experiment-analytics {
+  margin-top: 18px;
+  border: 1px solid #e1e8eb;
+  border-radius: 8px;
+  background: #fff;
+  padding: 15px 16px 12px;
+}
+
+.experiment-analytics-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.experiment-analytics-heading h4 {
+  margin: 0;
+  color: #304958;
+  font-size: 12px;
+  font-weight: 710;
+}
+
+.experiment-analytics-heading p {
+  margin: 4px 0 0;
+  color: #687985;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.experiment-chart-count {
+  color: #687985;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.experiment-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 6px;
+  color: #566b77;
+  font-size: 10px;
+}
+
+.experiment-chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.experiment-chart-swatch {
+  width: 17px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--swatch-color);
+}
+
+.experiment-equity-chart,
+.experiment-drawdown-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+.experiment-equity-chart {
+  height: 270px;
+}
+
+.experiment-drawdown-chart {
+  height: 175px;
+}
+
+.experiment-drawdown-heading {
+  margin-top: 16px;
+}
+
+.experiment-chart-note {
+  margin: 10px 0 0;
+  color: #667985;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.experiment-chart-attribution {
+  margin-top: 8px;
+  color: #75858e;
+  font-size: 9px;
+  text-align: right;
+}
+
+.experiment-chart-attribution a {
+  color: #536b79;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.experiment-chart-error,
+.experiment-chart-empty {
+  margin-top: 12px;
+  border: 1px solid #e5e9eb;
+  border-radius: 6px;
+  background: #f7f9fa;
+  padding: 11px 12px;
+  color: #5f717d;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 600px) {
+  .experiment-analytics {
+    padding: 12px 10px 10px;
+  }
+
+  .experiment-analytics-heading {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .experiment-equity-chart {
+    height: 235px;
+  }
+
+  .experiment-drawdown-chart {
+    height: 155px;
+  }
+}

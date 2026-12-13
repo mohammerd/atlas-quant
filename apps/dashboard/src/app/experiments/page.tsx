@@ -1,6 +1,7 @@
-import { ArrowRight, BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch } from "lucide-react";
+import { ArrowRight, BookOpen, ChartNoAxesCombined, FlaskConical, GitBranch, ShieldAlert } from "lucide-react";
 import Link from "next/link";
-import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
+import { ExperimentWorkspace } from "@/components/experiment-workspace";
+import { PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
 const workflows = [
   {
@@ -32,13 +33,23 @@ export default function ExperimentsPage() {
       <PageHeader
         eyebrow="Workspace / Research"
         title="Experiments"
-        description="Explore the research workflows currently implemented in the Atlas Python package."
-        action={<StatusChip tone="neutral">Run history not connected</StatusChip>}
+        description="Review completed quantitative research runs, inspect their assumptions and trace results back to the exact input dataset."
+        action={<StatusChip tone="neutral">Research only · no execution</StatusChip>}
       />
 
-      <div className="callout" style={{ marginBottom: 18 }}>
-        <BookOpen size={16} />
-        These workflows are research tools, not portfolio instructions. Classification accuracy is not a return forecast or evidence of profitability.
+      <div className="callout" style={{ marginBottom: 16 }}>
+        <ShieldAlert size={16} />
+        Historical experiments do not produce live signals, investment recommendations, Shariah rulings or transaction instructions. Metrics describe only the data and evaluation procedure recorded for each run.
+      </div>
+
+      <ExperimentWorkspace localMode={process.env.NODE_ENV === "development"} />
+
+      <div className="experiment-methods-heading">
+        <div>
+          <div className="dataset-section-kicker">Available research methods</div>
+          <h2>Research workflows</h2>
+          <p>Implemented in the Atlas Python package. Each completed run is saved as a local, immutable JSON artefact.</p>
+        </div>
       </div>
 
       <div className="section-grid">
@@ -51,7 +62,7 @@ export default function ExperimentsPage() {
                   <div className="metric-icon green"><Icon size={16} /></div>
                   <div className="info-card-title">{workflow.name}</div>
                 </div>
-                <StatusChip tone="success">CLI available</StatusChip>
+                <StatusChip tone="neutral">CLI available</StatusChip>
               </div>
               <p className="info-card-copy">{workflow.description}</p>
               <code className="info-card-code">{workflow.command}</code>
@@ -64,19 +75,18 @@ export default function ExperimentsPage() {
       </div>
 
       <div style={{ marginTop: 16 }}>
-        <Panel title="Experiment history" subtitle="No dashboard API or experiment store is connected in this release">
-          <EmptyState
-            icon={FlaskConical}
-            title="No experiment runs recorded"
-            description="Run results are currently emitted by the Python CLI. Persistent experiment tracking, artifacts and comparison views will be added after the dashboard is connected to the research service."
-            link={{ href: "/datasets", label: "Review data requirements" }}
-          />
+        <Panel title="Run integrity" subtitle="Every saved result is linked to its data and configuration.">
+          <div className="experiment-integrity-checks">
+            <div><BookOpen size={15} /><span>Evaluation method and parameters are stored with the run.</span></div>
+            <div><ShieldAlert size={15} /><span>Dataset SHA-256 is recorded; a matching checksum does not prove data rights or correctness.</span></div>
+            <div><GitBranch size={15} /><span>Code revision is recorded when supplied by the execution environment.</span></div>
+          </div>
         </Panel>
       </div>
 
       <footer className="page-footer">
-        <span><strong>Model training</strong> · LightGBM is tabular supervised learning, not LLM fine-tuning.</span>
-        <Link href="/compliance" className="text-link">Governance policy <ArrowRight size={12} /></Link>
+        <span><strong>Research discipline</strong> · Compare out-of-sample results, baselines and validation windows.</span>
+        <Link href="/datasets" className="text-link">Dataset integrity <ArrowRight size={12} /></Link>
       </footer>
     </>
   );
