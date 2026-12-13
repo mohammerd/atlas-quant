@@ -92,6 +92,45 @@ def test_persist_run_records_dataset_config_metrics_and_provenance(tmp_path):
     assert "100.00" not in artifact.read_text(encoding="utf-8")
 
 
+def test_paper_simulation_run_summary_is_saved(tmp_path):
+    dataset = tmp_path / "bars.csv"
+    bars = _bars()
+    write_bars(dataset, bars)
+    report = {
+        "experiment": "paper_simulation_test",
+        "paper_only": True,
+        "portfolio": {
+            "ending_equity": 10125.0,
+            "total_return": 0.0125,
+            "max_drawdown": 0.02,
+            "realized_pnl": 50.0,
+            "unrealized_pnl": 75.0,
+            "gross_exposure": 500.0,
+            "accepted_order_count": 2,
+            "rejected_order_count": 1,
+            "filled_order_count": 2,
+            "fill_count": 2,
+        },
+    }
+    metadata = persist_experiment_run(
+        tmp_path / "runs",
+        command="paper-simulate",
+        dataset_path=dataset,
+        bars=bars,
+        dataset_sha256=sha256(dataset.read_bytes()).hexdigest(),
+        result=report,
+    )
+    record = json.loads(
+        (tmp_path / "runs" / metadata["artifact_file"]).read_text(encoding="utf-8")
+    )
+    assert record["command"] == "paper-simulate"
+    assert record["summary"]["ending_equity"] == 10125.0
+    assert record["summary"]["total_return"] == 0.0125
+    assert record["summary"]["accepted_orders"] == 2
+    assert record["summary"]["rejected_orders"] == 1
+    assert record["summary"]["fill_count"] == 2
+
+
 def test_run_ids_are_unique_and_records_are_immutable_files(tmp_path):
     dataset = tmp_path / "bars.csv"
     bars = _bars()
