@@ -51,7 +51,7 @@ atlas data profile-parquet --input datasets/processed/my-equity.parquet
 
 The Parquet schema is versioned and stores canonical OHLCV values as Arrow decimal columns, timestamps as UTC, and a SHA-256 checksum of the exact source CSV bytes. If the CSV has a manifest, export verifies it before writing and retains its checksum, provider name, data-rights status and verification state in file metadata. If no manifest exists, the file metadata records that provenance is missing. The exporter does not infer a retrieval time or alter the underlying rights status.
 
-Use the --overwrite option only when intentionally replacing an existing local snapshot. Re-exporting a changed CSV produces a different Parquet checksum. Parquet metadata is not a signed provider attestation, a substitute for an independent data-rights review, or a replacement for the existing CSV manifest. The historical backtest, model-training and paper-simulation CLI commands continue to consume CSV in this milestone.
+Use the --overwrite option only when intentionally replacing an existing local snapshot. Re-exporting a changed CSV produces a different Parquet checksum. Parquet metadata is not a signed provider attestation, a substitute for an independent data-rights review, or a replacement for the existing CSV manifest. Research backtesting, LightGBM training, walk-forward evaluation and gated paper simulation accept either CSV or Atlas Parquet input. Each research run records the exact input file format and SHA-256. For Parquet input, the embedded source-manifest status is retained as a claim, while the run's detached manifest status remains missing unless a separate Parquet manifest is introduced and verified.
 
 ## Corporate actions and adjustment limitations
 
