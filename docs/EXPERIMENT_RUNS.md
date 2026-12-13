@@ -44,9 +44,9 @@ The CLI does not save trained model binaries. LightGBM run records contain confi
 ## Multi-asset portfolio records
 
 The fixed-weight multi-asset command writes a separate `atlas.portfolio-experiment-run.v1` schema. A portfolio run records:
-- One dataset record per instrument, including that input's file name, format, SHA-256, observation count, venue, timeframe, quote currency, adjustment label, manifest status and recorded data-rights status.
+- One dataset record per instrument, including that input's file name, format, SHA-256, observation count, individual coverage range, venue, timeframe, quote currency, adjustment label, manifest status and recorded data-rights status.
 - Exact UTC shared-timestamp coverage and per-instrument observation counts and exclusions.
-- Target weights, residual cash weight, fees, slippage, annualization assumptions, the complete portfolio equity history and summary performance metrics.
+- Target weights, residual cash weight, fees, slippage, annualization assumptions, the code revision when available, and summary performance metrics calculated from the full portfolio equity series. The saved display curve is deterministically sampled to at most 1,500 points, with both endpoints preserved and drawdowns calculated from the full-history high-water mark.
 - Each input's provenance record separately. Parquet-embedded source-manifest claims remain explicitly unauthenticated metadata; CSV sidecars are verified against their source bytes before loading.
 - No raw source observations or local absolute dataset paths.
 
