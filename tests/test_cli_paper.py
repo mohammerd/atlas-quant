@@ -37,6 +37,64 @@ def make_bars():
     return bars
 
 
+def test_paper_dashboard_export_contains_read_only_account_state(
+    tmp_path, monkeypatch, capsys
+):
+    database = tmp_path / "paper.sqlite"
+    dataset = tmp_path / "bars.csv"
+    dashboard_file = tmp_path / "paper-dashboard.json"
+    write_bars(dataset, make_bars())
+
+    monkeypatch.setattr(sys, "argv", [
+        "atlas", "paper", "account-create",
+        "--database", str(database),
+        "--account-id", "dashboard-demo",
+        "--base-currency", "USD",
+        "--opening-cash", "10000",
+    ])
+    assert main() == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", [
+        "atlas", "paper", "propose",
+        "--database", str(database),
+        "--account-id", "dashboard-demo",
+        "--input", str(dataset),
+        "--strategy", "buy-and-hold",
+        "--strategy-version", "1.0.0",
+        "--minimum-trade-notional", "0",
+    ])
+    assert main() == 0
+    proposal = json.loads(capsys.readouterr().out)
+    assert proposal["paper_order"]["status"] == "pending_review"
+
+    monkeypatch.setattr(sys, "argv", [
+        "atlas", "paper", "dashboard-export",
+        "--database", str(database),
+        "--account-id", "dashboard-demo",
+        "--output", str(dashboard_file),
+    ])
+    assert main() == 0
+    export_result = json.loads(capsys.readouterr().out)
+    assert export_result["audit_chain_valid"] is True
+    assert export_result["order_count"] == 1
+
+    dashboard = json.loads(dashboard_file.read_text(encoding="utf-8"))
+    assert dashboard["schema_version"] == "atlas.paper-dashboard.v1"
+    assert dashboard["paper_only"] is True
+    assert dashboard["execution_enabled"] is False
+    assert dashboard["account_id"] == "dashboard-demo"
+    assert dashboard["snapshot"]["equity"] == "10000"
+    assert dashboard["cash_balances"][0]["available"] == "10000"
+    assert dashboard["orders"][0]["order_id"] == proposal["paper_order"]["order_id"]
+    assert dashboard["orders"][0]["status"] == "pending_review"
+    assert dashboard["orders"][0]["risk_outcome"] == "not_evaluated"
+    assert dashboard["orders"][0]["shariah_review_status"] == "not_recorded"
+    assert dashboard["orders"][0]["pretrade_allowed"] is None
+    assert dashboard["fill_count"] == 0
+    assert dashboard["audit_chain_valid"] is True
+
+
 def test_paper_cli_records_buy_proposal_as_pending_without_creating_a_fill(
     tmp_path, monkeypatch, capsys
 ):
