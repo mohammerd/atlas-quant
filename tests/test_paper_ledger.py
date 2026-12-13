@@ -13,6 +13,7 @@ from atlas_quant.paper.contracts import (
     PaperOrderStatus,
 )
 from atlas_quant.paper.ledger import (
+    AccountNotFoundError,
     InsufficientCashError,
     InsufficientPositionError,
     LedgerError,
@@ -411,5 +412,5 @@ def test_audit_chain_detects_tampering_after_trigger_removal(tmp_path):
 
 def test_unknown_account_fails_clearly(tmp_path):
     ledger = PaperLedger(tmp_path / "unknown.sqlite3")
-    with pytest.raises(Exception, match="not found"):
+    with pytest.raises(AccountNotFoundError, match="not found"):
         ledger.get_cash_balances("missing-account")
