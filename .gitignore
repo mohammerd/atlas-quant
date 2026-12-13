@@ -23,3 +23,6 @@ reports/private/
 .DS_Store
 .vscode/
 .idea/
+
+# Local dashboard inventory metadata
+.atlas/
