@@ -11,8 +11,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
-from math import isfinite
 from enum import StrEnum
+from math import isfinite
 
 from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
 from atlas_quant.data.validation import validate_bars
@@ -71,6 +71,8 @@ class PaperStrategyProposal:
         if self.action is ProposalAction.SELL and self.notional_delta >= 0:
             raise ValueError("a sell proposal requires a negative notional_delta")
         if self.intent is not None:
+            if not isinstance(self.intent, OrderIntent):
+                raise TypeError("intent must be an OrderIntent")
             if self.intent.proposal.instrument_id != self.instrument_id:
                 raise ValueError("intent instrument must match the strategy proposal")
             if self.intent.proposed_at != self.signal_at:
@@ -237,7 +239,7 @@ class PaperStrategyRunner:
         # The caller supplies governance facts. In particular, ownership and
         # possession flags are preserved; the strategy must never invent them.
         proposal = replace(proposal_template, side=side)
-        identity_payload: dict[str, Any] = {
+        identity_payload: dict[str, object] = {
             "strategy_id": self.strategy_id,
             "strategy_version": self.strategy_version,
             "instrument_id": latest.instrument_id,
