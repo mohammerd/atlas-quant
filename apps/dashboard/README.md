@@ -43,6 +43,16 @@ atlas data inventory --root datasets --output .atlas/dataset-inventory.json
 
 Then refresh the Datasets page while the dashboard is running locally. The inventory includes validation and manifest statuses but excludes CSV observations and provider request parameters. The `GET /api/datasets` endpoint is disabled outside localhost development. See [LOCAL_DATASET_INVENTORY.md](../../docs/LOCAL_DATASET_INVENTORY.md).
 
+## Local paper portfolio
+
+Create or update a local paper account and record strategy proposals using the Atlas CLI. Export a sanitized read-only view:
+
+```bash
+atlas paper dashboard-export --database .atlas/paper.sqlite --account-id research-demo --output .atlas/paper-dashboard.json
+```
+
+The Paper portfolio page reads this JSON projection through `GET /api/paper`; it does not access SQLite directly. The endpoint is localhost-development-only, has no authentication, and is disabled outside `NODE_ENV=development`. Re-export after ledger changes to refresh the displayed snapshot. It shows simulated records and gate states only; it cannot approve or execute orders. See [Paper strategy proposals](../../docs/PAPER_STRATEGY_PROPOSALS.md).
+
 ## Local experiment run history
 
 Backtest, LightGBM and walk-forward CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments page reads local run summaries and selected run details only when the dashboard is running in development mode with the loopback-only `npm run dev` command. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).

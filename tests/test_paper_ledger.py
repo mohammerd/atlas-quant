@@ -610,6 +610,33 @@ def test_audit_chain_detects_tampering_after_trigger_removal(tmp_path):
     assert ledger.verify_audit_chain("paper-account-001") is False
 
 
+def test_get_orders_returns_newest_first_and_respects_limit(tmp_path):
+    ledger = make_ledger(tmp_path)
+    first = make_order()
+    second = PaperOrder(
+        order_id="order-sell",
+        intent=make_intent(side=Side.SELL, quantity="1"),
+        status=PaperOrderStatus.PENDING_REVIEW,
+        submitted_at=NOW + timedelta(seconds=1),
+        updated_at=NOW + timedelta(seconds=1),
+    )
+    ledger.record_order("paper-account-001", first)
+    ledger.record_order("paper-account-001", second)
+
+    orders = ledger.get_orders("paper-account-001")
+    assert [order.order_id for order in orders] == ["order-sell", "order-buy"]
+    assert [order.order_id for order in ledger.get_orders("paper-account-001", limit=1)] == [
+        "order-sell"
+    ]
+
+
+def test_get_orders_rejects_invalid_limit(tmp_path):
+    ledger = make_ledger(tmp_path)
+    for limit in (0, -1, 1001, True, 1.5):
+        with pytest.raises(ValueError, match="limit"):
+            ledger.get_orders("paper-account-001", limit=limit)
+
+
 def test_unknown_account_fails_clearly(tmp_path):
     ledger = PaperLedger(tmp_path / "unknown.sqlite3")
     with pytest.raises(AccountNotFoundError, match="not found"):

@@ -1137,6 +1137,23 @@ class PaperLedger:
             ).fetchone()
         return _order_from_payload(row["payload_json"]) if row is not None else None
 
+    def get_orders(
+        self, account_id: str, *, limit: int = 100
+    ) -> tuple[PaperOrder, ...]:
+        """Return the newest persisted order snapshots for local read-only views."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT payload_json FROM orders
+                WHERE account_id = ? ORDER BY rowid DESC LIMIT ?
+                """,
+                (account_id, limit),
+            ).fetchall()
+        return tuple(_order_from_payload(row["payload_json"]) for row in rows)
+
     def get_cash_balances(self, account_id: str) -> tuple[CashBalance, ...]:
         with self._reader() as connection:
             self._require_account(connection, account_id)
