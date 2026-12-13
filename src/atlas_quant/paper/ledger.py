@@ -336,6 +336,9 @@ class PaperLedger:
                         ON DELETE RESTRICT
                 );
 
+                CREATE UNIQUE INDEX IF NOT EXISTS orders_unique_intent
+                ON orders(account_id, intent_id);
+
                 CREATE TABLE IF NOT EXISTS fills (
                     account_id TEXT NOT NULL,
                     fill_id TEXT NOT NULL,
@@ -436,14 +439,25 @@ class PaperLedger:
                 (account_id,),
             ).fetchone()
             if existing is not None:
+                current_rows = connection.execute(
+                    """
+                    SELECT currency, settled_amount, reserved_amount
+                    FROM cash_balances WHERE account_id = ?
+                    """,
+                    (account_id,),
+                ).fetchall()
                 current = {
-                    row["currency"]: Decimal(row["settled_amount"])
-                    for row in connection.execute(
-                        "SELECT currency, settled_amount FROM cash_balances WHERE account_id = ?",
-                        (account_id,),
+                    row["currency"]: (
+                        Decimal(row["settled_amount"]),
+                        Decimal(row["reserved_amount"]),
                     )
+                    for row in current_rows
                 }
-                if existing["base_currency"] == base_currency and current == normalized:
+                expected = {currency: (amount, Decimal("0")) for currency, amount in normalized.items()}
+                if (
+                    existing["base_currency"] == base_currency
+                    and current == expected
+                ):
                     return False
                 raise LedgerIntegrityError("account_id already exists with different opening state")
 
@@ -502,6 +516,14 @@ class PaperLedger:
             if existing is None:
                 if order.status is not PaperOrderStatus.PENDING_REVIEW:
                     raise LedgerError("a new order must begin in pending_review status")
+                prior_intent = connection.execute(
+                    "SELECT order_id FROM orders WHERE account_id = ? AND intent_id = ?",
+                    (account_id, order.intent.intent_id),
+                ).fetchone()
+                if prior_intent is not None:
+                    raise LedgerIntegrityError(
+                        "an order already exists for this intent_id in the account"
+                    )
                 connection.execute(
                     """
                     INSERT INTO orders(account_id, order_id, intent_id, status, payload_json)
@@ -1028,6 +1050,17 @@ class PaperLedger:
                 "SELECT currency, amount FROM realized_pnl WHERE account_id = ?",
                 (account_id,),
             ).fetchall()
+            latest_event = connection.execute(
+                "SELECT MAX(occurred_at) AS latest_at FROM audit_events WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+
+        if latest_event is not None and latest_event["latest_at"] is not None:
+            latest_at = datetime.fromisoformat(latest_event["latest_at"])
+            if captured < latest_at:
+                raise LedgerError(
+                    "snapshot captured_at cannot precede the latest recorded ledger event"
+                )
 
         cash_balances = tuple(
             CashBalance(
