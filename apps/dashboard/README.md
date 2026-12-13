@@ -18,6 +18,8 @@ Use Node.js 22.3 or newer.
     npm install
     npm run dev
 
+The development script binds to `127.0.0.1` so the local experiment API is not exposed to other machines. Do not override this host with `0.0.0.0` or another network interface.
+
 Open http://localhost:3000.
 
 ## Current integration boundary
@@ -43,7 +45,7 @@ Then refresh the Datasets page while the dashboard is running locally. The inven
 
 ## Local experiment run history
 
-Backtest, LightGBM and walk-forward CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments page reads local run summaries and selected run details only when the dashboard is running in development mode on localhost. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).
+Backtest, LightGBM and walk-forward CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments page reads local run summaries and selected run details only when the dashboard is running in development mode with the loopback-only `npm run dev` command. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).
 
 ## Product design
 
