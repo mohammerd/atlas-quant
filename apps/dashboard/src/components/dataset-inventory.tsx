@@ -1,0 +1,404 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, CheckCircle2, Database, FileCheck2, RefreshCw, Search, ShieldAlert } from "lucide-react";
+import { StatusChip } from "@/components/atlas-ui";
+
+type ValidationStatus = "valid" | "invalid" | "unreadable";
+type ManifestStatus = "verified" | "missing" | "invalid";
+
+type DatasetRecord = {
+  id: string;
+  file_name: string;
+  relative_path: string;
+  file_size_bytes: number;
+  sha256: string | null;
+  instrument_ids: string[];
+  asset_class: string | null;
+  venues: string[];
+  timeframes: string[];
+  currencies: string[];
+  sources: string[];
+  adjustment_policies: string[];
+  observations: number;
+  valid_rows: number;
+  start_timestamp: string | null;
+  end_timestamp: string | null;
+  validation_status: ValidationStatus;
+  validation_issue_count: number;
+  validation_issues: Array<{ code: string; message: string; row_number?: number | null }>;
+  manifest_status: ManifestStatus;
+  manifest_provider: string | null;
+  manifest_retrieved_at: string | null;
+  data_rights_status: string;
+  corporate_action_coverage: string;
+  manifest_adjustment_policy: string | null;
+};
+
+type DatasetInventory = {
+  schema_version: "atlas.dataset-inventory.v1";
+  generated_at: string;
+  root: string;
+  root_exists: boolean;
+  dataset_count: number;
+  truncated: boolean;
+  summary: {
+    valid: number;
+    invalid: number;
+    manifest_verified: number;
+    manifest_missing: number;
+    manifest_invalid: number;
+    data_rights_unverified: number;
+  };
+  datasets: DatasetRecord[];
+};
+
+type InventoryResponse =
+  | { status: "available"; inventory: DatasetInventory }
+  | { status: "not_generated" | "invalid_inventory" | "unavailable"; message?: string };
+
+function formatDate(value: string | null): string {
+  if (!value) return "Not recorded";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Invalid timestamp"
+    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "Unknown";
+  if (value < 1024) return value + " B";
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KB";
+  return (value / (1024 * 1024)).toFixed(2) + " MB";
+}
+
+function ValidationLabel({ status }: { status: ValidationStatus }) {
+  if (status === "valid") {
+    return <StatusChip tone="success"><CheckCircle2 size={12} /> Valid</StatusChip>;
+  }
+  if (status === "invalid") {
+    return <StatusChip tone="danger"><AlertTriangle size={12} /> Issues found</StatusChip>;
+  }
+  return <StatusChip tone="warning"><AlertTriangle size={12} /> Unreadable</StatusChip>;
+}
+
+function ManifestLabel({ status }: { status: ManifestStatus }) {
+  if (status === "verified") {
+    return <StatusChip tone="success"><FileCheck2 size={12} /> Verified</StatusChip>;
+  }
+  if (status === "invalid") {
+    return <StatusChip tone="danger"><ShieldAlert size={12} /> Verification failed</StatusChip>;
+  }
+  return <StatusChip tone="warning">Missing</StatusChip>;
+}
+
+export function DatasetInventory({ localMode }: { localMode: boolean }) {
+  const [response, setResponse] = useState<InventoryResponse | { status: "loading" }>({ status: "loading" });
+  const [query, setQuery] = useState("");
+  const [validationFilter, setValidationFilter] = useState("all");
+  const [manifestFilter, setManifestFilter] = useState("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const loadInventory = async (signal?: AbortSignal) => {
+    setResponse({ status: "loading" });
+    try {
+      const result = await fetch("/api/datasets", { cache: "no-store", signal });
+      if (!result.ok) {
+        setResponse({
+          status: "unavailable",
+          message: "The local inventory endpoint is not available."
+        });
+        return;
+      }
+      const payload = (await result.json()) as InventoryResponse;
+      setResponse(payload);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      setResponse({
+        status: "unavailable",
+        message: "Could not reach the local inventory endpoint."
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!localMode) {
+      setResponse({
+        status: "unavailable",
+        message: "The local inventory is intentionally unavailable outside local development."
+      });
+      return;
+    }
+    const controller = new AbortController();
+    void loadInventory(controller.signal);
+    return () => controller.abort();
+  }, [localMode]);
+
+  const inventory = response.status === "available" ? response.inventory : null;
+  const filteredDatasets = useMemo(() => {
+    if (!inventory) return [];
+    const normalizedQuery = query.trim().toLowerCase();
+    return inventory.datasets.filter((dataset) => {
+      const searchable = [
+        dataset.file_name,
+        dataset.relative_path,
+        dataset.asset_class ?? "",
+        ...dataset.instrument_ids,
+        ...dataset.venues,
+        ...dataset.sources,
+        dataset.manifest_provider ?? ""
+      ].join(" ").toLowerCase();
+      const matchesQuery = !normalizedQuery || searchable.includes(normalizedQuery);
+      const matchesValidation =
+        validationFilter === "all" || dataset.validation_status === validationFilter;
+      const matchesManifest =
+        manifestFilter === "all" || dataset.manifest_status === manifestFilter;
+      return matchesQuery && matchesValidation && matchesManifest;
+    });
+  }, [inventory, query, validationFilter, manifestFilter]);
+
+  const selectedDataset = inventory?.datasets.find((dataset) => dataset.id === selectedId) ?? null;
+
+  if (!localMode) {
+    return (
+      <section className="dataset-inventory-panel">
+        <div className="dataset-inventory-heading">
+          <div>
+            <h2 className="dataset-inventory-title">Dataset inventory</h2>
+            <p className="dataset-inventory-subtitle">
+              Private local file metadata is not served by production deployments.
+            </p>
+          </div>
+          <StatusChip tone="neutral">Local development only</StatusChip>
+        </div>
+        <div className="inventory-empty">
+          <div className="inventory-empty-icon"><LockKeyholeIcon /></div>
+          <h3>Local inventory endpoint disabled</h3>
+          <p>Authenticated read-only access is required before private datasets can be exposed outside this machine.</p>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="dataset-inventory-panel" aria-labelledby="dataset-inventory-title">
+      <div className="dataset-inventory-heading">
+        <div>
+          <div className="dataset-section-kicker">Research data</div>
+          <h2 className="dataset-inventory-title" id="dataset-inventory-title">Dataset inventory</h2>
+          <p className="dataset-inventory-subtitle">
+            Canonical CSV files discovered locally, with validation and manifest integrity status.
+          </p>
+        </div>
+        <div className="dataset-inventory-actions">
+          {inventory ? (
+            <span className="inventory-generated">Scanned {formatDate(inventory.generated_at)}</span>
+          ) : null}
+          <button
+            type="button"
+            className="inventory-refresh"
+            onClick={() => void loadInventory()}
+            disabled={response.status === "loading"}
+          >
+            <RefreshCw size={14} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {response.status === "loading" ? (
+        <div className="inventory-state" role="status">Loading local dataset inventory…</div>
+      ) : null}
+
+      {response.status === "not_generated" ? (
+        <div className="inventory-empty">
+          <div className="inventory-empty-icon"><Database size={18} /></div>
+          <h3>Inventory has not been generated</h3>
+          <p>Scan your local datasets with the Atlas CLI. The report contains metadata only; it does not copy CSV observations into the dashboard.</p>
+          <code className="inventory-command">atlas data inventory --root datasets --output .atlas/dataset-inventory.json</code>
+          <p className="inventory-hint">Run this command from the repository root, then refresh this panel.</p>
+        </div>
+      ) : null}
+
+      {response.status === "unavailable" || response.status === "invalid_inventory" ? (
+        <div className="inventory-error" role="alert">
+          <AlertTriangle size={16} />
+          <span>{response.message ?? "The inventory report is unavailable."}</span>
+          <button type="button" onClick={() => void loadInventory()}>Retry</button>
+        </div>
+      ) : null}
+
+      {inventory ? (
+        <>
+          <div className="inventory-summary-grid" aria-label="Dataset inventory summary">
+            <div className="inventory-summary-item">
+              <span>Total datasets</span>
+              <strong>{inventory.dataset_count}</strong>
+              <small>{inventory.root_exists ? inventory.root : "Dataset directory not found"}</small>
+            </div>
+            <div className="inventory-summary-item">
+              <span>Validation passed</span>
+              <strong>{inventory.summary.valid}</strong>
+              <small>{inventory.summary.invalid} need attention</small>
+            </div>
+            <div className="inventory-summary-item">
+              <span>Manifest verified</span>
+              <strong>{inventory.summary.manifest_verified}</strong>
+              <small>{inventory.summary.manifest_missing + inventory.summary.manifest_invalid} missing or invalid</small>
+            </div>
+            <div className="inventory-summary-item">
+              <span>Data rights</span>
+              <strong>{inventory.summary.data_rights_unverified}</strong>
+              <small>Remain unverified</small>
+            </div>
+          </div>
+
+          {inventory.truncated ? (
+            <div className="inventory-truncated" role="status">
+              <AlertTriangle size={14} />
+              The scan reached its file limit. Increase --max-files to inspect the remaining CSV files.
+            </div>
+          ) : null}
+
+          <div className="inventory-toolbar">
+            <label className="inventory-search">
+              <Search size={15} />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search datasets or instruments"
+                aria-label="Search datasets or instruments"
+              />
+            </label>
+            <label className="inventory-filter">
+              <span>Validation</span>
+              <select value={validationFilter} onChange={(event) => setValidationFilter(event.target.value)}>
+                <option value="all">All</option>
+                <option value="valid">Valid</option>
+                <option value="invalid">Issues found</option>
+                <option value="unreadable">Unreadable</option>
+              </select>
+            </label>
+            <label className="inventory-filter">
+              <span>Manifest</span>
+              <select value={manifestFilter} onChange={(event) => setManifestFilter(event.target.value)}>
+                <option value="all">All</option>
+                <option value="verified">Verified</option>
+                <option value="missing">Missing</option>
+                <option value="invalid">Verification failed</option>
+              </select>
+            </label>
+          </div>
+
+          {filteredDatasets.length === 0 ? (
+            <div className="inventory-no-results">
+              {inventory.dataset_count === 0
+                ? "No canonical CSV files were found in this directory."
+                : "No datasets match the current search and filters."}
+            </div>
+          ) : (
+            <div className="inventory-table-wrap">
+              <table className="inventory-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Dataset</th>
+                    <th scope="col">Instrument</th>
+                    <th scope="col">Coverage</th>
+                    <th scope="col" className="numeric">Rows</th>
+                    <th scope="col">Validation</th>
+                    <th scope="col">Manifest</th>
+                    <th scope="col">Rights</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredDatasets.map((dataset) => (
+                    <tr key={dataset.id} className={selectedId === dataset.id ? "selected" : ""}>
+                      <td>
+                        <button
+                          type="button"
+                          className="inventory-dataset-link"
+                          onClick={() => setSelectedId(selectedId === dataset.id ? null : dataset.id)}
+                          aria-expanded={selectedId === dataset.id}
+                        >
+                          {dataset.file_name}
+                        </button>
+                        <span className="inventory-path">{dataset.relative_path}</span>
+                      </td>
+                      <td>
+                        <span className="inventory-primary">{dataset.instrument_ids.join(", ") || "Unknown"}</span>
+                        <span className="inventory-secondary">{dataset.asset_class ?? "Asset class unknown"}</span>
+                      </td>
+                      <td>
+                        <span className="inventory-primary">{formatDate(dataset.start_timestamp).split(",")[0]}</span>
+                        <span className="inventory-secondary">to {formatDate(dataset.end_timestamp).split(",")[0]}</span>
+                      </td>
+                      <td className="numeric">{dataset.observations.toLocaleString()}</td>
+                      <td><ValidationLabel status={dataset.validation_status} /></td>
+                      <td><ManifestLabel status={dataset.manifest_status} /></td>
+                      <td>
+                        <StatusChip tone={dataset.data_rights_status === "verified" ? "success" : "warning"}>
+                          {dataset.data_rights_status}
+                        </StatusChip>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {selectedDataset ? (
+            <div className="dataset-detail">
+              <div className="dataset-detail-heading">
+                <div>
+                  <div className="dataset-section-kicker">Dataset record</div>
+                  <h3>{selectedDataset.file_name}</h3>
+                  <p>{selectedDataset.relative_path} · {formatBytes(selectedDataset.file_size_bytes)}</p>
+                </div>
+                <button type="button" className="inventory-close" onClick={() => setSelectedId(null)}>Close details</button>
+              </div>
+
+              <div className="dataset-detail-grid">
+                <div><span>SHA-256</span><code>{selectedDataset.sha256 ?? "Unavailable"}</code></div>
+                <div><span>Provider</span><strong>{selectedDataset.manifest_provider ?? "Not recorded"}</strong></div>
+                <div><span>Retrieved at</span><strong>{formatDate(selectedDataset.manifest_retrieved_at)}</strong></div>
+                <div><span>Venue / timeframe</span><strong>{selectedDataset.venues.join(", ") || "Unknown"} · {selectedDataset.timeframes.join(", ") || "Unknown"}</strong></div>
+                <div><span>Source</span><strong>{selectedDataset.sources.join(", ") || "Unknown"}</strong></div>
+                <div><span>Adjustment policy</span><strong>{selectedDataset.adjustment_policies.join(", ") || "Unknown"}</strong></div>
+                <div><span>Corporate-action coverage</span><strong>{selectedDataset.corporate_action_coverage}</strong></div>
+                <div><span>Manifest adjustment label</span><strong>{selectedDataset.manifest_adjustment_policy ?? "Not verified"}</strong></div>
+              </div>
+
+              <div className="dataset-rights-note">
+                <ShieldAlert size={15} />
+                Data rights status is a recorded metadata field, not a provider licence review or permission to redistribute the dataset.
+              </div>
+
+              {selectedDataset.validation_issues.length > 0 ? (
+                <div className="dataset-issues">
+                  <h4>Validation issues ({selectedDataset.validation_issue_count})</h4>
+                  {selectedDataset.validation_issues.map((issue, index) => (
+                    <div className="dataset-issue" key={issue.code + "-" + index}>
+                      <strong>{issue.code}</strong>
+                      <span>{issue.message}{issue.row_number ? " · row " + issue.row_number : ""}</span>
+                    </div>
+                  ))}
+                  {selectedDataset.validation_issue_count > selectedDataset.validation_issues.length ? (
+                    <p>Only the first {selectedDataset.validation_issues.length} issues are shown.</p>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="dataset-valid-note"><CheckCircle2 size={14} /> No validation issues were reported.</div>
+              )}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function LockKeyholeIcon() {
+  return <ShieldAlert size={18} />;
+}
