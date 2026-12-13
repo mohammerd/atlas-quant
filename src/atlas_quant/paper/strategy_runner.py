@@ -147,6 +147,8 @@ def _validate_bars(bars: Sequence[MarketBar]) -> None:
         raise ValueError("at least three market bars are required for paper simulation")
     report = validate_bars(list(bars))
     if not report.is_valid:
+        if any(issue.code == "out_of_order_bar" for issue in report.issues):
+            raise ValueError("market bars must be strictly increasing by timestamp")
         codes = ", ".join(sorted({issue.code for issue in report.issues}))
         raise ValueError(f"market data failed validation: {codes}")
 

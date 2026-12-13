@@ -116,3 +116,60 @@ def test_ccxt_adapter_rejects_invalid_request_arguments():
             fetch_ccxt_spot_bars("kraken", "BTC/USD", limit=0)
         with pytest.raises(ValueError, match="timeout"):
             fetch_ccxt_spot_bars("kraken", "BTC/USD", timeout=0)
+
+
+
+def test_ccxt_timeout_fails_closed_and_closes_exchange():
+    state = {}
+
+    class TimeoutExchange:
+        def __init__(self, config):
+            state["config"] = config
+            self.has = {"fetchOHLCV": True}
+            self.timeframes = {"1d": "1d"}
+            self.markets = {
+                "BTC/USD": {
+                    "base": "BTC",
+                    "quote": "USD",
+                    "spot": True,
+                }
+            }
+
+        def load_markets(self):
+            return self.markets
+
+        def fetch_ohlcv(self, symbol, timeframe, since, limit):
+            raise TimeoutError("exchange request timed out")
+
+        def close(self):
+            state["closed"] = True
+
+    module = SimpleNamespace(exchanges=["kraken"], kraken=TimeoutExchange)
+    with patch("atlas_quant.data.ccxt_public.importlib.import_module", return_value=module):
+        with pytest.raises(RuntimeError, match="public OHLCV request failed"):
+            fetch_ccxt_spot_bars("kraken", "BTC/USD")
+
+    assert state["closed"] is True
+
+
+def test_ccxt_market_metadata_failure_fails_closed_and_closes_exchange():
+    state = {}
+
+    class FailingExchange:
+        def __init__(self, config):
+            self.has = {"fetchOHLCV": True}
+            self.timeframes = {"1d": "1d"}
+            self.markets = {}
+
+        def load_markets(self):
+            raise TimeoutError("market metadata timed out")
+
+        def close(self):
+            state["closed"] = True
+
+    module = SimpleNamespace(exchanges=["kraken"], kraken=FailingExchange)
+    with patch("atlas_quant.data.ccxt_public.importlib.import_module", return_value=module):
+        with pytest.raises(RuntimeError, match="could not load public markets"):
+            fetch_ccxt_spot_bars("kraken", "BTC/USD")
+
+    assert state["closed"] is True
