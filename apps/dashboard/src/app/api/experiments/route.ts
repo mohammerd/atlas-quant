@@ -47,25 +47,47 @@ type RunRecordPayload = {
   result: Record<string, unknown>;
 };
 
-function isRunRecord(value: unknown): value is RunRecordPayload {
+type PortfolioRunRecordPayload = {
+  schema_version: "atlas.portfolio-experiment-run.v1";
+  run_id: string;
+  created_at: string;
+  command: "portfolio-backtest";
+  status: string;
+  datasets: Record<string, unknown>[];
+  summary: Record<string, unknown>;
+  result: Record<string, unknown>;
+};
+
+function isRunRecord(value: unknown): value is RunRecordPayload | PortfolioRunRecordPayload {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
-  return (
-    candidate.schema_version === "atlas.experiment-run.v1" &&
+  const hasCommonFields =
     typeof candidate.run_id === "string" &&
     typeof candidate.created_at === "string" &&
-    ["backtest", "train-lightgbm", "walk-forward-lightgbm", "paper-simulate"].includes(String(candidate.command)) &&
-    typeof candidate.experiment === "string" &&
     candidate.status === "completed" &&
-    typeof candidate.dataset === "object" &&
-    candidate.dataset !== null &&
-    !Array.isArray(candidate.dataset) &&
     typeof candidate.summary === "object" &&
     candidate.summary !== null &&
     !Array.isArray(candidate.summary) &&
     typeof candidate.result === "object" &&
     candidate.result !== null &&
-    !Array.isArray(candidate.result)
+    !Array.isArray(candidate.result);
+
+  if (!hasCommonFields) return false;
+  if (candidate.schema_version === "atlas.experiment-run.v1") {
+    return (
+      ["backtest", "train-lightgbm", "walk-forward-lightgbm", "paper-simulate"].includes(String(candidate.command)) &&
+      typeof candidate.experiment === "string" &&
+      typeof candidate.dataset === "object" &&
+      candidate.dataset !== null &&
+      !Array.isArray(candidate.dataset)
+    );
+  }
+  return (
+    candidate.schema_version === "atlas.portfolio-experiment-run.v1" &&
+    candidate.command === "portfolio-backtest" &&
+    Array.isArray(candidate.datasets) &&
+    candidate.datasets.length >= 2 &&
+    candidate.datasets.every((item) => typeof item === "object" && item !== null && !Array.isArray(item))
   );
 }
 
@@ -105,22 +127,46 @@ export async function GET() {
           continue;
         }
 
-        const dataset = parsed.dataset;
-        runs.push({
-          run_id: parsed.run_id,
-          created_at: parsed.created_at,
-          command: parsed.command,
-          experiment: parsed.experiment,
-          status: parsed.status,
-          instrument_id: dataset.instrument_id ?? "Unknown",
-          asset_class: dataset.asset_class ?? "Unknown",
-          dataset_file: dataset.file_name ?? "Unknown",
-          dataset_sha256: dataset.sha256 ?? null,
-          observation_count: dataset.observations ?? 0,
-          manifest_status: dataset.manifest_status ?? "missing",
-          data_rights_status: dataset.data_rights_status ?? "unverified",
-          summary: parsed.summary
-        });
+        if (parsed.schema_version === "atlas.experiment-run.v1") {
+          const dataset = parsed.dataset;
+          runs.push({
+            run_id: parsed.run_id,
+            created_at: parsed.created_at,
+            command: parsed.command,
+            experiment: parsed.experiment,
+            status: parsed.status,
+            instrument_id: dataset.instrument_id ?? "Unknown",
+            asset_class: dataset.asset_class ?? "Unknown",
+            dataset_file: dataset.file_name ?? "Unknown",
+            dataset_sha256: dataset.sha256 ?? null,
+            observation_count: dataset.observations ?? 0,
+            manifest_status: dataset.manifest_status ?? "missing",
+            data_rights_status: dataset.data_rights_status ?? "unverified",
+            summary: parsed.summary
+          });
+        } else {
+          const inputIds = parsed.datasets.map((dataset) => String(dataset.instrument_id ?? "Unknown"));
+          const result = parsed.result as Record<string, unknown>;
+          const portfolio = result.portfolio as Record<string, unknown> | undefined;
+          const alignment = portfolio?.alignment as Record<string, unknown> | undefined;
+          runs.push({
+            run_id: parsed.run_id,
+            created_at: parsed.created_at,
+            command: parsed.command,
+            experiment: "Multi-asset portfolio baseline",
+            status: parsed.status,
+            instrument_id: inputIds.length + " instruments",
+            asset_class: "Multi-asset",
+            dataset_file: inputIds.length + " input datasets",
+            dataset_sha256: null,
+            observation_count: typeof alignment?.common_timestamps === "number"
+              ? alignment.common_timestamps
+              : 0,
+            manifest_status: "per-input",
+            data_rights_status: "review each input",
+            summary: parsed.summary
+          });
+        }
       } catch {
         invalidArtifacts += 1;
       }
