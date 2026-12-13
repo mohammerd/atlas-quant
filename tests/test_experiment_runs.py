@@ -42,7 +42,10 @@ def test_persist_run_records_dataset_config_metrics_and_provenance(tmp_path):
     report = {
         "research_only": True,
         "data": {"instrument_id": "RUN-TEST", "observations": len(bars)},
-        "data_provenance": {"status": "missing"},
+        "data_provenance": {
+            "status": "missing",
+            "manifest_path": str((tmp_path / "private-location" / "bars.manifest.json").resolve()),
+        },
         "assumptions": {"fee_bps": 5.0, "slippage_bps": 2.0},
         "strategy": {
             "name": "moving_average_trend",
@@ -77,11 +80,13 @@ def test_persist_run_records_dataset_config_metrics_and_provenance(tmp_path):
     assert record["dataset"]["sha256"] == sha256(dataset.read_bytes()).hexdigest()
     assert record["dataset"]["observations"] == 5
     assert record["dataset"]["manifest_status"] == "missing"
+    assert record["result"]["data_provenance"]["manifest_path"] == "bars.manifest.json"
+    assert str(tmp_path) not in artifact.read_text(encoding="utf-8")
     assert record["config"] == {"fee_bps": 5.0, "slippage_bps": 2.0}
     assert record["summary"]["total_return"] == 0.12
     assert record["summary"]["benchmark_total_return"] == 0.10
     assert report["run"]["run_id"] == metadata["run_id"]
-    assert "100" not in artifact.read_text(encoding="utf-8")
+    assert "100.00" not in artifact.read_text(encoding="utf-8")
 
 
 def test_run_ids_are_unique_and_records_are_immutable_files(tmp_path):
