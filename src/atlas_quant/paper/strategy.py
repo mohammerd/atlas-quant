@@ -88,6 +88,15 @@ def _require_history(history: Sequence[MarketBar]) -> tuple[MarketBar, ...]:
         raise ValueError("at least one validated market bar is required")
     if any(not isinstance(bar, MarketBar) for bar in bars):
         raise TypeError("history must contain only MarketBar records")
+    for bar in bars:
+        for field_name in ("open", "high", "low", "close", "volume"):
+            value = getattr(bar, field_name)
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise ValueError(f"market bar {field_name} must be a finite Decimal")
+        if min(bar.open, bar.high, bar.low, bar.close) <= 0:
+            raise ValueError("market bar OHLC prices must be positive")
+        if bar.volume < 0:
+            raise ValueError("market bar volume cannot be negative")
 
     report = validate_bars(list(bars))
     if not report.is_valid:
