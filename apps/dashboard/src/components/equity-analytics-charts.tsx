@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { IChartApi, UTCTimestamp } from "lightweight-charts";
 
 export type EquityCurvePoint = {
@@ -158,8 +159,8 @@ export function EquityAnalyticsCharts({
         </span>
       </div>
       <div className="experiment-chart-legend">
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#176b63" } as React.CSSProperties} />Strategy</span>
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as React.CSSProperties} />Buy and hold</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#176b63" } as CSSProperties} />Strategy</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as CSSProperties} />Buy and hold</span>
       </div>
       <div ref={equityContainer} className="experiment-equity-chart" aria-label="Strategy and buy-and-hold equity curves" />
       <div className="experiment-analytics-heading experiment-drawdown-heading">
@@ -169,8 +170,8 @@ export function EquityAnalyticsCharts({
         </div>
       </div>
       <div className="experiment-chart-legend">
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#b36d45" } as React.CSSProperties} />Strategy drawdown</span>
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as React.CSSProperties} />Buy-and-hold drawdown</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#b36d45" } as CSSProperties} />Strategy drawdown</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as CSSProperties} />Buy-and-hold drawdown</span>
       </div>
       <div ref={drawdownContainer} className="experiment-drawdown-chart" aria-label="Strategy and buy-and-hold drawdown series" />
       {chartError ? (
