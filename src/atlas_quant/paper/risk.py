@@ -77,15 +77,30 @@ class RiskConfig:
                 field_name,
                 max_value=Decimal("1"),
             )
+        for field_name in ("max_daily_loss_ratio", "max_drawdown_ratio"):
+            if getattr(self, field_name) == 0:
+                raise ValueError(f"{field_name} must be greater than zero")
         _require_decimal(self.estimated_fee_bps, "estimated_fee_bps", allow_zero=True)
         if self.estimated_fee_bps >= Decimal("10000"):
             raise ValueError("estimated_fee_bps must be below 10,000")
-        if self.max_market_data_age_seconds <= 0:
-            raise ValueError("max_market_data_age_seconds must be positive")
-        if self.max_orders_per_hour <= 0:
-            raise ValueError("max_orders_per_hour must be positive")
-        if self.cooldown_seconds < 0:
-            raise ValueError("cooldown_seconds cannot be negative")
+        if (
+            not isinstance(self.max_market_data_age_seconds, int)
+            or isinstance(self.max_market_data_age_seconds, bool)
+            or self.max_market_data_age_seconds <= 0
+        ):
+            raise ValueError("max_market_data_age_seconds must be a positive integer")
+        if (
+            not isinstance(self.max_orders_per_hour, int)
+            or isinstance(self.max_orders_per_hour, bool)
+            or self.max_orders_per_hour <= 0
+        ):
+            raise ValueError("max_orders_per_hour must be a positive integer")
+        if (
+            not isinstance(self.cooldown_seconds, int)
+            or isinstance(self.cooldown_seconds, bool)
+            or self.cooldown_seconds < 0
+        ):
+            raise ValueError("cooldown_seconds must be a non-negative integer")
         if not self.version.strip():
             raise ValueError("version must not be empty")
 
