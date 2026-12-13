@@ -1197,11 +1197,15 @@ class PaperLedger:
 
         last = connection.execute(
             """
-            SELECT event_hash FROM audit_events
+            SELECT event_hash, occurred_at FROM audit_events
             WHERE account_id = ? ORDER BY sequence DESC LIMIT 1
             """,
             (account_id,),
         ).fetchone()
+        if last is not None:
+            last_occurred_at = datetime.fromisoformat(last["occurred_at"])
+            if event.occurred_at < last_occurred_at:
+                raise LedgerError("audit event timestamp cannot move backwards")
         previous_hash = last["event_hash"] if last is not None else ""
         event_data = {
             "event_id": event.event_id,
