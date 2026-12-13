@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from hashlib import sha256
 from copy import deepcopy
 import json
 import os
@@ -70,6 +69,7 @@ def persist_experiment_run(
     command: str,
     dataset_path: str | Path,
     bars: list[Any],
+    dataset_sha256: str,
     result: dict[str, Any],
 ) -> dict[str, str]:
     """Persist one completed research report without storing raw input observations."""
@@ -77,6 +77,8 @@ def persist_experiment_run(
         raise ValueError("unsupported experiment command")
     if not bars:
         raise ValueError("cannot persist an experiment without dataset observations")
+    if len(dataset_sha256) != 64 or any(char not in "0123456789abcdef" for char in dataset_sha256):
+        raise ValueError("dataset_sha256 must be a lowercase SHA-256 hex digest")
 
     input_path = Path(dataset_path)
     if not input_path.is_file():
@@ -95,7 +97,7 @@ def persist_experiment_run(
     last_bar = bars[-1]
     dataset = {
         "file_name": input_path.name,
-        "sha256": sha256(input_path.read_bytes()).hexdigest(),
+        "sha256": dataset_sha256,
         "observations": len(bars),
         "instrument_id": getattr(first_bar, "instrument_id", data.get("instrument_id")),
         "asset_class": getattr(getattr(first_bar, "asset_class", None), "value", data.get("asset_class")),
