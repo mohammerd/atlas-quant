@@ -5,10 +5,11 @@ from decimal import Decimal
 
 import pytest
 
-from atlas_quant.cli import main
+from atlas_quant.cli import _portfolio_equity_curve_points, main
 from atlas_quant.data.csv_provider import write_bars
 from atlas_quant.data.parquet_store import write_bars_parquet
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
+from atlas_quant.research.portfolio import PortfolioEquityPoint
 
 
 def make_bars(instrument_id: str, prices: list[float]) -> list[MarketBar]:
@@ -112,3 +113,30 @@ def test_portfolio_cli_rejects_malformed_input_assignment(monkeypatch, capsys):
 
     assert main() == 2
     assert "--input must use INSTRUMENT=VALUE syntax" in capsys.readouterr().err
+
+
+def test_portfolio_equity_curve_sample_preserves_endpoints_and_full_history_drawdown():
+    equities = (100.0, 110.0, 99.0, 120.0, 108.0)
+    points = tuple(
+        PortfolioEquityPoint(
+            timestamp=f"2025-01-0{index + 1}T00:00:00+00:00",
+            equity=value,
+            period_return=0.0,
+            gross_exposure=1.0,
+            cash_weight=0.0,
+            turnover=0.0,
+            transaction_cost=0.0,
+            asset_returns={"AAA": 0.0, "BBB": 0.0},
+        )
+        for index, value in enumerate(equities)
+    )
+
+    sampled = _portfolio_equity_curve_points(points, initial_cash=100.0, max_points=3)
+
+    assert [point["timestamp"] for point in sampled] == [
+        "2025-01-01T00:00:00+00:00",
+        "2025-01-03T00:00:00+00:00",
+        "2025-01-05T00:00:00+00:00",
+    ]
+    assert [point["equity"] for point in sampled] == [100.0, 99.0, 108.0]
+    assert [point["drawdown"] for point in sampled] == pytest.approx([0.0, 0.1, 0.1])
