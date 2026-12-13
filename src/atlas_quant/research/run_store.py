@@ -40,6 +40,21 @@ def _run_summary(command: str, result: dict[str, Any]) -> dict[str, object]:
         })
         return summary
 
+    if command == "paper-simulate":
+        portfolio = _mapping(result.get("portfolio"))
+        return {
+            "ending_equity": portfolio.get("ending_equity"),
+            "total_return": portfolio.get("total_return"),
+            "max_drawdown": portfolio.get("max_drawdown"),
+            "realized_pnl": portfolio.get("realized_pnl"),
+            "unrealized_pnl": portfolio.get("unrealized_pnl"),
+            "gross_exposure": portfolio.get("gross_exposure"),
+            "accepted_orders": portfolio.get("accepted_order_count"),
+            "rejected_orders": portfolio.get("rejected_order_count"),
+            "filled_orders": portfolio.get("filled_order_count"),
+            "fill_count": portfolio.get("fill_count"),
+        }
+
     if command == "train-lightgbm":
         model = _mapping(_mapping(result.get("test_metrics")).get("lightgbm"))
         baseline = _mapping(_mapping(result.get("test_metrics")).get("majority_class_baseline"))
@@ -73,7 +88,7 @@ def persist_experiment_run(
     result: dict[str, Any],
 ) -> dict[str, str]:
     """Persist one completed research report without storing raw input observations."""
-    if command not in {"backtest", "train-lightgbm", "walk-forward-lightgbm"}:
+    if command not in {"backtest", "train-lightgbm", "walk-forward-lightgbm", "paper-simulate"}:
         raise ValueError("unsupported experiment command")
     if not bars:
         raise ValueError("cannot persist an experiment without dataset observations")
