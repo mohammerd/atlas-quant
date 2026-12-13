@@ -1,0 +1,55 @@
+# Local experiment run records
+
+The Atlas CLI saves one JSON artefact for each completed backtest, LightGBM test run and expanding walk-forward evaluation.
+
+## Default location
+
+From the repository root, run a research command as usual:
+
+```bash
+atlas research backtest --input datasets/my-data.csv
+```
+
+The CLI writes a new run record under:
+
+```text
+.atlas/runs/<timestamp>-<random-id>.json
+```
+
+The run directory is ignored by Git. No existing run is updated by a later experiment. To use another local directory, pass `--run-dir`:
+
+```bash
+atlas research backtest --input datasets/my-data.csv --run-dir reports/local-runs
+atlas research train-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
+atlas research walk-forward-lightgbm --input datasets/my-data.csv --run-dir reports/local-runs
+```
+
+## Record contents
+
+Each `atlas.experiment-run.v1` record contains:
+- A unique run ID, UTC creation timestamp, command, method name and completed status.
+- Dataset filename, SHA-256 of the exact CSV bytes, observation count, instrument, asset class, venue, timeframe, currency, source, adjustment label and time coverage.
+- Dataset manifest status, manifest checksum/provider where available, and recorded data-rights status.
+- Research configuration or backtest cost assumptions.
+- Summary metrics for the run and the complete JSON research report returned by the Python research workflow.
+- Code revision only when `ATLAS_CODE_REVISION` or the CI-provided `GITHUB_SHA` environment variable is set.
+
+The artefact does not embed the source CSV observations, local absolute dataset path, provider endpoint, provider request parameters or credentials. A stored dataset checksum allows later comparison with a CSV snapshot; it does not authenticate the data provider, establish market-data rights, or prove that the underlying market data is correct.
+
+The CLI does not save trained model binaries. LightGBM run records contain configuration, evaluation metrics, feature-importance summaries and fold diagnostics, not a deployable model or trade signal.
+
+## Local dashboard
+
+When the Next.js dashboard is started in development mode on localhost, the Experiments page reads:
+- `GET /api/experiments` for up to the latest 100 run summaries.
+- `GET /api/experiments/{run_id}` for one selected full run artefact.
+
+Both endpoints are disabled unless `NODE_ENV=development` and the request host and any supplied origin are loopback hosts. Run artefacts are size-limited when read by the dashboard. Set `ATLAS_RUNS_DIR` to override the default `.atlas/runs` location (absolute or relative to the dashboard process working directory).
+
+These routes are a local developer integration, not a production API. They have no user authentication, role-based authorization or shared persistence. Do not deploy them to expose private research. Before a remote dashboard can read run records, add authenticated read-only endpoints, researcher/reviewer authorization, audit logging, data-entitlement controls, retention and backup.
+
+## Interpreting run results
+
+Backtest results are historical simulations with the execution timing and cost assumptions stored in the record. Classification accuracy, log loss and Brier score are model-evaluation metrics, not expected returns. Walk-forward folds are chronological diagnostics and do not replace a separately locked final holdout.
+
+A run is not an investment recommendation, a live trading signal, a Shariah ruling or evidence of profitability. A manifest checksum match is not proof of market-data validity, licence rights or instrument permissibility.
