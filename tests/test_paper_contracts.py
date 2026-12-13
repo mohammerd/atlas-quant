@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -145,6 +144,24 @@ def test_cancelled_order_can_preserve_partial_fill_history():
         average_fill_price=Decimal("101"),
     )
     assert order.filled_quantity == Decimal("1")
+
+
+def test_fully_filled_order_cannot_be_cancelled():
+    with pytest.raises(ValueError, match="fully filled order"):
+        PaperOrder(
+            "order-008",
+            make_intent(),
+            PaperOrderStatus.CANCELLED,
+            NOW,
+            NOW,
+            filled_quantity=Decimal("2"),
+            average_fill_price=Decimal("101"),
+        )
+
+
+def test_order_intent_rejects_invalid_transaction_kind():
+    with pytest.raises(TypeError, match="TransactionKind"):
+        make_intent(proposal=make_proposal(transaction_kind="not-a-transaction-kind"))
 
 
 def test_order_updated_at_cannot_precede_submission():
