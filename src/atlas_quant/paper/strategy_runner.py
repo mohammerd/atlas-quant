@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, ROUND_DOWN
 from collections.abc import Mapping, Sequence
 
@@ -238,6 +238,8 @@ def run_paper_strategy(
     decisions: list[PreTradeDecision] = []
     targets: list[TargetWeightObservation] = []
     peak_equity = config.initial_cash
+    session_start_equity = config.initial_cash
+    session_key = first.timestamp.astimezone(UTC).date()
     strategy_id = strategy_name
 
     allocation_cap = min(
@@ -246,6 +248,15 @@ def run_paper_strategy(
     )
 
     for index, bar in enumerate(bars):
+        # V1 defines a risk session as a UTC calendar date. At a date boundary,
+        # the previous bar's closing equity becomes the next session's baseline.
+        current_session_key = bar.timestamp.astimezone(UTC).date()
+        if current_session_key != session_key:
+            if not snapshots:
+                raise LedgerError("cannot roll a risk session without a prior portfolio snapshot")
+            session_start_equity = snapshots[-1].equity
+            session_key = current_session_key
+
         # Execute only an order proposed at the previous bar close.
         if pending_order is not None:
             intent = pending_order.intent
@@ -374,7 +385,7 @@ def run_paper_strategy(
             now=bar.timestamp,
             market_data_status=MarketDataStatus.VALID,
             market_data_timestamp=bar.timestamp,
-            session_start_equity=config.initial_cash,
+            session_start_equity=session_start_equity,
             peak_equity=peak_equity,
             recent_order_times=tuple(recent_order_times),
             manual_halt=config.manual_halt,
