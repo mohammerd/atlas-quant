@@ -126,3 +126,23 @@ def test_alpha_vantage_network_timeout_fails_closed():
                 currency="USD",
                 api_key="test",
             )
+
+
+
+def test_alpha_vantage_normalizes_newest_first_rows_to_chronological_order():
+    data = (
+        "timestamp,open,high,low,close,volume\\n"
+        "2026-01-06,101,105,100,104,1100\\n"
+        "2026-01-05,100,104,99,103,1200\\n"
+    )
+    with patch(
+        "atlas_quant.data.alpha_vantage.urlopen",
+        return_value=FakeResponse(data),
+    ):
+        bars = fetch_alpha_vantage_equity_daily(
+            "SPY",
+            currency="USD",
+            api_key="test",
+        )
+
+    assert [bar.timestamp.day for bar in bars] == [5, 6]
