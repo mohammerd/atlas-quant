@@ -670,6 +670,7 @@ def _portfolio_equity_curve_points(
         if index not in selected_indices:
             continue
         entry = asdict(point)
+        entry.pop("asset_returns", None)
         entry["drawdown"] = (peak - point.equity) / peak if peak > 0 else 0.0
         sampled.append(entry)
     return sampled
