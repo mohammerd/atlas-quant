@@ -600,6 +600,13 @@ class PaperLedger:
                         )
                     gate_payload = json.loads(gate_row["payload_json"])
                     gate_allowed = bool(gate_row["allowed"])
+                    gate_evaluated_at = datetime.fromisoformat(
+                        gate_payload["evaluated_at"]
+                    )
+                    if order.updated_at < gate_evaluated_at:
+                        raise LedgerError(
+                            "order decision timestamp cannot precede pre-trade evaluation"
+                        )
                     if order.status is PaperOrderStatus.ACCEPTED and not gate_allowed:
                         raise LedgerError("a blocked pre-trade decision cannot be accepted")
                     if order.status is PaperOrderStatus.REJECTED:
