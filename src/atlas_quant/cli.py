@@ -47,7 +47,11 @@ from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
 from atlas_quant.research.strategies import BuyAndHold, MovingAverageTrend
-from atlas_quant.research.portfolio import PortfolioConfig, run_portfolio_backtest
+from atlas_quant.research.portfolio import (
+    PortfolioConfig,
+    PortfolioEquityPoint,
+    run_portfolio_backtest,
+)
 from atlas_quant.research.run_store import (
     persist_experiment_run,
     persist_portfolio_experiment_run,
@@ -638,6 +642,39 @@ def _equity_curve_chart_points(
     return sampled
 
 
+def _portfolio_equity_curve_points(
+    points: Sequence[PortfolioEquityPoint],
+    initial_cash: float,
+    *,
+    max_points: int = 1500,
+) -> list[dict[str, object]]:
+    """Return a deterministic bounded sample with drawdowns from the full path."""
+    if max_points < 2:
+        raise ValueError("max_points must be at least 2")
+    if not points:
+        return []
+
+    point_count = len(points)
+    if point_count <= max_points:
+        selected_indices = set(range(point_count))
+    else:
+        selected_indices = {
+            round(slot * (point_count - 1) / (max_points - 1))
+            for slot in range(max_points)
+        }
+
+    peak = initial_cash
+    sampled: list[dict[str, object]] = []
+    for index, point in enumerate(points):
+        peak = max(peak, point.equity)
+        if index not in selected_indices:
+            continue
+        entry = asdict(point)
+        entry["drawdown"] = (peak - point.equity) / peak if peak > 0 else 0.0
+        sampled.append(entry)
+    return sampled
+
+
 def _parse_portfolio_assignment(value: str, label: str) -> tuple[str, str]:
     instrument_id, separator, raw_value = value.partition("=")
     if not separator or not instrument_id.strip() or not raw_value.strip():
@@ -742,7 +779,13 @@ def _run_portfolio_research(args: argparse.Namespace) -> int:
             ),
         },
         "metrics": asdict(portfolio_result.metrics),
-        "equity_curve": [asdict(point) for point in portfolio_result.equity_curve],
+        "equity_curve_source_points": len(portfolio_result.equity_curve),
+        "equity_curve_display_points": min(len(portfolio_result.equity_curve), 1500),
+        "equity_curve_sampling": "deterministic_evenly_spaced_with_endpoints",
+        "equity_curve": _portfolio_equity_curve_points(
+            portfolio_result.equity_curve,
+            config.initial_cash,
+        ),
     }
     payload: dict[str, object] = {
         "research_only": True,
