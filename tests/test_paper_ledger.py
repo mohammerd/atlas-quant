@@ -98,7 +98,7 @@ def make_ledger(tmp_path):
 
 
 def accept_order(ledger, order):
-    ledger.record_order(order)
+    ledger.record_order("paper-account-001", order)
     accepted = PaperOrder(
         order_id=order.order_id,
         intent=order.intent,
