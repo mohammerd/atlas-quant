@@ -260,6 +260,14 @@ class PaperLedger:
         return connection
 
     @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         connection = self._connect()
         try:
@@ -461,6 +469,7 @@ class PaperLedger:
             event_id = f"account-created-{sha256(account_id.encode()).hexdigest()[:16]}"
             self._append_event(
                 connection,
+                account_id,
                 AuditEvent(
                     event_id=event_id,
                     aggregate_type="paper_account",
@@ -540,6 +549,7 @@ class PaperLedger:
             event_hash_id = sha256(payload_json.encode()).hexdigest()[:20]
             self._append_event(
                 connection,
+                account_id,
                 AuditEvent(
                     event_id=f"order-state-{event_hash_id}",
                     aggregate_type="paper_order",
@@ -601,6 +611,18 @@ class PaperLedger:
                 raise LedgerIntegrityError("fill quote currency does not match its paper order")
             if fill.filled_at < order.submitted_at or fill.filled_at < order.updated_at:
                 raise LedgerError("fill timestamp cannot precede order submission or latest state")
+            existing_position = connection.execute(
+                """
+                SELECT marked_at FROM positions
+                WHERE account_id = ? AND instrument_id = ?
+                """,
+                (account_id, fill.instrument_id),
+            ).fetchone()
+            if (
+                existing_position is not None
+                and fill.filled_at < datetime.fromisoformat(existing_position["marked_at"])
+            ):
+                raise LedgerError("fill timestamp cannot precede the current position mark")
 
             cumulative_quantity = order.filled_quantity + fill.quantity
             if cumulative_quantity > intent.quantity:
@@ -889,6 +911,7 @@ class PaperLedger:
             )
             self._append_event(
                 connection,
+                account_id,
                 AuditEvent(
                     event_id=f"position-mark-{event_suffix}",
                     aggregate_type="paper_position",
@@ -903,7 +926,7 @@ class PaperLedger:
         return True
 
     def get_order(self, account_id: str, order_id: str) -> PaperOrder | None:
-        with self._connect() as connection:
+        with self._reader() as connection:
             self._require_account(connection, account_id)
             row = connection.execute(
                 "SELECT payload_json FROM orders WHERE account_id = ? AND order_id = ?",
@@ -912,7 +935,7 @@ class PaperLedger:
         return _order_from_payload(row["payload_json"]) if row is not None else None
 
     def get_cash_balances(self, account_id: str) -> tuple[CashBalance, ...]:
-        with self._connect() as connection:
+        with self._reader() as connection:
             self._require_account(connection, account_id)
             rows = connection.execute(
                 """
@@ -931,7 +954,7 @@ class PaperLedger:
         )
 
     def get_positions(self, account_id: str) -> tuple[Position, ...]:
-        with self._connect() as connection:
+        with self._reader() as connection:
             self._require_account(connection, account_id)
             rows = connection.execute(
                 """
@@ -955,7 +978,7 @@ class PaperLedger:
         )
 
     def get_fills(self, account_id: str) -> tuple[PaperFill, ...]:
-        with self._connect() as connection:
+        with self._reader() as connection:
             self._require_account(connection, account_id)
             rows = connection.execute(
                 """
@@ -982,7 +1005,7 @@ class PaperLedger:
             _require_currency(currency, "fx_rates currency")
             _require_amount(rate, f"fx_rates[{currency}]", allow_zero=False)
 
-        with self._connect() as connection:
+        with self._reader() as connection:
             account = self._require_account(connection, account_id)
             base_currency = account["base_currency"]
             cash_rows = connection.execute(
@@ -1071,7 +1094,7 @@ class PaperLedger:
 
     def verify_audit_chain(self, account_id: str) -> bool:
         """Verify the stored per-account audit hash chain."""
-        with self._connect() as connection:
+        with self._reader() as connection:
             self._require_account(connection, account_id)
             rows = connection.execute(
                 """
@@ -1105,7 +1128,10 @@ class PaperLedger:
         return True
 
     def _append_event(
-        self, connection: sqlite3.Connection, event: AuditEvent
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        event: AuditEvent,
     ) -> bool:
         existing = connection.execute(
             """
@@ -1113,10 +1139,9 @@ class PaperLedger:
                    source, payload_json, schema_version
             FROM audit_events WHERE account_id = ? AND event_id = ?
             """,
-            (self._event_account_id(connection, event.aggregate_id), event.event_id),
+            (account_id, event.event_id),
         ).fetchone()
 
-        account_id = self._event_account_id(connection, event.aggregate_id)
         if existing is not None:
             expected = (
                 event.aggregate_type,
@@ -1182,31 +1207,3 @@ class PaperLedger:
         )
         return True
 
-    @staticmethod
-    def _event_account_id(
-        connection: sqlite3.Connection, aggregate_id: str
-    ) -> str:
-        # Event payloads store account_id for all account-scoped aggregates.
-        account_match = connection.execute(
-            "SELECT account_id FROM accounts WHERE account_id = ?",
-            (aggregate_id,),
-        ).fetchone()
-        if account_match is not None:
-            return account_match["account_id"]
-        # For order, fill and position events, resolve the owning account from IDs.
-        for table, column in (("orders", "order_id"), ("positions", "instrument_id")):
-            row = connection.execute(
-                f"SELECT account_id FROM {table} WHERE {column} = ? LIMIT 1",
-                (aggregate_id,),
-            ).fetchone()
-            if row is not None:
-                return row["account_id"]
-        # Fill events are keyed by order_id; account-created and other events carry
-        # the account id in the payload and should be resolved by the caller below.
-        payload = connection.execute(
-            "SELECT account_id FROM accounts WHERE account_id = ?",
-            (aggregate_id.split(":", 1)[0],),
-        ).fetchone()
-        if payload is not None:
-            return payload["account_id"]
-        raise LedgerIntegrityError("could not resolve account for audit event")
