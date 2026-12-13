@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from atlas_quant.compliance.policy import (
     ComplianceDecision,
     ShariahPolicy,
+    ReviewStatus,
     ShariahReview,
     evaluate_trade,
 )
@@ -41,6 +42,31 @@ class PreTradeDecision:
             raise TypeError("risk_decision must be a RiskDecision")
         if self.risk_decision.intent_id != self.intent_id:
             raise ValueError("risk decision intent_id does not match pre-trade intent_id")
+        if self.risk_decision.evaluated_at != self.evaluated_at:
+            raise ValueError("risk and pre-trade decisions must share an evaluation timestamp")
+        if not self.risk_decision.applied_rules:
+            raise ValueError("a pre-trade decision requires recorded risk rules")
+        if self.compliance_decision.policy_checks_passed:
+            if self.review is None or self.review.status is not ReviewStatus.APPROVED:
+                raise ValueError("a passed Shariah decision requires approved review evidence")
+            if not all((
+                self.review.reviewer.strip(),
+                self.review.methodology.strip(),
+                self.review.decision_reference.strip(),
+            )):
+                raise ValueError("approved Shariah review evidence must be complete")
+            if (
+                self.review.reviewed_at.tzinfo is None
+                or self.review.expires_at.tzinfo is None
+            ):
+                raise ValueError("approved Shariah review dates must be timezone-aware")
+            if (
+                self.review.reviewed_at.astimezone(UTC) > self.evaluated_at
+                or self.review.expires_at.astimezone(UTC) <= self.evaluated_at
+            ):
+                raise ValueError("approved Shariah review must be current at evaluation time")
+        if not isinstance(self.allowed, bool):
+            raise TypeError("allowed must be a boolean")
         expected_allowed = (
             self.compliance_decision.policy_checks_passed
             and self.risk_decision.outcome is RiskOutcome.APPROVED
@@ -67,8 +93,8 @@ class PreTradeDecision:
                 "reviewer": self.review.reviewer,
                 "methodology": self.review.methodology,
                 "decision_reference": self.review.decision_reference,
-                "reviewed_at": self.review.reviewed_at.astimezone(UTC).isoformat(),
-                "expires_at": self.review.expires_at.astimezone(UTC).isoformat(),
+                "reviewed_at": self.review.reviewed_at.isoformat(),
+                "expires_at": self.review.expires_at.isoformat(),
                 "transaction_scope": self.review.transaction_scope,
             }
         return {
@@ -76,6 +102,7 @@ class PreTradeDecision:
             "intent_id": self.intent_id,
             "evaluated_at": self.evaluated_at.isoformat(),
             "allowed": self.allowed,
+            "rejection_code": self.rejection_code,
             "compliance": {
                 "policy_checks_passed": self.compliance_decision.policy_checks_passed,
                 "code": self.compliance_decision.code,
