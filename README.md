@@ -80,6 +80,41 @@ Each fold expands the historical training window, chooses the boosting iteration
 
 Do not repeatedly tune parameters against the same walk-forward periods and then treat those periods as independent confirmation. Preserve a separate final locked holdout for the final model assessment. This command is a classification research tool, not a strategy backtest, expected-return model, transaction instruction, or evidence of profitability.
 
+## Run a Shariah-gated paper simulation
+
+Use real, licensed historical data with a reviewed corporate-action policy. The command uses the SQLite paper ledger and applies both the independent risk engine and the existing default-deny Shariah policy before a simulated order can be accepted.
+
+Without a review file, all proposals remain blocked by the missing-review rule:
+
+```bash
+atlas research paper-simulate \
+  --input datasets/your-reviewed-instrument.csv \
+  --account-id paper-demo-001 \
+  --strategy moving-average \
+  --fast-window 20 \
+  --slow-window 50
+```
+
+To provide current exact-instrument review evidence, pass a JSON file keyed by the canonical instrument identifier:
+
+```json
+{
+  "YOUR-EXACT-INSTRUMENT-ID": {
+    "status": "approved",
+    "reviewer": "Qualified reviewer name",
+    "methodology": "Reviewed screening methodology and version",
+    "decision_reference": "Adviser decision reference",
+    "reviewed_at": "2026-12-01T00:00:00Z",
+    "expires_at": "2027-01-01T00:00:00Z",
+    "transaction_scope": "spot"
+  }
+}
+```
+
+The example values are placeholders, not approval evidence. Only genuine, current, qualified-adviser review records should be used. The command requires a new account ID for every replay; it writes the SQLite ledger under `.atlas/paper-ledger.sqlite3` and an immutable experiment result under `.atlas/runs`. Override those locations with `--ledger` and `--run-dir`. FX and crypto remain blocked by the default policy. Paper fills are simulated at the next bar close and include configured fees and slippage; they are not broker fills or a profitability claim.
+
+The local development dashboard exposes saved simulation records at the Paper portfolio workspace. It is read-only and remains disabled outside local development mode.
+
 ## Optional read-only data connectors
 
 ```bash
