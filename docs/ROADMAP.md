@@ -26,7 +26,7 @@ The following work is already merged on `main`:
 - A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
 - US equities V1 selected as daily USD common stocks primarily listed on Nasdaq and NYSE; no data provider is approved yet.
 - Typed stock-split, cash-dividend and unsupported corporate-action events, plus fail-closed US equity dataset-readiness checks for exact instrument identity, manifest provenance, data rights, market-calendar coverage and corporate-action history.
-- Read-only Binance and CCXT spot adapters already accept generic listed symbols/pairs (for example BTC and ETH spot pairs). They are separate `crypto` data, not equities. Crypto spot is enabled in the default policy behind an exact-instrument, current review gate; futures and other derivatives remain excluded. No curated or screened crypto universe exists.
+- Read-only Binance and CCXT spot adapters accept generic listed symbols/pairs (including BTC and ETH when available). Cash-funded crypto spot is enabled by default for the existing long-only paper strategy runner; individual review is optional by default and can be enforced with `require_crypto_spot_review=True`. Futures and other derivatives remain excluded; no curated or screened crypto universe exists.
 - Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. The latest PR #34 post-merge Python CI passed with 298 tests and Ruff lint.
 
 Known V1 boundaries that must remain explicit:
@@ -60,7 +60,7 @@ The code and automated test suite are substantially implemented. V1 operational 
 - A public multi-user deployment or production financial-data redistribution.
 - Claims of expected returns, guaranteed profitability or a proven trading edge.
 
-The current policy enables equities and crypto spot subject to an exact-instrument, current, approved review record and all transaction checks. FX remains disabled. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded. Missing, conditional, disputed, expired or mismatched evidence must continue to block a proposal. Any test-only approval fixture must be visibly marked as test data and must never appear as real religious approval.
+The current policy enables equities subject to exact-instrument, current, approved review evidence and all transaction checks. Cash-funded crypto spot is enabled by default without a mandatory per-token review; `require_crypto_spot_review=True` can enforce one. FX remains disabled. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded. Any review supplied must be valid and match the exact instrument/scope. Test-only review fixtures must never appear as real religious approval.
 
 ## 2. Seven-day delivery schedule
 
@@ -185,7 +185,7 @@ V1 is complete only when all of these are true:
 3. **No leakage:** strategy signals obey the documented next-bar execution contract; chronological splits are purged and final holdout remains untouched.
 4. **Accounting:** cash, units, fills, costs and portfolio equity reconcile. No duplicate fill, negative cash or negative holdings is possible.
 5. **Risk:** every paper order passes independent limits; any breach pauses/rejects execution and records a reason.
-6. **Shariah governance:** only exact-instrument, current, approved, in-scope review evidence can pass. FX remains disabled; crypto spot is enabled subject to its exact-instrument review. Futures and other derivative structures remain blocked unless a separate qualified review and explicit policy change are completed.
+6. **Shariah governance:** equities require exact-instrument, current, approved review evidence. Cash-funded crypto spot is enabled by default, with optional per-instrument review enforcement. FX remains disabled; futures and other derivative structures remain blocked pending a separate qualified review and explicit policy change.
 7. **Auditability:** each run, proposed order, gate decision, simulated fill and ledger change has a timestamp, stable ID and traceable source.
 8. **Dashboard honesty:** no fabricated prices, fills, P&L, data connectivity or compliance approvals; charts and metrics are traceable to stored records.
 9. **Reliability:** timeout, malformed data, restart and replay tests fail safely and do not duplicate financial events.
