@@ -28,9 +28,12 @@ from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_in
 from atlas_quant.data.dataset_manifest import (
     create_dataset_manifest,
     default_manifest_path,
+    read_dataset_manifest,
     verify_dataset_manifest,
 )
 from atlas_quant.data.reporting import build_market_report
+from atlas_quant.data.readiness import evaluate_us_daily_equity_readiness
+from atlas_quant.data.readiness_evidence import read_us_equity_readiness_evidence
 from atlas_quant.data.validation import validate_bars
 from atlas_quant.data.parquet_store import (
     read_bars_parquet,
@@ -125,6 +128,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify-manifest", help="Verify the CSV against its provenance sidecar checksum"
     )
     verify_manifest.add_argument("--input", required=True)
+
+    us_readiness = commands.add_parser(
+        "check-us-equity-readiness",
+        help="Check a US daily-equity dataset against its verified evidence bundle",
+    )
+    us_readiness.add_argument("--input", required=True, help="Canonical US equity CSV")
+    us_readiness.add_argument(
+        "--evidence", required=True, help="Versioned US equity readiness evidence JSON"
+    )
+    us_readiness.add_argument(
+        "--as-of",
+        help="ISO-8601 evaluation time; defaults to current UTC time",
+    )
 
     inventory = commands.add_parser(
         "inventory", help="Build a metadata-only inventory of local canonical CSV and Atlas Parquet datasets"
@@ -702,6 +718,70 @@ def _run_create_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_check_us_equity_readiness(args: argparse.Namespace) -> int:
+    """Run the US-equity readiness gate against one exact CSV snapshot."""
+    input_path = Path(args.input)
+    if input_path.suffix.casefold() != ".csv":
+        raise ValueError(
+            "US equity readiness currently requires a canonical CSV with a verified manifest sidecar"
+        )
+
+    bars, source_sha256 = read_bars_with_checksum(input_path)
+    sidecar = default_manifest_path(input_path)
+    manifest = None
+    verified_manifest_sha256 = None
+    manifest_error: str | None = None
+
+    if sidecar.is_file():
+        try:
+            manifest = read_dataset_manifest(sidecar)
+        except ValueError as exc:
+            manifest_error = str(exc)
+        if manifest is not None:
+            try:
+                verified_manifest = verify_dataset_manifest(input_path)
+            except (OSError, ValueError) as exc:
+                manifest_error = str(exc)
+            else:
+                if verified_manifest.sha256 != source_sha256:
+                    manifest_error = (
+                        "CSV bytes loaded for readiness differ from the verified manifest snapshot"
+                    )
+                else:
+                    verified_manifest_sha256 = verified_manifest.sha256
+    else:
+        manifest_error = "dataset manifest sidecar is missing"
+
+    evidence = read_us_equity_readiness_evidence(args.evidence)
+    as_of = _parse_optional_timestamp(args.as_of) or datetime.now(UTC)
+    report = evaluate_us_daily_equity_readiness(
+        bars,
+        manifest,
+        verified_manifest_sha256=verified_manifest_sha256,
+        instrument_reference=evidence.instrument_reference,
+        calendar_coverage=evidence.calendar_coverage,
+        rights_approval=evidence.rights_approval,
+        corporate_actions=evidence.corporate_actions,
+        as_of=as_of,
+    )
+    payload = asdict(report)
+    payload.update({
+        "dataset_file": input_path.as_posix(),
+        "dataset_file_sha256": source_sha256,
+        "manifest_sidecar": sidecar.as_posix(),
+        "manifest_verification_error": manifest_error,
+        "evidence_file": Path(args.evidence).as_posix(),
+        "evaluated_at": as_of.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "notice": (
+            "A passing report is limited to internal US-equity research. "
+            "Evidence records are supplied claims and are not authenticated by Atlas. "
+            "This command does not authorize Shariah approval, paper-ledger posting or live execution."
+        ),
+    })
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0 if report.ready_for_internal_research else 1
+
+
 def _run_verify_manifest(args: argparse.Namespace) -> int:
     manifest = verify_dataset_manifest(args.input)
     print(json.dumps({
@@ -1104,6 +1184,8 @@ def main() -> int:
             return _run_create_manifest(args)
         if args.data_command == "verify-manifest":
             return _run_verify_manifest(args)
+        if args.data_command == "check-us-equity-readiness":
+            return _run_check_us_equity_readiness(args)
         if args.data_command == "inventory":
             inventory_payload = build_dataset_inventory(args.root, max_files=args.max_files)
             destination = write_dataset_inventory(inventory_payload, args.output)
