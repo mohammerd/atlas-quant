@@ -102,6 +102,7 @@ def test_both_gates_must_pass_for_pretrade_approval():
     payload = decision.to_payload()
     assert payload["allowed"] is True
     assert payload["review"]["decision_reference"] == "TEST-ONLY-NOT-ADVISER-APPROVAL"
+    assert payload["compliance"]["review_required"] is True
 
 
 def test_missing_shariah_review_blocks_even_when_risk_passes():
@@ -142,7 +143,10 @@ def test_crypto_spot_passes_default_pretrade_gate_without_token_review():
     )
     assert decision.risk_decision.outcome is RiskOutcome.APPROVED
     assert decision.compliance_decision.policy_checks_passed is True
+    assert decision.compliance_decision.review_required is False
     assert decision.allowed is True
+    assert decision.to_payload()["review"] is None
+    assert decision.to_payload()["compliance"]["review_required"] is False
     assert "not a fatwa" in decision.compliance_decision.explanation
 
 
