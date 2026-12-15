@@ -8,7 +8,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 >
 > See [the V1 release checklist](docs/V1_RELEASE_CHECKLIST.md) for the supported operating boundary, reproducible commands, evidence and remaining operational sign-off gate.
 >
-> Before adding remote APIs or multi-user persistence, follow the [pre-backend exit criteria](docs/PRE_BACKEND_EXIT_CRITERIA.md) for provider licensing, corporate-action accounting and real-data validation.
+> Atlas V1 starts with daily US-listed common stocks on Nasdaq and NYSE. See [US equities V1 scope and provider evaluation](docs/US_EQUITIES_V1_SCOPE.md) for the market boundary and provider licensing gates.\n>\n> Before adding remote APIs or multi-user persistence, follow the [pre-backend exit criteria](docs/PRE_BACKEND_EXIT_CRITERIA.md) for provider licensing, corporate-action accounting and real-data validation.
 
 ## Phase 1, Research v0.4 and Data v0.5 scope
 
