@@ -58,9 +58,9 @@ class TradeProposal:
 class ShariahPolicy:
     allow_equities: bool = True
     allow_fx: bool = False
-    allow_crypto: bool = False
+    allow_crypto: bool = True
     allow_commodities: bool = False
-    policy_version: str = "0.1.0"
+    policy_version: str = "0.2.0"
 
 @dataclass(frozen=True, slots=True)
 class ComplianceDecision:
