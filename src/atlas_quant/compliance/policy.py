@@ -69,6 +69,7 @@ class ComplianceDecision:
     code: str
     explanation: str
     policy_version: str
+    review_required: bool = True
 
 PROHIBITED_TRANSACTION_KINDS = {
     TransactionKind.FORWARD, TransactionKind.FUTURE, TransactionKind.OPTION,
@@ -142,4 +143,5 @@ def evaluate_trade(
     )
     return ComplianceDecision(
         True, "policy_checks_passed", explanation, policy.policy_version,
+        review_required,
     )
