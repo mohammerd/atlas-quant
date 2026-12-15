@@ -11,6 +11,7 @@ from atlas_quant.data.dataset_manifest import DatasetManifest, MANIFEST_SCHEMA
 from atlas_quant.data.readiness import (
     DataRightsApproval,
     USExchange,
+    USMarketCalendarCoverage,
     USListedCommonStockReference,
     evaluate_us_daily_equity_readiness,
 )
@@ -23,7 +24,7 @@ DATASET_SHA = "a" * 64
 
 def _bars(*, instrument_id="XNAS:AAPL", currency="USD", adjustment="unadjusted"):
     result = []
-    for day, price in ((1, Decimal("100")), (2, Decimal("101"))):
+    for day, price in ((2, Decimal("100")), (3, Decimal("101"))):
         result.append(MarketBar(
             instrument_id=instrument_id,
             asset_class=AssetClass.EQUITY,
@@ -83,6 +84,23 @@ def _instrument_reference(*, instrument_id="XNAS:AAPL"):
     )
 
 
+def _calendar(*, exchange=USExchange.NASDAQ, session_dates=None):
+    return USMarketCalendarCoverage(
+        exchange=exchange,
+        coverage_start=date(2024, 1, 1),
+        coverage_end=date(2026, 12, 31),
+        session_dates=tuple(
+            session_dates if session_dates is not None else (
+                date(2025, 1, 2),
+                date(2025, 1, 3),
+            )
+        ),
+        source="fixture-exchange-calendar",
+        source_revision="2026.12",
+        retrieved_at=AS_OF,
+    )
+
+
 def _rights(manifest=None, *, provider="tiingo", uses=None, expires=None):
     dataset = manifest if manifest is not None else _manifest()
     return DataRightsApproval(
@@ -115,7 +133,7 @@ def _actions(*, instrument_id="XNAS:AAPL", coverage_start=date(2024, 1, 1),
 
 
 def _evaluate(*, bars=None, manifest=None, manifest_verified=True,
-              instrument_reference=None, rights=None, actions=None, as_of=AS_OF):
+              instrument_reference=None, calendar=None, rights=None, actions=None, as_of=AS_OF):
     values = bars if bars is not None else _bars()
     source_manifest = manifest if manifest is not None else _manifest(values)
     return evaluate_us_daily_equity_readiness(
@@ -125,6 +143,7 @@ def _evaluate(*, bars=None, manifest=None, manifest_verified=True,
         instrument_reference=instrument_reference or _instrument_reference(
             instrument_id=values[0].instrument_id
         ),
+        calendar_coverage=calendar if calendar is not None else _calendar(),
         rights_approval=rights if rights is not None else _rights(source_manifest),
         corporate_actions=actions if actions is not None else _actions(
             instrument_id=values[0].instrument_id
@@ -149,6 +168,7 @@ def test_missing_manifest_blocks_readiness():
         None,
         manifest_checksum_verified=False,
         instrument_reference=_instrument_reference(),
+        calendar_coverage=_calendar(),
         rights_approval=None,
         corporate_actions=None,
         as_of=AS_OF,
@@ -259,6 +279,7 @@ def test_instrument_reference_is_required_and_must_match_exchange_identity():
         _manifest(),
         manifest_checksum_verified=True,
         instrument_reference=None,
+        calendar_coverage=_calendar(),
         rights_approval=_rights(),
         corporate_actions=_actions(),
         as_of=AS_OF,
@@ -280,3 +301,34 @@ def test_non_common_stock_reference_is_rejected():
             source_revision="v1",
             retrieved_at=AS_OF,
         )
+
+
+
+def test_missing_exchange_calendar_blocks_readiness():
+    report = evaluate_us_daily_equity_readiness(
+        _bars(),
+        _manifest(),
+        manifest_checksum_verified=True,
+        instrument_reference=_instrument_reference(),
+        calendar_coverage=None,
+        rights_approval=_rights(),
+        corporate_actions=_actions(),
+        as_of=AS_OF,
+    )
+    assert "market_calendar_coverage_missing" in {
+        issue.code for issue in report.blocking_reasons
+    }
+
+
+def test_missing_expected_exchange_session_blocks_readiness():
+    report = _evaluate(calendar=_calendar(session_dates=(date(2025, 1, 2),)))
+    assert "market_data_sessions_missing" in {
+        issue.code for issue in report.blocking_reasons
+    }
+
+
+def test_calendar_must_match_primary_listing_exchange():
+    report = _evaluate(calendar=_calendar(exchange=USExchange.NYSE))
+    assert "market_calendar_exchange_mismatch" in {
+        issue.code for issue in report.blocking_reasons
+    }
