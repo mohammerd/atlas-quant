@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -63,7 +64,7 @@ def clock_factory():
     def clock() -> datetime:
         nonlocal tick
         tick += 1
-        return START + timedelta(seconds=tick)
+        return START + timedelta(days=10, seconds=tick)
 
     return clock
 
@@ -227,6 +228,30 @@ def test_non_equity_or_invalid_snapshot_is_rejected_and_fails_closed(tmp_path: P
     assert summary.status == "completed_with_errors"
     assert any(event["event_type"] == "poll_rejected" for event in events)
     assert not any(event["event_type"] == "forward_bar_confirmed" for event in events)
+
+
+def test_provider_series_identity_cannot_change_between_polls(tmp_path: Path) -> None:
+    baseline = make_bars(3)
+    changed_currency = [replace(bar, currency="EUR") for bar in make_bars(4)]
+    summary, _ = run_session(tmp_path, [baseline, changed_currency])
+
+    events = read_events(tmp_path / "session.jsonl")
+
+    assert summary.rejected_snapshots == 1
+    assert summary.forward_bars_confirmed == 0
+    assert any(event["event_type"] == "poll_rejected" for event in events)
+
+
+def test_future_dated_provider_bars_are_rejected(tmp_path: Path) -> None:
+    future_bars = [
+        replace(bar, timestamp=bar.timestamp + timedelta(days=30))
+        for bar in make_bars(3)
+    ]
+    summary, _ = run_session(tmp_path, [future_bars, future_bars])
+
+    assert summary.baseline_bar_count == 0
+    assert summary.rejected_snapshots == 2
+    assert summary.status == "no_baseline"
 
 
 def test_observation_log_detects_payload_tampering(tmp_path: Path) -> None:
