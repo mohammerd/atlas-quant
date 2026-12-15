@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from enum import StrEnum
 import re
 
 from atlas_quant.data.corporate_actions import (
@@ -35,6 +36,49 @@ def _normalize_utc(value: datetime, field_name: str) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field_name} must be timezone-aware")
     return value.astimezone(UTC)
+
+
+class USExchange(StrEnum):
+    NASDAQ = "XNAS"
+    NYSE = "XNYS"
+
+
+@dataclass(frozen=True, slots=True)
+class USListedCommonStockReference:
+    """Reference-master claim for an eligible Nasdaq/NYSE common stock.
+
+    A reference record is required because an equity asset class alone does
+    not distinguish common stock from ETFs, preferred shares or other products.
+    """
+
+    instrument_id: str
+    issuer_name: str
+    exchange: USExchange
+    currency: str
+    source: str
+    source_revision: str
+    retrieved_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.instrument_id, str) or not _US_INSTRUMENT_PATTERN.fullmatch(
+            self.instrument_id
+        ):
+            raise ValueError("instrument_id must use XNAS:TICKER or XNYS:TICKER identity")
+        if not isinstance(self.issuer_name, str) or not self.issuer_name.strip():
+            raise ValueError("issuer_name must not be empty")
+        if not isinstance(self.exchange, USExchange):
+            raise TypeError("exchange must be a USExchange")
+        if self.instrument_id.split(":", maxsplit=1)[0] != self.exchange.value:
+            raise ValueError("instrument exchange must match its qualified identifier")
+        if self.currency != "USD":
+            raise ValueError("US V1 common-stock reference currency must be USD")
+        for field_name in ("source", "source_revision"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must not be empty")
+        object.__setattr__(
+            self, "retrieved_at", _normalize_utc(self.retrieved_at, "retrieved_at")
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +153,7 @@ def evaluate_us_daily_equity_readiness(
     manifest: DatasetManifest | None,
     *,
     manifest_checksum_verified: bool,
+    instrument_reference: USListedCommonStockReference | None,
     rights_approval: DataRightsApproval | None,
     corporate_actions: EquityCorporateActionSnapshot | None,
     as_of: datetime,
@@ -250,6 +295,17 @@ def evaluate_us_daily_equity_readiness(
                     "manifest_source_mismatch",
                     "manifest source does not match market bars",
                 ))
+
+    if instrument_reference is None:
+        issues.append(DatasetReadinessIssue(
+            "instrument_reference_missing",
+            "a reference-master record identifying an eligible Nasdaq/NYSE common stock is required",
+        ))
+    elif instrument_id is not None and instrument_reference.instrument_id != instrument_id:
+        issues.append(DatasetReadinessIssue(
+            "instrument_reference_mismatch",
+            "instrument reference does not match the market bars",
+        ))
 
     if rights_approval is None:
         issues.append(DatasetReadinessIssue(
