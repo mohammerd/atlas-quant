@@ -11,6 +11,7 @@ type DatasetRecord = {
   id: string;
   file_name: string;
   relative_path: string;
+  dataset_format: "csv" | "parquet";
   file_size_bytes: number;
   sha256: string | null;
   instrument_ids: string[];
@@ -33,6 +34,11 @@ type DatasetRecord = {
   data_rights_status: string;
   corporate_action_coverage: string;
   manifest_adjustment_policy: string | null;
+  embedded_source_csv_sha256_claim: string | null;
+  embedded_source_manifest_status_claim: string | null;
+  embedded_source_manifest_sha256_claim: string | null;
+  embedded_source_provider_claim: string | null;
+  embedded_data_rights_status_claim: string | null;
 };
 
 type DatasetInventory = {
@@ -149,6 +155,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
       const searchable = [
         dataset.file_name,
         dataset.relative_path,
+        dataset.dataset_format,
         dataset.asset_class ?? "",
         ...dataset.instrument_ids,
         ...dataset.venues,
@@ -330,6 +337,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                         >
                           {dataset.file_name}
                         </button>
+                        <StatusChip tone="neutral">{dataset.dataset_format.toUpperCase()}</StatusChip>
                         <span className="inventory-path">{dataset.relative_path}</span>
                       </td>
                       <td>
@@ -373,11 +381,19 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                 <div><span>Adjustment policy</span><strong>{selectedDataset.adjustment_policies.join(", ") || "Unknown"}</strong></div>
                 <div><span>Corporate-action coverage</span><strong>{selectedDataset.corporate_action_coverage}</strong></div>
                 <div><span>Manifest adjustment label</span><strong>{selectedDataset.manifest_adjustment_policy ?? "Not verified"}</strong></div>
+                {selectedDataset.dataset_format === "parquet" ? (
+                  <>
+                    <div><span>Embedded provider claim</span><strong>{selectedDataset.embedded_source_provider_claim ?? "Not recorded"}</strong></div>
+                    <div><span>Embedded manifest status claim</span><strong>{selectedDataset.embedded_source_manifest_status_claim ?? "Not recorded"}</strong></div>
+                    <div><span>Embedded data-rights claim</span><strong>{selectedDataset.embedded_data_rights_status_claim ?? "Not recorded"}</strong></div>
+                    <div><span>Source CSV SHA-256 claim</span><code>{selectedDataset.embedded_source_csv_sha256_claim ?? "Not recorded"}</code></div>
+                  </>
+                ) : null}
               </div>
 
               <div className="dataset-rights-note">
                 <ShieldAlert size={15} />
-                Data rights status is a recorded metadata field, not a provider licence review or permission to redistribute the dataset.
+                Data rights status is a recorded metadata field, not a provider licence review or permission to redistribute the dataset. Parquet metadata claims are shown separately and are not independently authenticated.
               </div>
 
               {selectedDataset.validation_issues.length > 0 ? (
