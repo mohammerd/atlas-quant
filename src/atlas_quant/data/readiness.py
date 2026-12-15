@@ -53,6 +53,7 @@ class USListedCommonStockReference:
 
     instrument_id: str
     issuer_name: str
+    security_type: str
     exchange: USExchange
     currency: str
     source: str
@@ -66,6 +67,8 @@ class USListedCommonStockReference:
             raise ValueError("instrument_id must use XNAS:TICKER or XNYS:TICKER identity")
         if not isinstance(self.issuer_name, str) or not self.issuer_name.strip():
             raise ValueError("issuer_name must not be empty")
+        if self.security_type != "common_stock":
+            raise ValueError("US V1 supports common_stock securities only")
         if not isinstance(self.exchange, USExchange):
             raise TypeError("exchange must be a USExchange")
         if self.instrument_id.split(":", maxsplit=1)[0] != self.exchange.value:
