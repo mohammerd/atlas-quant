@@ -361,6 +361,24 @@ def run_forward_equity_observation(
             poll_state = "ok"
             try:
                 bars = _validated_equity_snapshot(fetch_bars())
+                snapshot_identity = (
+                    bars[0].instrument_id,
+                    bars[0].asset_class.value,
+                    bars[0].venue,
+                    bars[0].timeframe,
+                    bars[0].currency,
+                    bars[0].source,
+                    bars[0].adjustment,
+                )
+                if (
+                    baseline_identity is not None
+                    and snapshot_identity != baseline_identity
+                ):
+                    raise ValueError(
+                        "provider instrument, venue, currency, timeframe or adjustment changed between polls"
+                    )
+                if any(_utc(bar.timestamp, "bar.timestamp") > poll_at for bar in bars):
+                    raise ValueError("provider snapshot contains a future-dated daily bar")
             except KeyboardInterrupt:
                 raise
             except ValueError as exc:
@@ -389,24 +407,6 @@ def run_forward_equity_observation(
                     },
                 )
             else:
-                snapshot_identity = (
-                    bars[0].instrument_id,
-                    bars[0].asset_class.value,
-                    bars[0].venue,
-                    bars[0].timeframe,
-                    bars[0].currency,
-                    bars[0].source,
-                    bars[0].adjustment,
-                )
-                if (
-                    baseline_identity is not None
-                    and snapshot_identity != baseline_identity
-                ):
-                    raise ValueError(
-                        "provider instrument, venue, currency, timeframe or adjustment changed between polls"
-                    )
-                if any(_utc(bar.timestamp, "bar.timestamp") > poll_at for bar in bars):
-                    raise ValueError("provider snapshot contains a future-dated daily bar")
                 latest_timestamp = _utc(bars[-1].timestamp, "bar.timestamp")
                 snapshot_payloads = [bar_payload(bar) for bar in bars]
                 snapshot_hash = hashlib.sha256(
