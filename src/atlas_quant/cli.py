@@ -44,7 +44,10 @@ from atlas_quant.demo import run_demo
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.paper.ledger import PaperLedger
-from atlas_quant.paper.observation import run_forward_equity_observation
+from atlas_quant.paper.observation import (
+    run_forward_equity_observation,
+    verify_observation_log,
+)
 from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
@@ -250,6 +253,12 @@ def _build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--slow-window", type=int, default=50)
     observe.add_argument("--output-dir", default=".atlas/observations")
     observe.add_argument("--session-id", help="Optional unique identifier for the observation log")
+
+    verify_observation = research_commands.add_parser(
+        "verify-observation",
+        help="Verify the sequence and SHA-256 hash chain of a forward observation JSONL log",
+    )
+    verify_observation.add_argument("--input", required=True, help="Observation JSONL record")
 
     portfolio = research_commands.add_parser(
         "portfolio-backtest",
@@ -530,6 +539,23 @@ def _run_forward_equity_observation(args: argparse.Namespace) -> int:
     if not summary.hash_chain_verified:
         raise RuntimeError("forward observation log failed its hash-chain verification")
     return 0
+
+
+def _run_verify_observation(args: argparse.Namespace) -> int:
+    verification = verify_observation_log(args.input)
+    payload = {
+        "input": Path(args.input).name,
+        "valid": verification.valid,
+        "event_count": verification.event_count,
+        "last_event_hash": verification.last_event_hash,
+        "error": verification.error,
+        "notice": (
+            "A valid hash chain detects changes to the recorded event sequence. "
+            "It is local integrity evidence, not tamper-proof external storage."
+        ),
+    }
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0 if verification.valid else 2
 
 
 def _parse_optional_timestamp(value: str | None) -> datetime | None:
@@ -1065,6 +1091,8 @@ def main() -> int:
                 return _run_portfolio_research(args)
             if args.research_command == "observe-equity":
                 return _run_forward_equity_observation(args)
+            if args.research_command == "verify-observation":
+                return _run_verify_observation(args)
             return _run_paper_simulation(args)
         if args.data_command == "export-parquet":
             return _run_export_parquet(args)
