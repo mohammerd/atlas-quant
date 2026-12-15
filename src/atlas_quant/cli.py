@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import sys
+import uuid
 from collections.abc import Sequence
 from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import UTC, datetime
@@ -43,6 +44,7 @@ from atlas_quant.demo import run_demo
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.paper.ledger import PaperLedger
+from atlas_quant.paper.observation import run_forward_equity_observation
 from atlas_quant.paper.risk import RiskConfig
 from atlas_quant.paper.strategy_runner import PaperSimulationConfig, run_paper_strategy
 from atlas_quant.research.backtest import BacktestConfig, EquityPoint, run_backtest
@@ -224,6 +226,30 @@ def _build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--manual-halt-reason")
     paper.add_argument("--shariah-reviews", help="JSON file with exact-instrument adviser review records")
     paper.add_argument("--run-dir", default=".atlas/runs")
+
+    observe = research_commands.add_parser(
+        "observe-equity",
+        help="Observe forward daily equity bars and shadow strategy weights without creating orders",
+    )
+    observe.add_argument("--symbol", required=True, help="Equity ticker supported by Alpha Vantage")
+    observe.add_argument("--currency", required=True, help="Quote currency for the equity series")
+    observe.add_argument("--polls", type=int, default=3, help="Number of read-only provider snapshots (2-100)")
+    observe.add_argument(
+        "--interval-seconds",
+        type=int,
+        default=86400,
+        help="Delay between snapshots; minimum 300 seconds (daily data usually needs a day)",
+    )
+    observe.add_argument(
+        "--strategy",
+        choices=("moving-average", "buy-and-hold"),
+        default="moving-average",
+        help="Strategy evaluated in shadow mode only; no order or gate decision is created",
+    )
+    observe.add_argument("--fast-window", type=int, default=20)
+    observe.add_argument("--slow-window", type=int, default=50)
+    observe.add_argument("--output-dir", default=".atlas/observations")
+    observe.add_argument("--session-id", help="Optional unique identifier for the observation log")
 
     portfolio = research_commands.add_parser(
         "portfolio-backtest",
@@ -442,6 +468,67 @@ def _run_paper_simulation(args: argparse.Namespace) -> int:
         "audit_chain_verified": payload["audit_chain_verified"],
         "notice": payload["notice"],
     }, indent=2, allow_nan=False))
+    return 0
+
+
+def _run_forward_equity_observation(args: argparse.Namespace) -> int:
+    """Run a supervised, read-only equity data observation session."""
+    api_key = os.environ.get("ALPHAVANTAGE_API_KEY", "")
+    if not api_key.strip():
+        raise ValueError(
+            "ALPHAVANTAGE_API_KEY is required for observe-equity; the key is never written to the log"
+        )
+
+    if args.strategy == "moving-average":
+        strategy = MovingAverageTrend(
+            fast_window=args.fast_window,
+            slow_window=args.slow_window,
+        )
+    else:
+        strategy = BuyAndHold()
+
+    symbol_slug = "".join(
+        character.lower() if character.isalnum() else "-"
+        for character in args.symbol.strip()
+    ).strip("-")
+    session_id = args.session_id or (
+        f"equity-{symbol_slug}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    )
+    record_path = Path(args.output_dir) / f"{session_id}.jsonl"
+
+    def fetch_bars() -> Sequence[MarketBar]:
+        return fetch_alpha_vantage_equity_daily(
+            args.symbol,
+            currency=args.currency,
+            api_key=api_key,
+            outputsize="compact",
+        )
+
+    summary = run_forward_equity_observation(
+        fetch_bars,
+        strategy,
+        record_path=record_path,
+        session_id=session_id,
+        polls=args.polls,
+        poll_interval_seconds=args.interval_seconds,
+        provider="alpha_vantage_time_series_daily",
+    )
+    payload = summary.to_payload()
+    payload.update({
+        "instrument_id": args.symbol.strip().upper(),
+        "currency": args.currency.strip().upper(),
+        "strategy": strategy.name,
+        "provider_adjustment": "unadjusted",
+        "notice": (
+            "Read-only shadow observation only. Target weights are not orders or investment advice. "
+            "No Shariah or risk gate was evaluated, and no paper fill or live order was created. "
+            "Alpha Vantage daily equity data is unadjusted; data rights and corporate-action coverage "
+            "remain unverified."
+        ),
+    })
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    if not summary.hash_chain_verified:
+        raise RuntimeError("forward observation log failed its hash-chain verification")
     return 0
 
 
@@ -976,6 +1063,8 @@ def main() -> int:
                 return _run_walk_forward_lightgbm(args)
             if args.research_command == "portfolio-backtest":
                 return _run_portfolio_research(args)
+            if args.research_command == "observe-equity":
+                return _run_forward_equity_observation(args)
             return _run_paper_simulation(args)
         if args.data_command == "export-parquet":
             return _run_export_parquet(args)
