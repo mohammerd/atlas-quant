@@ -3,13 +3,13 @@
 **Engineering draft pending independent review by a qualified Shariah adviser. This is not a fatwa.**
 
 ## Purpose
-Commercial return is subordinate to Shariah constraints. Transaction authorization remains gated on review of the exact instrument, transaction type, ownership, settlement and execution path under an explicitly adopted methodology.
+Commercial return is subordinate to Atlas's versioned policy. Cash-funded crypto spot is enabled for paper trading by default without mandatory per-token adviser review; equities and any transaction scope configured for review remain gated on current, exact-instrument evidence. The software also enforces funding, ownership, possession and transaction-structure checks. This default is a project policy choice, not a fatwa.
 
 ## Governance
 - No AI model, developer, data provider or test may independently issue a Shariah ruling.
-- A qualified adviser must approve the screening methodology and review the product, contract, settlement, possession and fees.
+- A qualified adviser should approve equity screening methodology and review any product, contract, venue or transaction scope that Atlas places under an adviser-review requirement. Expansion beyond crypto spot requires separate qualified review before the policy is changed.
 - Each review identifies instrument, transaction scope, reviewer, methodology, decision reference, dates and expiry/review trigger.
-- Missing, stale, disputed, conditional, expired, unauthenticated or mismatched evidence is blocked.
+- For scopes that require review, missing, stale, disputed, conditional, expired, unauthenticated or mismatched evidence is blocked. Any review record supplied is validated against the exact instrument and spot scope.
 - Passing a software check is not proof that a transaction is halal.
 
 ## Excluded by default
