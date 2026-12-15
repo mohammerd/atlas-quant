@@ -5,6 +5,7 @@ import pytest
 
 from atlas_quant.compliance.policy import (
     ReviewStatus,
+    ShariahPolicy,
     ShariahReview,
     Side,
     TradeProposal,
@@ -24,14 +25,19 @@ from atlas_quant.paper.risk import MarketDataStatus, RiskContext, RiskEngine
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 
 
-def make_intent(*, asset_class=AssetClass.EQUITY, quantity="1"):
+def make_intent(
+    *,
+    asset_class=AssetClass.EQUITY,
+    quantity="1",
+    transaction_kind=TransactionKind.SPOT,
+):
     return OrderIntent(
         intent_id="intent-pretrade",
         proposal=TradeProposal(
             instrument_id="ABC",
             asset_class=asset_class,
             side=Side.BUY,
-            transaction_kind=TransactionKind.SPOT,
+            transaction_kind=transaction_kind,
             cash_funded=True,
         ),
         quantity=Decimal(quantity),
@@ -126,16 +132,46 @@ def test_risk_rejection_blocks_otherwise_approved_shariah_review():
     assert "max_instrument_allocation_exceeded" in decision.risk_decision.rejection_codes
 
 
-def test_disabled_crypto_is_blocked_by_shariah_gate_even_if_risk_passes():
+def test_crypto_spot_passes_default_pretrade_gate_without_token_review():
     decision = evaluate_pretrade(
         make_intent(asset_class=AssetClass.CRYPTO),
-        make_review(),
+        None,
         RiskEngine(),
         make_context(),
-        decision_id="pretrade-crypto-disabled",
+        decision_id="pretrade-crypto-spot",
     )
     assert decision.risk_decision.outcome is RiskOutcome.APPROVED
-    assert decision.compliance_decision.code == "asset_class_disabled"
+    assert decision.compliance_decision.policy_checks_passed is True
+    assert decision.allowed is True
+    assert "not a fatwa" in decision.compliance_decision.explanation
+
+
+def test_crypto_spot_review_can_be_required_by_configuration():
+    decision = evaluate_pretrade(
+        make_intent(asset_class=AssetClass.CRYPTO),
+        None,
+        RiskEngine(),
+        make_context(),
+        decision_id="pretrade-crypto-review-required",
+        shariah_policy=ShariahPolicy(require_crypto_spot_review=True),
+    )
+    assert decision.compliance_decision.code == "missing_shariah_review"
+    assert decision.allowed is False
+
+
+def test_crypto_futures_remain_blocked_even_when_spot_is_enabled():
+    decision = evaluate_pretrade(
+        make_intent(
+            asset_class=AssetClass.CRYPTO,
+            transaction_kind=TransactionKind.FUTURE,
+        ),
+        None,
+        RiskEngine(),
+        make_context(),
+        decision_id="pretrade-crypto-future",
+    )
+    assert decision.risk_decision.outcome is RiskOutcome.APPROVED
+    assert decision.compliance_decision.code == "prohibited_transaction_structure"
     assert decision.allowed is False
 
 
