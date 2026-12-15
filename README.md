@@ -5,6 +5,8 @@
 Atlas compares equity, FX and cryptocurrency market data while applying a fail-closed Shariah governance policy before a transaction can be considered.
 
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
+>
+> See [the V1 release checklist](docs/V1_RELEASE_CHECKLIST.md) for the supported operating boundary, reproducible commands, evidence and remaining operational sign-off gate.
 
 ## Phase 1, Research v0.4 and Data v0.5 scope
 
@@ -29,7 +31,7 @@ Requires Python 3.12+.
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev,data]"
+python -m pip install -e ".[dev,research,crypto,data]"
 pytest
 atlas demo
 atlas data validate --input examples/sample_bars.csv
@@ -217,7 +219,7 @@ For an existing local CSV, use `atlas data create-manifest`; omit `--retrieved-a
 ## Structure
 
 - src/atlas_quant/models.py — canonical market data types
-- src/atlas_quant/data/ — CSV, Binance and Alpha Vantage adapters, validation and reporting
+- src/atlas_quant/data/ — CSV/Parquet storage, DuckDB profiling, Binance/Alpha Vantage/CCXT adapters, validation, inventory and provenance
 - src/atlas_quant/compliance/ — default-deny Shariah policy prototype
 - src/atlas_quant/research/ — baseline strategies and leakage-aware backtester
 - docs/ — architecture, data contract, research protocol, dependency inventory and draft Shariah charter
