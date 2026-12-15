@@ -63,4 +63,4 @@ Establish whether a strategy contains a reproducible statistical edge after real
 - A high backtest return is not proof of future profitability. Out-of-sample and paper-trading evidence are required.
 
 ## Shariah boundary
-Backtesting market data does not make an instrument tradable or halal. FX and crypto transaction authorization remain disabled in Atlas's draft policy. Equity eligibility requires adviser-approved methodology and instrument-specific evidence. The backtest engine does not bypass or replace the separate Shariah governance gate.
+Backtesting market data does not make an instrument tradable or halal. FX transaction authorization remains disabled. Crypto spot is enabled in Atlas's policy (`allow_crypto=True`) but paper eligibility still requires current, approved review evidence for the exact instrument and spot scope, plus all financing, ownership and possession checks. Futures and other derivative structures remain excluded. Equity eligibility also requires adviser-approved methodology and instrument-specific evidence. The backtest engine does not bypass or replace the separate Shariah governance gate.
