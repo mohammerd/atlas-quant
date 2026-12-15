@@ -28,6 +28,14 @@ const sources = [
     tone: "neutral" as const
   },
   {
+    name: "CCXT public spot",
+    type: "Optional read-only market-data adapter",
+    description: "Fetches native public spot OHLCV from supported exchanges. No credentials or private account/order methods are used; crypto transaction authorization remains disabled by default.",
+    command: "python -m pip install -e ".[crypto]" && atlas data fetch-ccxt --exchange kraken --symbol BTC/USD --timeframe 1d --limit 100 --output datasets/raw/btcusd.csv",
+    status: "Optional dependency",
+    tone: "neutral" as const
+  },
+  {
     name: "Alpha Vantage",
     type: "Daily equity and FX data",
     description: "Daily equity and FX adapters. Requires an API key. Equity daily OHLCV is raw and unadjusted.",
