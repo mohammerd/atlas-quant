@@ -59,6 +59,7 @@ class ShariahPolicy:
     allow_equities: bool = True
     allow_fx: bool = False
     allow_crypto: bool = True
+    require_crypto_spot_review: bool = False
     allow_commodities: bool = False
     policy_version: str = "0.2.0"
 
@@ -108,28 +109,37 @@ def evaluate_trade(
     if not enabled:
         return block("asset_class_disabled", f"{proposal.asset_class.value} transactions are disabled.")
 
-    if review is None:
+    review_required = (
+        proposal.asset_class is not AssetClass.CRYPTO
+        or policy.require_crypto_spot_review
+    )
+    if review is None and review_required:
         return block("missing_shariah_review", "No qualified-adviser review record is attached.")
-    if review.instrument_id != proposal.instrument_id or review.transaction_scope != "spot":
-        return block("review_scope_mismatch", "The review does not cover this exact instrument and spot scope.")
-    if review.status is not ReviewStatus.APPROVED:
-        return block("review_not_approved", f"Review status is {review.status.value}; approval is required.")
-    if not all((review.reviewer.strip(), review.methodology.strip(), review.decision_reference.strip())):
-        return block("incomplete_review_evidence", "Reviewer, methodology and decision reference are required.")
-    if review.reviewed_at.tzinfo is None or review.expires_at.tzinfo is None:
-        return block("invalid_review_dates", "Review dates must be timezone-aware.")
-    if review.reviewed_at.astimezone(UTC) > now_utc:
-        return block("future_review_date", "The review cannot be dated in the future.")
-    if review.expires_at.astimezone(UTC) <= now_utc:
-        return block("expired_shariah_review", "The Shariah review has expired.")
+    if review is not None:
+        if review.instrument_id != proposal.instrument_id or review.transaction_scope != "spot":
+            return block("review_scope_mismatch", "The review does not cover this exact instrument and spot scope.")
+        if review.status is not ReviewStatus.APPROVED:
+            return block("review_not_approved", f"Review status is {review.status.value}; approval is required.")
+        if not all((review.reviewer.strip(), review.methodology.strip(), review.decision_reference.strip())):
+            return block("incomplete_review_evidence", "Reviewer, methodology and decision reference are required.")
+        if review.reviewed_at.tzinfo is None or review.expires_at.tzinfo is None:
+            return block("invalid_review_dates", "Review dates must be timezone-aware.")
+        if review.reviewed_at.astimezone(UTC) > now_utc:
+            return block("future_review_date", "The review cannot be dated in the future.")
+        if review.expires_at.astimezone(UTC) <= now_utc:
+            return block("expired_shariah_review", "The Shariah review has expired.")
 
     if proposal.asset_class is AssetClass.FX:
         if not proposal.fx_sarf_review_confirmed:
             return block("fx_sarf_conditions_unverified", "Explicit sarf review is required.")
         if not proposal.same_session_settlement or not proposal.possession_confirmed:
             return block("fx_settlement_not_verified", "FX settlement and possession must be verified.")
+    explanation = (
+        "Cash-funded crypto spot is enabled by Atlas policy; futures and derivatives remain excluded. "
+        "This software setting is not a fatwa or proof that a specific token is permissible."
+        if proposal.asset_class is AssetClass.CRYPTO
+        else "Configured policy checks passed only; this is not a fatwa or an instruction to trade."
+    )
     return ComplianceDecision(
-        True, "policy_checks_passed",
-        "Configured policy checks passed only; this is not a fatwa or an instruction to trade.",
-        policy.policy_version,
+        True, "policy_checks_passed", explanation, policy.policy_version,
     )
