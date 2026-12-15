@@ -30,14 +30,20 @@ def test_expired_review_is_blocked():
     old = replace(review(), expires_at=NOW - timedelta(seconds=1))
     assert evaluate_trade(proposal(), old, now=NOW).code == "expired_shariah_review"
 
-def test_crypto_spot_is_enabled_by_default_but_requires_exact_review():
+def test_crypto_spot_is_enabled_by_default_without_mandatory_review():
     item = proposal(asset_class=AssetClass.CRYPTO)
     assert ShariahPolicy().allow_crypto is True
-    assert evaluate_trade(item, None, now=NOW).code == "missing_shariah_review"
-
-    decision = evaluate_trade(item, review(), now=NOW)
+    decision = evaluate_trade(item, None, now=NOW)
     assert decision.policy_checks_passed
+    assert "not a fatwa" in decision.explanation
     assert decision.policy_version == "0.2.0"
+
+    strict = ShariahPolicy(require_crypto_spot_review=True)
+    assert evaluate_trade(item, None, strict, now=NOW).code == "missing_shariah_review"
+    assert evaluate_trade(item, review(), strict, now=NOW).policy_checks_passed
+    assert evaluate_trade(
+        item, None, ShariahPolicy(allow_crypto=False), now=NOW
+    ).code == "asset_class_disabled"
 
 
 def test_crypto_futures_remain_blocked():
