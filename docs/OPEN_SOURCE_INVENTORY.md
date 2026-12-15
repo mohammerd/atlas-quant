@@ -28,7 +28,7 @@ Polars remains declared in the `data` extra but is not yet used by the core work
 |---|---|---|---|
 | Polars | Typed, lazy DataFrame transforms | MIT | Deferred; benchmark against the existing Python/Arrow path before adoption |
 
-The transactional paper ledger remains separate from analytical Parquet files. SQLite from the Python standard library is sufficient for the first local V1 ledger. The current research and paper-simulation commands still read canonical CSV input; Parquet conversion and profiling do not yet change their execution path.
+The transactional paper ledger remains separate from analytical Parquet files. SQLite from the Python standard library is the local V1 ledger. The research backtest, LightGBM, walk-forward, multi-asset portfolio-backtest and gated paper-simulation commands accept canonical CSV or Atlas Parquet input. The dataset inventory also scans both formats. CSV sidecars are checksum-verified; Parquet embedded source-manifest fields remain unauthenticated claims and do not grant data rights.
 
 ## Evaluated engines, frameworks and research libraries
 
