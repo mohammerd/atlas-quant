@@ -16,8 +16,8 @@ const policyRows = [
   },
   {
     name: "Crypto spot transaction authorization",
-    detail: "Spot-only policy enabled. Each exact instrument still requires a current qualified-adviser review; futures, perpetuals and other derivatives remain blocked.",
-    status: "Spot only · review required",
+    detail: "Cash-funded spot-only policy enabled. Per-instrument review is optional by default and can be required by configuration; futures, perpetuals and other derivatives remain blocked.",
+    status: "Spot only · cash funded",
     tone: "warning" as const
   },
   {
