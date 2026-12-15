@@ -122,7 +122,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_manifest.add_argument("--input", required=True)
 
     inventory = commands.add_parser(
-        "inventory", help="Build a metadata-only inventory of local canonical CSV datasets"
+        "inventory", help="Build a metadata-only inventory of local canonical CSV and Atlas Parquet datasets"
     )
     inventory.add_argument("--root", default="datasets", help="Directory to scan recursively")
     inventory.add_argument(

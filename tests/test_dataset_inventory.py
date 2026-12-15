@@ -8,6 +8,7 @@ from atlas_quant.cli import main
 from atlas_quant.data.csv_provider import write_bars
 from atlas_quant.data.dataset_manifest import create_dataset_manifest
 from atlas_quant.data.inventory import build_dataset_inventory, write_dataset_inventory
+from atlas_quant.data.parquet_store import write_bars_parquet
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 
 
@@ -170,5 +171,54 @@ def test_inventory_isolates_short_csv_rows_and_continues_scan(tmp_path):
 
     assert records["malformed.csv"]["validation_status"] == "unreadable"
     assert records["malformed.csv"]["validation_issues"][0]["code"] == "csv_unreadable"
+    assert records["valid.csv"]["validation_status"] == "valid"
+    assert inventory["dataset_count"] == 2
+
+
+def test_inventory_includes_parquet_and_keeps_embedded_provenance_as_claims(tmp_path):
+    root = tmp_path / "datasets"
+    root.mkdir()
+    path = root / "processed" / "bars.parquet"
+    path.parent.mkdir()
+    metadata = {
+        "source_csv_sha256": "a" * 64,
+        "source_manifest_status": "verified",
+        "source_manifest_sha256": "b" * 64,
+        "source_provider": "claimed_provider",
+        "source_data_rights_status": "verified",
+    }
+    write_bars_parquet(path, _bars("PARQUET-EQUITY"), metadata=metadata)
+
+    inventory = build_dataset_inventory(root)
+    assert inventory["dataset_count"] == 1
+    record = inventory["datasets"][0]
+
+    assert record["dataset_format"] == "parquet"
+    assert record["instrument_ids"] == ["PARQUET-EQUITY"]
+    assert record["validation_status"] == "valid"
+    assert record["manifest_status"] == "missing"
+    assert record["data_rights_status"] == "unverified"
+    assert record["embedded_source_csv_sha256_claim"] == "a" * 64
+    assert record["embedded_source_manifest_status_claim"] == "verified"
+    assert record["embedded_source_manifest_sha256_claim"] == "b" * 64
+    assert record["embedded_source_provider_claim"] == "claimed_provider"
+    assert record["embedded_data_rights_status_claim"] == "verified"
+    assert inventory["summary"]["manifest_missing"] == 1
+    assert inventory["summary"]["data_rights_unverified"] == 1
+
+
+def test_inventory_reports_invalid_parquet_without_stopping_scan(tmp_path):
+    root = tmp_path / "datasets"
+    root.mkdir()
+    invalid_path = root / "invalid.parquet"
+    invalid_path.write_bytes(b"not a parquet file")
+    write_bars(root / "valid.csv", _bars("VALID-EQUITY"))
+
+    inventory = build_dataset_inventory(root)
+    records = {item["file_name"]: item for item in inventory["datasets"]}
+
+    assert records["invalid.parquet"]["dataset_format"] == "parquet"
+    assert records["invalid.parquet"]["validation_status"] == "unreadable"
+    assert records["invalid.parquet"]["validation_issues"][0]["code"] == "parquet_unreadable"
     assert records["valid.csv"]["validation_status"] == "valid"
     assert inventory["dataset_count"] == 2

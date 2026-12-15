@@ -12,6 +12,14 @@ const sources = [
     tone: "neutral" as const
   },
   {
+    name: "Atlas Parquet",
+    type: "Local analytical dataset format",
+    description: "Versioned PyArrow snapshots preserve exact decimal OHLCV values and UTC timestamps; DuckDB can profile coverage locally.",
+    command: "atlas data validate-parquet --input datasets/processed/your-data.parquet",
+    status: "CLI available",
+    tone: "neutral" as const
+  },
+  {
     name: "Binance public spot",
     type: "Read-only public market data",
     description: "Fetches public spot klines only. Account, order, margin, futures and withdrawal endpoints are not used.",
@@ -93,7 +101,7 @@ export default function DatasetsPage() {
             </div>
           </Panel>
 
-          <Panel title="Inventory refresh" subtitle="Regenerate after adding, replacing or removing a CSV file.">
+          <Panel title="Inventory refresh" subtitle="Regenerate after adding, replacing or removing a CSV or Parquet dataset.">
             <p className="dataset-refresh-copy">
               The dashboard reads a metadata-only JSON report created by the Python package. The API is disabled outside local development.
             </p>
