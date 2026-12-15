@@ -7,6 +7,8 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 > Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
 >
 > See [the V1 release checklist](docs/V1_RELEASE_CHECKLIST.md) for the supported operating boundary, reproducible commands, evidence and remaining operational sign-off gate.
+>
+> Before adding remote APIs or multi-user persistence, follow the [pre-backend exit criteria](docs/PRE_BACKEND_EXIT_CRITERIA.md) for provider licensing, corporate-action accounting and real-data validation.
 
 ## Phase 1, Research v0.4 and Data v0.5 scope
 
