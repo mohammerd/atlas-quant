@@ -74,6 +74,7 @@ def _instrument_reference(*, instrument_id="XNAS:AAPL"):
     return USListedCommonStockReference(
         instrument_id=instrument_id,
         issuer_name="Apple Inc.",
+        security_type="common_stock",
         exchange=USExchange.NASDAQ,
         currency="USD",
         source="fixture-reference-master",
@@ -246,6 +247,7 @@ def test_instrument_reference_is_required_and_must_match_exchange_identity():
         USListedCommonStockReference(
             instrument_id="XNAS:AAPL",
             issuer_name="Apple Inc.",
+            security_type="common_stock",
             exchange=USExchange.NYSE,
             currency="USD",
             source="fixture-reference-master",
@@ -266,19 +268,12 @@ def test_instrument_reference_is_required_and_must_match_exchange_identity():
     }
 
 
-def test_non_common_stock_reference_cannot_be_constructed_as_us_common_stock():
-    with pytest.raises(ValueError, match="instrument_id"):
+def test_non_common_stock_reference_is_rejected():
+    with pytest.raises(ValueError, match="common_stock"):
         USListedCommonStockReference(
             instrument_id="XNAS:SPY",
             issuer_name="SPDR S&P 500 ETF Trust",
-            exchange=USExchange.NASDAQ,
-            currency="USD",
-            source="fixture-reference-master",
-            source_revision="v1",
-            retrieved_at=AS_OF,
-        ) if False else USListedCommonStockReference(
-            instrument_id="XNAS:SPY ETF",
-            issuer_name="SPDR S&P 500 ETF Trust",
+            security_type="etf",
             exchange=USExchange.NASDAQ,
             currency="USD",
             source="fixture-reference-master",
