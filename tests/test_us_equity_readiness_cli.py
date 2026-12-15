@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from atlas_quant.cli import main
@@ -9,14 +9,14 @@ from atlas_quant.data.readiness_evidence import US_EQUITY_READINESS_EVIDENCE_SCH
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 
 
-def _bars():
+def _bars(bar_dates=(date(2025, 1, 2), date(2025, 1, 3))):
     values = []
-    for day, close in ((2, Decimal("100")), (3, Decimal("101"))):
+    for bar_date, close in zip(bar_dates, (Decimal("100"), Decimal("101")), strict=True):
         values.append(MarketBar(
             instrument_id="XNAS:AAPL",
             asset_class=AssetClass.EQUITY,
             venue="test_daily_feed",
-            timestamp=datetime(2025, 1, day, tzinfo=UTC),
+            timestamp=datetime(bar_date.year, bar_date.month, bar_date.day, tzinfo=UTC),
             timeframe="1d",
             open=close,
             high=close + Decimal("1"),
@@ -79,9 +79,9 @@ def _evidence(dataset_sha256, *, session_dates=None):
     }
 
 
-def _prepare_dataset(tmp_path):
+def _prepare_dataset(tmp_path, *, bar_dates=None):
     input_path = tmp_path / "aapl.csv"
-    bars = _bars()
+    bars = _bars() if bar_dates is None else _bars(bar_dates)
     write_bars(input_path, bars)
     manifest = create_dataset_manifest(
         input_path,
@@ -122,10 +122,16 @@ def test_check_us_equity_readiness_cli_passes_verified_dataset(tmp_path, monkeyp
 def test_check_us_equity_readiness_cli_blocks_missing_market_session(
     tmp_path, monkeypatch, capsys
 ):
-    input_path, manifest = _prepare_dataset(tmp_path)
+    input_path, manifest = _prepare_dataset(
+        tmp_path,
+        bar_dates=(date(2025, 1, 2), date(2025, 1, 6)),
+    )
     evidence_path = _write_evidence(
         tmp_path,
-        _evidence(manifest.sha256, session_dates=["2025-01-02"]),
+        _evidence(
+            manifest.sha256,
+            session_dates=["2025-01-02", "2025-01-03", "2025-01-06"],
+        ),
     )
     monkeypatch.setattr("sys.argv", [
         "atlas", "data", "check-us-equity-readiness",
