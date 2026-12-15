@@ -52,7 +52,7 @@ The existing policy is retained without loosening its default-deny rules:
 - Reviewer, methodology and decision reference must be present.
 - Review dates must be timezone-aware, not future-dated, and not expired at evaluation time.
 - Disabled asset classes, prohibited structures, leverage/borrowing, short selling, interest/swap charges and unmet ownership/possession conditions remain blocked.
-- FX and crypto remain disabled under the default policy.
+- FX remains disabled under the default policy. Crypto spot is enabled by default, but only an exact-instrument `spot` proposal with current, complete, approved review evidence can pass. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded.
 
 A software pass records only that the configured checks passed. It is not a fatwa, investment advice, or proof that a product or venue is religiously permissible. Tests use explicitly marked fixtures and do not constitute real adviser approval.
 
