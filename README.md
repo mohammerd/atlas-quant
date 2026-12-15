@@ -24,7 +24,7 @@ Atlas compares equity, FX and cryptocurrency market data while applying a fail-c
 - Provide a long-only/cash baseline backtester with a one-bar execution delay.
 - Add a separate fixed-weight, long-only multi-asset portfolio benchmark with exact shared-timestamp alignment and explicit cash residuals.
 - Charge configurable fees and slippage; compare a moving-average trend baseline with buy-and-hold.
-- Keep crypto and FX disabled for transaction authorization by default.
+- Enable crypto spot under the exact-instrument review and cash/ownership gates; keep FX disabled and keep futures, forwards, options, perpetuals, CFDs, spread betting and short selling excluded.
 - No live execution, broker credentials or LLM/foundation-model fine-tuning in this milestone.
 
 ## Quick start
@@ -93,7 +93,7 @@ The command fails closed on missing or mismatched manifest provenance, instrumen
 
 The Binance and CCXT adapters are generic public spot-data adapters, not a fixed coin list. They can fetch BTC, ETH and other pairs when the selected exchange lists the pair and supports the required native OHLCV timeframe. For example, Binance symbols include `BTCUSDT` and `ETHUSDT`; CCXT unified symbols include `BTC/USDT` and `ETH/USDT` when listed.
 
-These records use the `crypto` asset class and remain separate from US equities. Atlas has no curated or Shariah-screened crypto universe, and crypto transaction authorization remains disabled by default. Data availability is not permission to trade.
+These records use the `crypto` asset class and remain separate from US equities. Crypto spot is enabled by default in `ShariahPolicy` (`allow_crypto=True`), but Atlas has no curated or screened crypto universe. Paper trades still require current, approved review evidence for the exact instrument and `spot` scope, cash funding without borrowing or leverage, no interest/swap charge, and ownership/possession evidence before selling. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain blocked. Data availability is not permission to trade.
 
 ## Run the predictive research experiment
 
@@ -159,7 +159,7 @@ To provide current exact-instrument review evidence, pass a JSON file keyed by t
 }
 ```
 
-The example values are placeholders, not approval evidence. Only genuine, current, qualified-adviser review records should be used. The command requires a new account ID for every replay; it writes the SQLite ledger under `.atlas/paper-ledger.sqlite3` and an immutable experiment result under `.atlas/runs`. Override those locations with `--ledger` and `--run-dir`. FX and crypto remain blocked by the default policy. Paper fills are simulated at the next bar close and include configured fees and slippage; they are not broker fills or a profitability claim.
+The example values are placeholders, not approval evidence. Only genuine, current, qualified-adviser review records should be used. The command requires a new account ID for every replay; it writes the SQLite ledger under `.atlas/paper-ledger.sqlite3` and an immutable experiment result under `.atlas/runs`. Override those locations with `--ledger` and `--run-dir`. FX remains blocked by the default policy. Crypto spot is enabled subject to the exact-instrument spot-review and transaction gates described above. Paper fills are simulated at the next bar close and include configured fees and slippage; they are not broker fills or a profitability claim.
 
 The local development dashboard exposes saved simulation records at the Paper portfolio workspace. It is read-only and remains disabled outside local development mode.
 
