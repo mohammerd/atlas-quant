@@ -37,6 +37,20 @@ def test_binance_public_adapter_maps_spot_kline():
     assert bars[0].volume_type is VolumeType.TRADED
 
 
+def test_binance_public_adapter_supports_eth_spot_pair():
+    payload = [[1767571200000, "3000", "3100", "2900", "3050", "100"]]
+    with patch(
+        "atlas_quant.data.binance_public.urlopen",
+        return_value=FakeResponse(json.dumps(payload)),
+    ):
+        bars = fetch_binance_spot_bars("ETHUSDT", quote_asset="USDT", limit=1)
+
+    assert bars[0].instrument_id == "ETH/USDT"
+    assert bars[0].asset_class is AssetClass.CRYPTO
+    assert bars[0].volume_unit == "ETH"
+    assert bars[0].currency == "USDT"
+
+
 def test_alpha_vantage_equity_adapter_maps_daily_csv():
     data = "timestamp,open,high,low,close,volume\n2026-01-05,100,104,99,103,1200\n"
     with patch(

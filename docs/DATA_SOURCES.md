@@ -6,6 +6,7 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Adapter: src/atlas_quant/data/binance_public.py
 - Endpoint: https://data-api.binance.vision/api/v3/klines
 - Public spot candles only; no account, user-data, order, margin, futures or withdrawal endpoint.
+- The symbol is generic, not hard-coded to BTC; pairs such as `BTCUSDT` and `ETHUSDT` can be requested when they are listed on Binance spot and available from the public endpoint.
 - Volume is base-asset traded volume. Prices and volume are venue-specific, not consolidated.
 - References: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md and https://github.com/binance/binance-public-data
 
@@ -14,7 +15,9 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Optional dependency: install with `python -m pip install -e ".[crypto]"`.
 - Uses public market metadata and native OHLCV methods only; no API key, account, order, margin, futures or withdrawal methods are accepted or called.
 - Requires the selected market to be identified as spot and rejects emulated candles.
-- Crypto data remains research-only under the default Atlas transaction policy; availability does not mean that a token or transaction is permissible.
+- The pair is generic, not hard-coded to BTC; pairs such as `BTC/USD` and `ETH/USD` can be requested when the selected CCXT exchange lists them as spot markets with native OHLCV support.
+- These adapters create `AssetClass.CRYPTO` records; crypto is not treated as US equity. There is no curated or screened crypto universe yet.
+- Crypto transaction authorization remains disabled by default (`allow_crypto=False`). Price availability does not mean a token or a transaction is permissible; each asset and transaction structure requires its own qualified review before any policy change.
 - Review the exact exchange's data terms, quotas, market availability and redistribution rights before use.
 - Reference: https://github.com/ccxt/ccxt
 

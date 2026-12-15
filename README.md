@@ -77,6 +77,24 @@ Atlas includes a foreground, read-only daily equity observer. It records a basel
 
 See [docs/FORWARD_PAPER_OBSERVATION.md](docs/FORWARD_PAPER_OBSERVATION.md) for setup, command options and evidence limitations.
 
+## US equity dataset readiness
+
+Before admitting a Nasdaq or NYSE common-stock dataset to internal research, validate its data, manifest and external evidence bundle:
+
+```bash
+atlas data check-us-equity-readiness \
+  --input datasets/aapl.csv \
+  --evidence datasets/aapl-readiness.json
+```
+
+The command fails closed on missing or mismatched manifest provenance, instrument reference, data rights, exchange sessions or corporate actions. It requires a real evidence bundle; it does not create approvals or establish Shariah compliance. See [US equity dataset readiness](docs/US_EQUITY_DATA_READINESS.md).
+
+## Cryptocurrency spot data
+
+The Binance and CCXT adapters are generic public spot-data adapters, not a fixed coin list. They can fetch BTC, ETH and other pairs when the selected exchange lists the pair and supports the required native OHLCV timeframe. For example, Binance symbols include `BTCUSDT` and `ETHUSDT`; CCXT unified symbols include `BTC/USDT` and `ETH/USDT` when listed.
+
+These records use the `crypto` asset class and remain separate from US equities. Atlas has no curated or Shariah-screened crypto universe, and crypto transaction authorization remains disabled by default. Data availability is not permission to trade.
+
 ## Run the predictive research experiment
 
 Install the optional LightGBM research dependency:
