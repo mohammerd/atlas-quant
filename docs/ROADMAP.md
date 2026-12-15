@@ -1,7 +1,7 @@
 # Atlas V1 — seven-day build and test plan
 
 **Planning window:** Monday 14 December to Sunday 20 December 2026  
-**Repository baseline:** `main` after merged PR #31 (15 December 2026)  
+**Repository baseline:** `main` after merged PR #34 (15 December 2026)  
 **Release target:** local-first V1 research and paper-trading demo  
 **Operating boundary:** no real-money orders, broker credentials, exchange private APIs, custody, withdrawals, leverage or unattended live execution.
 
@@ -24,7 +24,10 @@ The following work is already merged on `main`:
 - A deterministic single-instrument paper strategy replay, SQLite ledger, independent pre-trade Shariah/risk gates and per-account hash-chained audit events.
 - Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
 - A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
-- Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. Both workflows passed on the post-PR-29 main commit.
+- US equities V1 selected as daily USD common stocks primarily listed on Nasdaq and NYSE; no data provider is approved yet.
+- Typed stock-split, cash-dividend and unsupported corporate-action events, plus fail-closed US equity dataset-readiness checks for exact instrument identity, manifest provenance, data rights, market-calendar coverage and corporate-action history.
+- Read-only Binance and CCXT spot adapters already accept generic listed symbols/pairs (for example BTC and ETH spot pairs). They are separate `crypto` data, not equities; no curated or Shariah-screened crypto universe exists, and crypto transaction authorization remains disabled by default.
+- Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. The latest PR #34 post-merge Python CI passed with 298 tests and Ruff lint.
 
 Known V1 boundaries that must remain explicit:
 
