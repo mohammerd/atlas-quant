@@ -22,14 +22,15 @@ AS_OF = datetime(2026, 12, 15, 12, tzinfo=UTC)
 DATASET_SHA = "a" * 64
 
 
-def _bars(*, instrument_id="XNAS:AAPL", currency="USD", adjustment="unadjusted"):
+def _bars(*, instrument_id="XNAS:AAPL", currency="USD", adjustment="unadjusted",
+          bar_dates=(date(2025, 1, 2), date(2025, 1, 3))):
     result = []
-    for day, price in ((2, Decimal("100")), (3, Decimal("101"))):
+    for bar_date, price in zip(bar_dates, (Decimal("100"), Decimal("101")), strict=True):
         result.append(MarketBar(
             instrument_id=instrument_id,
             asset_class=AssetClass.EQUITY,
             venue="tiingo_eod",
-            timestamp=datetime(2025, 1, day, tzinfo=UTC),
+            timestamp=datetime(bar_date.year, bar_date.month, bar_date.day, tzinfo=UTC),
             timeframe="1d",
             open=price,
             high=price + Decimal("1"),
@@ -93,6 +94,7 @@ def _calendar(*, exchange=USExchange.NASDAQ, session_dates=None):
             session_dates if session_dates is not None else (
                 date(2025, 1, 2),
                 date(2025, 1, 3),
+                date(2025, 1, 6),
             )
         ),
         source="fixture-exchange-calendar",
@@ -237,7 +239,7 @@ def test_unknown_or_partial_action_coverage_blocks_readiness():
 
 
 def test_action_history_must_cover_entire_market_bar_history():
-    report = _evaluate(actions=_actions(coverage_start=date(2025, 1, 2)))
+    report = _evaluate(actions=_actions(coverage_start=date(2025, 1, 3)))
     assert "corporate_action_history_starts_too_late" in {
         issue.code for issue in report.blocking_reasons
     }
@@ -318,7 +320,7 @@ def test_missing_exchange_calendar_blocks_readiness():
     report = evaluate_us_daily_equity_readiness(
         _bars(),
         _manifest(),
-        manifest_checksum_verified=True,
+        verified_manifest_sha256=DATASET_SHA,
         instrument_reference=_instrument_reference(),
         calendar_coverage=None,
         rights_approval=_rights(),
@@ -331,7 +333,8 @@ def test_missing_exchange_calendar_blocks_readiness():
 
 
 def test_missing_expected_exchange_session_blocks_readiness():
-    report = _evaluate(calendar=_calendar(session_dates=(date(2025, 1, 2),)))
+    bars = _bars(bar_dates=(date(2025, 1, 2), date(2025, 1, 6)))
+    report = _evaluate(bars=bars)
     assert "market_data_sessions_missing" in {
         issue.code for issue in report.blocking_reasons
     }
