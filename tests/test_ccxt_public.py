@@ -12,6 +12,7 @@ CANDLES = [[1797033600000, "90000", "92000", "89000", "91000", "12.5"]]
 
 def _fake_ccxt_module(
     *,
+    symbol="BTC/USD",
     market=None,
     fetch_support=True,
     candles=None,
@@ -24,11 +25,12 @@ def _fake_ccxt_module(
             state["config"] = config
             self.has = {"fetchOHLCV": fetch_support}
             self.timeframes = {"1d": "1d", "1h": "1h"}
+            base, quote = symbol.split("/", maxsplit=1)
             self.markets = {
-                "BTC/USD": market if market is not None else {
-                    "symbol": "BTC/USD",
-                    "base": "BTC",
-                    "quote": "USD",
+                symbol: market if market is not None else {
+                    "symbol": symbol,
+                    "base": base,
+                    "quote": quote,
                     "spot": True,
                 }
             }
@@ -66,6 +68,17 @@ def test_ccxt_spot_adapter_maps_public_ohlcv_and_uses_no_credentials():
     assert state["request"] == ("BTC/USD", "1d", None, 1)
     assert state["markets_loaded"] is True
     assert state["closed"] is True
+
+
+def test_ccxt_adapter_supports_eth_as_a_generic_spot_pair():
+    module = _fake_ccxt_module(symbol="ETH/USD")
+    with patch("atlas_quant.data.ccxt_public.importlib.import_module", return_value=module):
+        bars = fetch_ccxt_spot_bars("kraken", "ETH/USD", limit=1)
+
+    assert bars[0].instrument_id == "ETH/USD"
+    assert bars[0].asset_class is AssetClass.CRYPTO
+    assert bars[0].volume_unit == "ETH"
+    assert bars[0].currency == "USD"
 
 
 def test_ccxt_adapter_rejects_unknown_exchange():
