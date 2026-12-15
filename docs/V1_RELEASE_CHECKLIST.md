@@ -58,7 +58,7 @@ atlas data create-manifest \
 
 Omit `--retrieved-at` when the actual retrieval time is unknown. A manifest checksum proves only that the current bytes match the sidecar; it does not prove the provider is authentic, that the data is complete, or that you have redistribution rights.
 
-The existing Alpha Vantage equity adapter fetches raw, unadjusted daily OHLCV. Do not use it for return or performance conclusions across splits and distributions without a separately sourced and documented adjustment process. Public crypto adapters are not eligible for Shariah-gated paper transactions under the default policy.
+The existing Alpha Vantage equity adapter fetches raw, unadjusted daily OHLCV. Do not use it for return or performance conclusions across splits and distributions without a separately sourced and documented adjustment process. Crypto spot datasets are eligible for Shariah-gated paper simulation under `allow_crypto=True` only when a current, complete, approved review record covers the exact instrument and `spot` scope and all cash-funding, leverage, interest, ownership and possession checks pass. Derivative structures remain excluded.
 
 Optional Parquet conversion and validation:
 
@@ -120,7 +120,7 @@ atlas research paper-simulate \
 
 Each historical replay requires a fresh account identifier. The default local ledger is `.atlas/paper-ledger.sqlite3`; immutable run records are written under `.atlas/runs`. Inspect the run's gate decisions and `audit_chain_verified` value. All fills are simulated at the next bar close and are not broker fills.
 
-FX and crypto transaction authorization remain disabled by default. Never turn them on by editing a test fixture or inventing a review record. A software pass is not a fatwa or proof of permissibility.
+FX transaction authorization remains disabled by default. Crypto spot is enabled in the software policy but is not blanket approval: a genuine, current, qualified-adviser review for the exact instrument and spot scope is still required. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded. Never invent review evidence. A software pass is not a fatwa or proof of permissibility.
 
 ## 5. Capture supervised forward equity observations
 
@@ -164,7 +164,7 @@ Open `http://localhost:3000` on the same machine. Review:
 - **Datasets:** CSV/Parquet inventory, schema/data validation, checksum and rights status.
 - **Experiments:** saved research runs, configurations and diagnostic evidence.
 - **Paper portfolio:** cash/positions, simulated fills, pre-trade decisions and per-run audit-chain verification.
-- **Compliance:** default-deny policy and disabled asset classes.
+- **Compliance:** crypto spot review gate, FX disabled status, derivative exclusions and other policy controls.
 - **Audit:** what the local per-run hash chain verifies and what a future workspace-wide event service must provide.
 
 Do not publish local datasets, review evidence, ledger files or experiment records without confirming the relevant data/privacy rights.
