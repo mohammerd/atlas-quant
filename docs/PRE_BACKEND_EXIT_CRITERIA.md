@@ -2,7 +2,7 @@
 
 **Status:** planning decision for the next engineering milestone  
 **Reviewed:** 15 December 2026  
-**Baseline:** \`main\` at \`aa708c0253becba3ce46d68d19388684286f85a6\`
+**Baseline:** `main` at `aa708c0253becba3ce46d68d19388684286f85a6`
 
 ## Decision
 
@@ -14,7 +14,7 @@ The next milestone is therefore **equity data qualification and corporate-action
 
 - Canonical Decimal OHLCV bars and CSV/Parquet import, validation and provenance checks.
 - Read-only public data adapters for Alpha Vantage, Binance spot and optional CCXT spot.
-- An Alpha Vantage daily equity adapter, but its OHLCV is explicitly marked \`unadjusted\`.
+- An Alpha Vantage daily equity adapter, but its OHLCV is explicitly marked `unadjusted`.
 - A dataset manifest and a research-promotion evidence gate with separate manifest, data-rights and corporate-action review booleans.
 - A historical one-instrument paper runner, SQLite ledger, Shariah/risk pre-trade gates and audit-chain verification.
 - A foreground Alpha Vantage daily-equity observer that records a baseline, provisional/confirmed bars and shadow strategy weights. It does not touch the paper ledger or evaluate the Shariah/risk gates.
@@ -49,7 +49,7 @@ The lowest published price is not necessarily the correct product. The EOD price
 
 ### Candidate B — EOD Historical Data (EODHD)
 
-EODHD lists the Nigerian Stock Exchange using the \`XNSA\` exchange code. Its published personal EOD All-World plan is $19.99 monthly or $199 annually; the free tier lists 20 calls per day and one year of EOD, splits and dividends. These are personal-use plans.
+EODHD lists the Nigerian Stock Exchange using the `XNSA` exchange code. Its published personal EOD All-World plan is $19.99 monthly or $199 annually; the free tier lists 20 calls per day and one year of EOD, splits and dividends. These are personal-use plans.
 
 Its corporate pricing page lists an internal-use commercial plan at $499 monthly ($4,990 annually) and an enterprise plan at $2,499 monthly ($24,990 annually). The internal-use plan explicitly does not permit sharing data outside the company. A data services agreement is shown as included with the enterprise plan. Atlas must obtain written confirmation of the exact permitted rights before using EODHD data in a product or sharing it with external users.
 
