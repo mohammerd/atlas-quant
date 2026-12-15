@@ -17,7 +17,7 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Requires the selected market to be identified as spot and rejects emulated candles.
 - The pair is generic, not hard-coded to BTC; pairs such as `BTC/USD` and `ETH/USD` can be requested when the selected CCXT exchange lists them as spot markets with native OHLCV support.
 - These adapters create `AssetClass.CRYPTO` records; crypto is not treated as US equity. There is no curated or screened crypto universe yet.
-- Crypto spot authorization is enabled in Atlas's default policy (`allow_crypto=True`). This is not blanket approval of every token or venue: the paper-trading gate still requires a current, complete, qualified-adviser review for the exact instrument and `spot` scope.
+- Crypto spot authorization is enabled in Atlas's default policy (`allow_crypto=True`) for cash-funded paper trading. A per-instrument adviser review is optional by default and can be required with `require_crypto_spot_review=True`. This is not a blanket religious ruling about every token or venue; no curated/screened crypto universe exists yet.
 - Futures, forwards, options, perpetuals, CFDs, spread betting, short selling and other derivative or financing structures remain excluded by the transaction policy. Expanding beyond spot requires a separate qualified review and an explicit policy/code change.
 - Review the exact exchange's data terms, quotas, market availability and redistribution rights before use.
 - Reference: https://github.com/ccxt/ccxt
