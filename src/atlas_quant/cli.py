@@ -574,7 +574,9 @@ def _run_verify_observation(args: argparse.Namespace) -> int:
     return 0 if verification.valid else 2
 
 
-def _parse_optional_timestamp(value: str | None) -> datetime | None:
+def _parse_optional_timestamp(
+    value: str | None, option_name: str = "--retrieved-at"
+) -> datetime | None:
     if value is None:
         return None
     candidate = value.strip()
@@ -583,9 +585,9 @@ def _parse_optional_timestamp(value: str | None) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(candidate)
     except ValueError as exc:
-        raise ValueError("--retrieved-at must be an ISO-8601 timestamp") from exc
+        raise ValueError(f"{option_name} must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError("--retrieved-at must include a timezone")
+        raise ValueError(f"{option_name} must include a timezone")
     return parsed.astimezone(UTC)
 
 
@@ -753,7 +755,7 @@ def _run_check_us_equity_readiness(args: argparse.Namespace) -> int:
         manifest_error = "dataset manifest sidecar is missing"
 
     evidence = read_us_equity_readiness_evidence(args.evidence)
-    as_of = _parse_optional_timestamp(args.as_of) or datetime.now(UTC)
+    as_of = _parse_optional_timestamp(args.as_of, "--as-of") or datetime.now(UTC)
     report = evaluate_us_daily_equity_readiness(
         bars,
         manifest,
