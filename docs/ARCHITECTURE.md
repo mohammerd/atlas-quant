@@ -14,11 +14,13 @@ Local-first quantitative research and paper-investment preparation. V1 has no br
 6. **Independent risk:** fail-closed market-data freshness/validity checks, cash and exposure limits, order-notional limits, order-frequency/cooldown rules, daily-loss and drawdown circuit breakers, and a manual halt.
 7. **Paper simulation and accounting:** a deterministic, single-instrument-per-run strategy replay fills at the next bar close after both gates pass. SQLite stores decimal-safe cash, long positions, orders, fills and per-account hash-chained audit events. A fresh account is required for each historical replay.
 8. **Local dashboard:** Next.js/React/TypeScript pages display metadata-only dataset inventory, saved research and paper-run artefacts, paper outcomes and governance boundaries. Local API routes are development-only and loopback-bound.
+9. **Forward observation:** an optional foreground CLI session polls the read-only Alpha Vantage daily equity adapter, hashes a baseline and appends provisional/confirmed bars plus shadow strategy target weights to a local hash-chained JSONL record. It does not create orders, fills, Shariah decisions or ledger entries.
 
 ## Explicit V1 boundaries
 
 - The multi-asset portfolio command is a historical research benchmark; it is not a multi-asset paper execution engine.
 - The paper simulator is a historical replay, not a continuously running forward-observation service or a broker-fill model.
+- The forward observer is a signal-shadow data collector only; it is not connected to the paper ledger or independent governance/risk gates.
 - The local SQLite hash chain detects ordinary record modification but is not tamper-proof against an actor who can replace the database or rewrite the chain.
 - Dataset inventory and experiment APIs have no authentication or role-based authorization and must not be exposed remotely.
 - The dashboard does not fetch live prices or display fabricated portfolio balances.

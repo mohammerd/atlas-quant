@@ -122,7 +122,35 @@ Each historical replay requires a fresh account identifier. The default local le
 
 FX and crypto transaction authorization remain disabled by default. Never turn them on by editing a test fixture or inventing a review record. A software pass is not a fatwa or proof of permissibility.
 
-## 5. Inspect the dashboard
+## 5. Capture supervised forward equity observations
+
+The supervised observer uses Alpha Vantage daily equity data and does not create paper orders or fills. Set the key in your shell environment and check your provider account's current quota and entitlement:
+
+```bash
+export ALPHAVANTAGE_API_KEY="your-key"
+
+atlas research observe-equity \
+  --symbol YOUR_EQUITY_TICKER \
+  --currency USD \
+  --polls 3 \
+  --interval-seconds 86400 \
+  --strategy moving-average \
+  --fast-window 20 \
+  --slow-window 50
+```
+
+The first poll is a historical baseline. The latest provider candle remains provisional until a later daily bar appears. Inspect the summary and require `forward_bars_confirmed` to be greater than zero before treating the session as evidence of new forward data. Verify the stored JSONL event chain:
+
+```bash
+atlas research verify-observation \
+  --input .atlas/observations/SESSION_ID.jsonl
+```
+
+A valid chain proves only that the event sequence has not been ordinarily altered. The observer records shadow strategy weights; it does not run Shariah or risk gates, create paper orders, produce fills or write to the SQLite ledger. Alpha Vantage equity bars are unadjusted and rights remain unverified. See [FORWARD_PAPER_OBSERVATION.md](FORWARD_PAPER_OBSERVATION.md).
+
+The command runs in the foreground; it is not a background service. A completed observer session is not, by itself, full paper-trading operational sign-off.
+
+## 6. Inspect the dashboard
 
 Generate the inventory, run at least one research workflow and (where the review evidence is genuine) one paper simulation. Then:
 
@@ -141,7 +169,7 @@ Open `http://localhost:3000` on the same machine. Review:
 
 Do not publish local datasets, review evidence, ledger files or experiment records without confirming the relevant data/privacy rights.
 
-## 6. Evidence and remaining sign-off gate
+## 7. Evidence and remaining sign-off gate
 
 The repository has automated end-to-end tests for reproducible data-to-paper replay, gate outcomes, ledger consistency and audit-chain verification. The Python CI workflow runs pytest and Ruff; Dashboard CI runs TypeScript checking, ESLint and a production Next.js build.
 
@@ -150,6 +178,6 @@ The post-PR-29 main commit (`594b6d6d76e1c9750ff6275be4b3db5a5190bbff`) passed b
 - Python CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074027
 - Dashboard CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074149
 
-**The V1 forward-observation acceptance criterion is not yet evidenced.** The current `paper-simulate` command is a historical replay, not a continuously running observer. Do not describe a historical replay or a CI fixture as forward observation. A supervised forward-observation service/session, using real appropriately adjusted and entitled equity data plus genuine instrument-specific adviser review evidence where a fill is to be permitted, remains a required operational sign-off task.
+**The forward observer is implemented, but no genuine observation session is yet evidenced in the repository.** Run `atlas research observe-equity` against real, entitled equity data and require `forward_bars_confirmed > 0`; verify the JSONL chain with `atlas research verify-observation`. This observer only records shadow strategy weights: it does not evaluate Shariah/risk gates, create paper orders or fills, or write to the paper ledger. The existing `paper-simulate` command remains a historical replay. A separately supervised, gated paper-ledger observation remains a sign-off task if any paper fills are to be permitted, and it requires properly adjusted data plus genuine current instrument-specific qualified-adviser review evidence. Do not describe a CI fixture or historical replay as forward observation.
 
 V1 is not signed off for remote or multi-user deployment. That requires a separate authenticated API, role-based authorization, protected audit storage, backups/recovery and data-entitlement controls.

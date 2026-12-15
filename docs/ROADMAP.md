@@ -23,12 +23,14 @@ The following work is already merged on `main`:
 - Baseline backtests, leakage-aware LightGBM research, purged walk-forward evaluation and fixed-weight multi-asset portfolio backtesting.
 - A deterministic single-instrument paper strategy replay, SQLite ledger, independent pre-trade Shariah/risk gates and per-account hash-chained audit events.
 - Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
+- A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
 - Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. Both workflows passed on the post-PR-29 main commit.
 
 Known V1 boundaries that must remain explicit:
 
 - The multi-asset portfolio command is a historical research benchmark, not multi-asset paper execution. The paper runner currently handles one instrument per run.
 - The paper runner replays historical bars. It is not a continuously running forward-observation service.
+- The new forward observer is a separate signal-shadow recorder. It does not evaluate Shariah/risk gates or integrate with the paper ledger, so it does not constitute a forward paper-ledger run.
 - Dataset inventory and experiment APIs are local-development-only, with no authentication or role-based authorization. Do not expose them remotely.
 - SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. The dashboard has no unified workspace-wide event timeline.
 - No genuine forward-paper-observation record is committed in the repository. Automated fixtures prove repeatability and gate behaviour, but fixture approvals and synthetic data are not operational evidence.
