@@ -41,11 +41,11 @@ Run from the repository root to generate the local metadata report:
 atlas data inventory --root datasets --output .atlas/dataset-inventory.json
 ```
 
-Then refresh the Datasets page while the dashboard is running locally. The inventory includes validation and manifest statuses but excludes CSV observations and provider request parameters. The `GET /api/datasets` endpoint is disabled outside localhost development. See [LOCAL_DATASET_INVENTORY.md](../../docs/LOCAL_DATASET_INVENTORY.md).
+Then refresh the Datasets page while the dashboard is running locally. The inventory includes CSV and Parquet metadata, validation results and manifest/provenance status, but excludes source observations and provider request parameters. Embedded Parquet provenance remains an unauthenticated metadata claim. The `GET /api/datasets` endpoint is disabled outside localhost development. See [LOCAL_DATASET_INVENTORY.md](../../docs/LOCAL_DATASET_INVENTORY.md).
 
 ## Local experiment run history
 
-Backtest, LightGBM and walk-forward CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments page reads local run summaries and selected run details only when the dashboard is running in development mode with the loopback-only `npm run dev` command. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).
+Backtest, LightGBM, walk-forward, multi-asset portfolio and paper-simulation CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments and Paper portfolio pages read local run summaries and selected run details only when the dashboard is running in development mode with the loopback-only `npm run dev` command. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).
 
 ## Product design
 
