@@ -9,6 +9,15 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Volume is base-asset traded volume. Prices and volume are venue-specific, not consolidated.
 - References: https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md and https://github.com/binance/binance-public-data
 
+## CCXT public spot
+- Adapter: src/atlas_quant/data/ccxt_public.py
+- Optional dependency: install with `python -m pip install -e ".[crypto]"`.
+- Uses public market metadata and native OHLCV methods only; no API key, account, order, margin, futures or withdrawal methods are accepted or called.
+- Requires the selected market to be identified as spot and rejects emulated candles.
+- Crypto data remains research-only under the default Atlas transaction policy; availability does not mean that a token or transaction is permissible.
+- Review the exact exchange's data terms, quotas, market availability and redistribution rights before use.
+- Reference: https://github.com/ccxt/ccxt
+
 ## Alpha Vantage
 - Adapter: src/atlas_quant/data/alpha_vantage.py
 - Requires ALPHAVANTAGE_API_KEY from the environment.
