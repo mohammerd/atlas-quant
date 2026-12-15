@@ -245,7 +245,17 @@ def test_action_history_must_cover_entire_market_bar_history():
 
 def test_non_us_identifier_blocks_readiness_even_when_asset_class_is_equity():
     bars = _bars(instrument_id="AAPL")
-    report = _evaluate(bars=bars)
+    manifest = _manifest(bars)
+    report = evaluate_us_daily_equity_readiness(
+        bars,
+        manifest,
+        verified_manifest_sha256=manifest.sha256,
+        instrument_reference=None,
+        calendar_coverage=_calendar(),
+        rights_approval=_rights(manifest),
+        corporate_actions=_actions(instrument_id="AAPL"),
+        as_of=AS_OF,
+    )
     assert "non_us_primary_listing_identity" in {
         issue.code for issue in report.blocking_reasons
     }
@@ -330,5 +340,12 @@ def test_missing_expected_exchange_session_blocks_readiness():
 def test_calendar_must_match_primary_listing_exchange():
     report = _evaluate(calendar=_calendar(exchange=USExchange.NYSE))
     assert "market_calendar_exchange_mismatch" in {
+        issue.code for issue in report.blocking_reasons
+    }
+
+
+def test_verified_manifest_digest_must_match_exact_manifest():
+    report = _evaluate(verified_manifest_sha="b" * 64)
+    assert "dataset_manifest_not_verified" in {
         issue.code for issue in report.blocking_reasons
     }
