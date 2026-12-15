@@ -18,7 +18,7 @@ Interest-based borrowing, leverage, interest/swap charges, short selling, conven
 ## Asset classes
 - **Equities:** only after an adviser approves a named screening methodology and the company passes business-activity and financial screens. Scholarly differences must be documented, not silently combined.
 - **FX:** disabled until an adviser reviews the exact sarf workflow, currencies, settlement timing, possession, broker terms and fees.
-- **Crypto:** spot transactions are enabled in the current Atlas software policy (`allow_crypto=True`), subject to the same exact-instrument, current, qualified-adviser review gate. This is a software scope decision, not a blanket religious ruling for all tokens or venues. Futures, forwards, options, perpetuals, CFDs and short selling remain excluded pending a separate qualified review and explicit policy change.
+- **Crypto spot:** enabled by default in Atlas's software policy (`allow_crypto=True`) for cash-funded paper trading. An individual adviser review is optional by default; setting `require_crypto_spot_review=True` makes it mandatory for each exact instrument. This is a project policy setting, not a blanket religious ruling for all tokens or venues. Cash funding, no borrowing/leverage, no interest/swap charges, and ownership/possession before selling remain required. Futures, forwards, options, perpetuals, CFDs and short selling remain excluded pending a separate qualified review and explicit policy change.
 - **Commodities/other:** disabled until ownership, possession, delivery, subject matter and contract are reviewed.
 
 ## Ownership and possession
@@ -31,4 +31,4 @@ No screening threshold or purification percentage is hard-coded. The adviser mus
 Record policy version, instrument, transaction type, reviewer reference, evidence timestamp, decision and explanation. Policy changes are versioned and regression-tested. Before live use, obtain qualified review of the equity standard, named instruments, FX/crypto workflows if enabled, broker/custody/settlement/fees, dividends, purification and any client-money/agency arrangements.
 
 ## Software status
-The present gate is a prototype. Review objects are not digitally signed or authenticated. FX remains disabled; crypto spot is enabled in the software policy but still requires a current exact-instrument review record. Equities also require current instrument-specific review evidence. The demo does not create authentic adviser evidence or authorize real-money trading.
+The present gate is a prototype. Review objects are not digitally signed or authenticated. FX remains disabled. Crypto spot is enabled by default for cash-funded paper trading; exact-instrument review is optional unless `require_crypto_spot_review=True`. Equities still require current instrument-specific review evidence. Futures and other derivatives remain blocked. The demo does not create authentic adviser evidence or authorize real-money trading.
