@@ -122,7 +122,35 @@ Each historical replay requires a fresh account identifier. The default local le
 
 FX and crypto transaction authorization remain disabled by default. Never turn them on by editing a test fixture or inventing a review record. A software pass is not a fatwa or proof of permissibility.
 
-## 5. Inspect the dashboard
+## 5. Capture supervised forward equity observations
+
+The supervised observer uses Alpha Vantage daily equity data and does not create paper orders or fills. Set the key in your shell environment and check your provider account's current quota and entitlement:
+
+```bash
+export ALPHAVANTAGE_API_KEY="your-key"
+
+atlas research observe-equity \
+  --symbol YOUR_EQUITY_TICKER \
+  --currency USD \
+  --polls 3 \
+  --interval-seconds 86400 \
+  --strategy moving-average \
+  --fast-window 20 \
+  --slow-window 50
+```
+
+The first poll is a historical baseline. The latest provider candle remains provisional until a later daily bar appears. Inspect the summary and require `forward_bars_confirmed` to be greater than zero before treating the session as evidence of new forward data. Verify the stored JSONL event chain:
+
+```bash
+atlas research verify-observation \
+  --input .atlas/observations/SESSION_ID.jsonl
+```
+
+A valid chain proves only that the event sequence has not been ordinarily altered. The observer records shadow strategy weights; it does not run Shariah or risk gates, create paper orders, produce fills or write to the SQLite ledger. Alpha Vantage equity bars are unadjusted and rights remain unverified. See [FORWARD_PAPER_OBSERVATION.md](FORWARD_PAPER_OBSERVATION.md).
+
+The command runs in the foreground; it is not a background service. A completed observer session is not, by itself, full paper-trading operational sign-off.
+
+## 6. Inspect the dashboard
 
 Generate the inventory, run at least one research workflow and (where the review evidence is genuine) one paper simulation. Then:
 
@@ -141,7 +169,7 @@ Open `http://localhost:3000` on the same machine. Review:
 
 Do not publish local datasets, review evidence, ledger files or experiment records without confirming the relevant data/privacy rights.
 
-## 6. Evidence and remaining sign-off gate
+## 7. Evidence and remaining sign-off gate
 
 The repository has automated end-to-end tests for reproducible data-to-paper replay, gate outcomes, ledger consistency and audit-chain verification. The Python CI workflow runs pytest and Ruff; Dashboard CI runs TypeScript checking, ESLint and a production Next.js build.
 
