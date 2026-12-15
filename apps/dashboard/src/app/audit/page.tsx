@@ -7,22 +7,33 @@ export default function AuditPage() {
       <PageHeader
         eyebrow="Governance / Audit"
         title="Audit trail"
-        description="A future view for traceable dataset changes, experiment configurations and governance decisions."
-        action={<StatusChip tone="warning">Not connected</StatusChip>}
+        description="Review the integrity evidence recorded by local paper simulations and understand which workspace-wide audit capabilities are not part of V1."
+        action={<StatusChip tone="neutral">Local ledger evidence</StatusChip>}
       />
 
       <div className="callout" style={{ marginBottom: 18 }}>
         <ShieldAlert size={16} />
-        Dataset manifests are integrity metadata, not signed audit attestations. An audit log must be append-only, access-controlled and independently reviewable before being treated as evidence.
+        The SQLite hash chain is a local integrity check, not tamper-proof or independently hosted audit storage. Dataset manifests are provenance metadata, not signed audit attestations.
       </div>
 
-      <Panel title="Recorded events" subtitle="No event store is configured in this dashboard preview">
-        <EmptyState
-          icon={FileSearch}
-          title="No audit events available"
-          description="The current Python package writes dataset provenance sidecars. It does not yet maintain an authenticated, append-only event log for user actions, review decisions or experiment lifecycle events."
-        />
-      </Panel>
+      <div className="stack">
+        <Panel title="Paper ledger audit evidence" subtitle="Available in each saved paper-simulation record">
+          <EmptyState
+            icon={FileSearch}
+            title="Per-run audit-chain verification is implemented"
+            description="A paper simulation stores its pre-trade decisions, order and fill events in the local SQLite ledger. Its saved run record includes the result of verifying that account's hash chain. Open a paper record to inspect the gate decisions and verification result."
+            link={{ href: "/paper", label: "Review paper portfolio records" }}
+          />
+        </Panel>
+
+        <Panel title="Workspace-wide event timeline" subtitle="Not implemented in local V1">
+          <EmptyState
+            icon={FileSearch}
+            title="No central audit timeline"
+            description="V1 does not provide an authenticated event stream for user actions, dataset mutations, adviser-review changes or dashboard access. Those require a separate access-controlled audit service before any remote multi-user deployment."
+          />
+        </Panel>
+      </div>
     </>
   );
 }
