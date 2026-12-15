@@ -18,10 +18,14 @@ from atlas_quant.paper.observation import (
 START = datetime(2026, 1, 5, tzinfo=UTC)
 
 
-def make_bars(count: int, *, last_close: str = "103") -> list[MarketBar]:
+def make_bars(
+    count: int,
+    *,
+    overrides: dict[int, str] | None = None,
+) -> list[MarketBar]:
     bars = []
     for index in range(count):
-        close = Decimal(last_close) if index == count - 1 else Decimal(100 + index)
+        close = Decimal(overrides[index]) if overrides and index in overrides else Decimal(100 + index)
         bars.append(MarketBar(
             instrument_id="ATLAS-EQUITY-OBS",
             asset_class=AssetClass.EQUITY,
@@ -143,9 +147,9 @@ def test_provisional_bar_revisions_are_recorded_before_confirmation(tmp_path: Pa
         tmp_path,
         [
             make_bars(3),
-            make_bars(4, last_close="103"),
-            make_bars(4, last_close="104"),
-            make_bars(5, last_close="105"),
+            make_bars(4, overrides={3: "103"}),
+            make_bars(4, overrides={3: "104"}),
+            make_bars(5, overrides={3: "104"}),
         ],
     )
 
