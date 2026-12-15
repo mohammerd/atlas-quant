@@ -11,7 +11,7 @@ type DatasetRecord = {
   id: string;
   file_name: string;
   relative_path: string;
-  dataset_format: "csv" | "parquet";
+  dataset_format?: "csv" | "parquet";
   file_size_bytes: number;
   sha256: string | null;
   instrument_ids: string[];
@@ -34,11 +34,11 @@ type DatasetRecord = {
   data_rights_status: string;
   corporate_action_coverage: string;
   manifest_adjustment_policy: string | null;
-  embedded_source_csv_sha256_claim: string | null;
-  embedded_source_manifest_status_claim: string | null;
-  embedded_source_manifest_sha256_claim: string | null;
-  embedded_source_provider_claim: string | null;
-  embedded_data_rights_status_claim: string | null;
+  embedded_source_csv_sha256_claim?: string | null;
+  embedded_source_manifest_status_claim?: string | null;
+  embedded_source_manifest_sha256_claim?: string | null;
+  embedded_source_provider_claim?: string | null;
+  embedded_data_rights_status_claim?: string | null;
 };
 
 type DatasetInventory = {
@@ -155,7 +155,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
       const searchable = [
         dataset.file_name,
         dataset.relative_path,
-        dataset.dataset_format,
+        dataset.dataset_format ?? "csv",
         dataset.asset_class ?? "",
         ...dataset.instrument_ids,
         ...dataset.venues,
@@ -337,7 +337,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                         >
                           {dataset.file_name}
                         </button>
-                        <StatusChip tone="neutral">{dataset.dataset_format.toUpperCase()}</StatusChip>
+                        <StatusChip tone="neutral">{(dataset.dataset_format ?? "csv").toUpperCase()}</StatusChip>
                         <span className="inventory-path">{dataset.relative_path}</span>
                       </td>
                       <td>
