@@ -11,7 +11,6 @@ from decimal import Decimal
 from enum import StrEnum
 from hashlib import sha256
 import json
-from typing import TypeAlias
 
 
 CORPORATE_ACTION_SCHEMA_VERSION = "atlas.equity-corporate-actions.v1"
@@ -150,7 +149,7 @@ class UnsupportedCorporateAction:
         _require_text(self.source_revision, "source_revision")
 
 
-CorporateActionEvent: TypeAlias = StockSplit | CashDividend | UnsupportedCorporateAction
+type CorporateActionEvent = StockSplit | CashDividend | UnsupportedCorporateAction
 
 
 @dataclass(frozen=True, slots=True)
