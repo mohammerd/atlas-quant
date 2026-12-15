@@ -114,7 +114,6 @@ def test_crypto_spot_runs_through_the_existing_paper_strategy_runner(tmp_path):
         AlwaysLong(),
         ledger,
         account_id="crypto-paper-sim-test",
-        reviews={"ABC": make_review()},
     )
 
     assert result.accepted_order_count > 0
