@@ -1,7 +1,7 @@
 # Atlas V1 — seven-day build and test plan
 
 **Planning window:** Monday 14 December to Sunday 20 December 2026  
-**Repository baseline:** `main`, after merged PR #13  
+**Repository baseline:** `main` after merged PR #29 (15 December 2026)  
 **Release target:** local-first V1 research and paper-trading demo  
 **Operating boundary:** no real-money orders, broker credentials, exchange private APIs, custody, withdrawals, leverage or unattended live execution.
 
@@ -15,6 +15,26 @@ The aim is to prove the complete system works safely and consistently, not to cl
 
 The Python research package remains the source of truth for calculations and policy decisions. The dashboard is an analyst interface, not an execution authority.
 
+## Implementation snapshot — 15 December 2026
+
+The following work is already merged on `main`:
+
+- Canonical market-data adapters, validation, CSV provenance manifests, Parquet storage, DuckDB profiling and CSV/Parquet inputs for research and paper-simulation commands.
+- Baseline backtests, leakage-aware LightGBM research, purged walk-forward evaluation and fixed-weight multi-asset portfolio backtesting.
+- A deterministic single-instrument paper strategy replay, SQLite ledger, independent pre-trade Shariah/risk gates and per-account hash-chained audit events.
+- Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
+- Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. Both workflows passed on the post-PR-29 main commit.
+
+Known V1 boundaries that must remain explicit:
+
+- The multi-asset portfolio command is a historical research benchmark, not multi-asset paper execution. The paper runner currently handles one instrument per run.
+- The paper runner replays historical bars. It is not a continuously running forward-observation service.
+- Dataset inventory and experiment APIs are local-development-only, with no authentication or role-based authorization. Do not expose them remotely.
+- SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. The dashboard has no unified workspace-wide event timeline.
+- No genuine forward-paper-observation record is committed in the repository. Automated fixtures prove repeatability and gate behaviour, but fixture approvals and synthetic data are not operational evidence.
+
+The code and automated test suite are substantially implemented. V1 operational sign-off still requires a properly licensed and appropriately adjusted equity dataset, genuine current instrument-specific qualified-adviser review evidence, and a supervised forward-observation record. Do not substitute a test fixture for any of those inputs.
+
 ### In scope by 20 December
 
 - Read-only historical and public market-data ingestion using existing CSV, Binance public spot, Alpha Vantage and merged CCXT spot adapters.
@@ -22,7 +42,7 @@ The Python research package remains the source of truth for calculations and pol
 - Repeatable baseline backtests, existing LightGBM experiments and purged walk-forward evaluation.
 - A deterministic long-only, cash-funded paper execution simulator with a persistent ledger.
 - Independent pre-trade risk checks and the existing default-deny Shariah review gate.
-- Paper portfolio, positions, order decisions, risk state, experiment history and audit evidence in the local dashboard.
+- Saved paper portfolio, positions, order decisions, risk outcomes and per-run audit-chain verification in the local dashboard; workspace-wide audit events remain out of V1.
 - Automated tests, an end-to-end replay and a forward paper-observation run using public data only.
 
 ### Explicitly out of scope for V1
@@ -165,7 +185,7 @@ V1 is complete only when all of these are true:
 8. **Dashboard honesty:** no fabricated prices, fills, P&L, data connectivity or compliance approvals; charts and metrics are traceable to stored records.
 9. **Reliability:** timeout, malformed data, restart and replay tests fail safely and do not duplicate financial events.
 10. **CI:** Python tests and lint plus dashboard typecheck, lint and production build all pass on the final commit.
-11. **Paper observation:** one documented forward observation is reviewed; this is operational testing, not proof of profitability.
+11. **Paper observation:** one documented forward observation is reviewed using real public/entitled data and genuine review evidence. This operational gate is not yet evidenced in the repository; historical replay tests do not satisfy it.
 12. **Safety boundary:** there are no real order routes, broker secrets or unreviewed live-trading capabilities in the V1 release.
 
 If any critical accounting, risk, Shariah, data-integrity or security criterion fails, V1 is not signed off. A one-week date is a target, not a reason to weaken a gate.

@@ -14,20 +14,20 @@ import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui
 const workspaceStatus = [
   {
     label: "Dataset inventory",
-    value: "Not connected",
-    description: "Local CLI datasets are not yet listed in this interface.",
+    value: "Local development",
+    description: "CSV and Atlas Parquet metadata is available through the localhost-only inventory route.",
     icon: Database
   },
   {
     label: "Experiment history",
-    value: "Not persisted",
-    description: "Run metadata and result artefacts are not yet stored here.",
+    value: "Saved locally",
+    description: "Research and paper-simulation runs are persisted as local JSON artefacts under .atlas/runs.",
     icon: FlaskConical
   },
   {
     label: "Provenance checks",
-    value: "CLI available",
-    description: "SHA-256 manifests can be verified in the Python package.",
+    value: "Validation available",
+    description: "CSV manifests and dataset hashes are checked; Parquet metadata claims remain unauthenticated.",
     icon: FileCheck2
   },
   {
@@ -70,6 +70,14 @@ const workflowSteps = [
     status: "Adviser review required",
     href: "/compliance",
     action: "Review policy boundaries"
+  },
+  {
+    number: "05",
+    title: "Run a gated paper simulation",
+    description: "Replay one approved equity instrument through the independent risk and Shariah gates into the local SQLite paper ledger.",
+    status: "Paper only · no live orders",
+    href: "/paper",
+    action: "Review paper simulations"
   }
 ];
 
@@ -79,6 +87,20 @@ const dataSources = [
     name: "Canonical CSV",
     description: "Local OHLC import and schema validation.",
     status: "CLI only",
+    tone: "neutral" as const
+  },
+  {
+    mark: "PQ",
+    name: "Atlas Parquet + DuckDB",
+    description: "Validated exact-decimal snapshots and local dataset profiling.",
+    status: "CLI only",
+    tone: "neutral" as const
+  },
+  {
+    mark: "CC",
+    name: "CCXT public spot",
+    description: "Optional public spot OHLCV adapter; private exchange methods are not used.",
+    status: "Optional dependency",
     tone: "neutral" as const
   },
   {
@@ -167,7 +189,7 @@ export default function OverviewPage() {
         <div className="stack">
           <Panel
             title="Data source adapters"
-            subtitle="Available in the Python package, not connected to this dashboard."
+            subtitle="Available through the Python CLI; the dashboard does not fetch market data itself."
             action={<Link className="text-link" href="/datasets">Data details <ArrowRight size={13} /></Link>}
           >
             <div className="source-list">
@@ -220,15 +242,15 @@ export default function OverviewPage() {
 
       <div className="overview-lower-grid">
         <Panel
-          title="Research activity"
-          subtitle="The dashboard does not yet persist experiment runs or display result artefacts."
+          title="Saved research activity"
+          subtitle="Completed research and paper-simulation runs are stored locally and reviewed in the Experiments workspace."
           action={<Link className="text-link" href="/experiments">Research methods <ArrowRight size={13} /></Link>}
         >
           <EmptyState
             icon={FlaskConical}
-            title="No experiment history connected"
-            description="Run history, performance charts and diagnostic tables will appear here after the authenticated read-only research API is implemented."
-            link={{ href: "/experiments", label: "Review available methods" }}
+            title="Open local experiment history"
+            description="The Experiments and Paper portfolio pages read saved local run artefacts in development mode. The overview does not duplicate those results."
+            link={{ href: "/experiments", label: "Review saved and available runs" }}
           />
         </Panel>
 
@@ -237,8 +259,8 @@ export default function OverviewPage() {
             <div className="integrity-row">
               <span className="integrity-icon"><CheckCircle2 size={15} /></span>
               <div>
-                <div className="integrity-title">CSV schema validation</div>
-                <p className="integrity-description">Timestamp, duplicate, price-range and OHLC checks.</p>
+                <div className="integrity-title">CSV and Parquet validation</div>
+                <p className="integrity-description">Canonical timestamps, exact decimal fields, duplicate keys and OHLCV checks.</p>
               </div>
               <StatusChip tone="neutral">CLI available</StatusChip>
             </div>
@@ -264,7 +286,7 @@ export default function OverviewPage() {
 
       <footer className="page-footer">
         <span><strong>Atlas Quant</strong> · Quantitative research workspace</span>
-        <span>Illustrative interface only · No live feed or execution service</span>
+        <span>Local research interface · No live feed or execution service</span>
       </footer>
     </>
   );

@@ -1,0 +1,155 @@
+# Atlas V1 release checklist
+
+## Release contract
+
+Atlas V1 is a local-first quantitative research and historical paper-simulation demo. It does not place real orders, connect to broker accounts, hold funds, use exchange-private APIs or provide investment advice.
+
+The current paper strategy runner handles one instrument per simulation. The multi-asset portfolio command is a separate fixed-weight historical research benchmark; it is not multi-asset paper execution.
+
+The dashboard's dataset and run-artifact APIs are local-development-only. Do not expose the local dashboard or its file-backed APIs to a network or public deployment. There is no authenticated multi-user service in V1.
+
+## 1. Clean environment and automated checks
+
+Requirements: Python 3.12+ and Node.js 22.3+.
+
+From the repository root:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev,research,crypto,data]"
+pytest
+ruff check src tests
+```
+
+Run dashboard checks:
+
+```bash
+cd apps/dashboard
+npm install --no-audit --no-fund
+npm run typecheck
+npm run lint
+npm run build
+```
+
+The dashboard development command binds to loopback (`127.0.0.1`). Do not change it to `0.0.0.0` or expose the development-only APIs remotely.
+
+## 2. Prepare and verify a real dataset
+
+Use data that you are entitled to store and analyse. Record the provider, retrieval time, request parameters, adjustment methodology and corporate-action coverage accurately.
+
+```bash
+atlas data validate --input datasets/your-equity.csv
+atlas data report --input datasets/your-equity.csv
+atlas data verify-manifest --input datasets/your-equity.csv
+atlas data inventory --root datasets --output .atlas/dataset-inventory.json
+```
+
+For a CSV you already have, create a manifest only with truthful provider and retrieval information:
+
+```bash
+atlas data create-manifest \
+  --input datasets/your-equity.csv \
+  --provider YOUR_PROVIDER \
+  --endpoint YOUR_DOCUMENTED_ENDPOINT \
+  --corporate-action-coverage YOUR_RECORDED_COVERAGE
+```
+
+Omit `--retrieved-at` when the actual retrieval time is unknown. A manifest checksum proves only that the current bytes match the sidecar; it does not prove the provider is authentic, that the data is complete, or that you have redistribution rights.
+
+The existing Alpha Vantage equity adapter fetches raw, unadjusted daily OHLCV. Do not use it for return or performance conclusions across splits and distributions without a separately sourced and documented adjustment process. Public crypto adapters are not eligible for Shariah-gated paper transactions under the default policy.
+
+Optional Parquet conversion and validation:
+
+```bash
+atlas data export-parquet --input datasets/your-equity.csv --output datasets/processed/your-equity.parquet
+atlas data validate-parquet --input datasets/processed/your-equity.parquet
+atlas data profile-parquet --input datasets/processed/your-equity.parquet
+atlas data inventory --root datasets --output .atlas/dataset-inventory.json
+```
+
+Parquet embedded provenance is descriptive metadata, not an independently authenticated source manifest.
+
+## 3. Run research
+
+Single-instrument baseline:
+
+```bash
+atlas research backtest --input datasets/your-equity.csv --fee-bps 5 --slippage-bps 5
+```
+
+Multi-asset fixed-weight research benchmark:
+
+```bash
+atlas research portfolio-backtest \
+  --input ASSET_A=datasets/asset-a.parquet \
+  --input ASSET_B=datasets/asset-b.parquet \
+  --weight ASSET_A=0.60 \
+  --weight ASSET_B=0.30 \
+  --fee-bps 5 \
+  --slippage-bps 5
+```
+
+Leakage-aware classifier and walk-forward evaluation (research metrics only, not trade signals):
+
+```bash
+atlas research train-lightgbm --input datasets/your-equity.csv
+atlas research walk-forward-lightgbm --input datasets/your-equity.csv
+```
+
+Keep the final holdout locked. Do not repeatedly tune on the same out-of-sample windows and present them as independent confirmation.
+
+## 4. Exercise paper controls safely
+
+The default-deny path must work without any review file. Run the paper simulation without `--shariah-reviews` and inspect the saved rejected decisions. Missing evidence must not produce a fill.
+
+For a permitted equity instrument, the paper simulation requires genuine, current, exact-instrument review evidence from a qualified adviser. Do not copy the test fixtures or README placeholders. The review JSON must use the canonical instrument ID as its key and contain the required status, reviewer, methodology, decision reference, timezone-aware review/expiry timestamps and transaction scope.
+
+Example command (replace the dataset, account ID and review file with real, appropriate inputs):
+
+```bash
+atlas research paper-simulate \
+  --input datasets/your-reviewed-equity.csv \
+  --account-id paper-v1-unique-run-001 \
+  --strategy moving-average \
+  --fast-window 20 \
+  --slow-window 50 \
+  --shariah-reviews path/to/genuine-current-reviews.json
+```
+
+Each historical replay requires a fresh account identifier. The default local ledger is `.atlas/paper-ledger.sqlite3`; immutable run records are written under `.atlas/runs`. Inspect the run's gate decisions and `audit_chain_verified` value. All fills are simulated at the next bar close and are not broker fills.
+
+FX and crypto transaction authorization remain disabled by default. Never turn them on by editing a test fixture or inventing a review record. A software pass is not a fatwa or proof of permissibility.
+
+## 5. Inspect the dashboard
+
+Generate the inventory, run at least one research workflow and (where the review evidence is genuine) one paper simulation. Then:
+
+```bash
+cd apps/dashboard
+npm run dev
+```
+
+Open `http://localhost:3000` on the same machine. Review:
+
+- **Datasets:** CSV/Parquet inventory, schema/data validation, checksum and rights status.
+- **Experiments:** saved research runs, configurations and diagnostic evidence.
+- **Paper portfolio:** cash/positions, simulated fills, pre-trade decisions and per-run audit-chain verification.
+- **Compliance:** default-deny policy and disabled asset classes.
+- **Audit:** what the local per-run hash chain verifies and what a future workspace-wide event service must provide.
+
+Do not publish local datasets, review evidence, ledger files or experiment records without confirming the relevant data/privacy rights.
+
+## 6. Evidence and remaining sign-off gate
+
+The repository has automated end-to-end tests for reproducible data-to-paper replay, gate outcomes, ledger consistency and audit-chain verification. The Python CI workflow runs pytest and Ruff; Dashboard CI runs TypeScript checking, ESLint and a production Next.js build.
+
+The post-PR-29 main commit (`594b6d6d76e1c9750ff6275be4b3db5a5190bbff`) passed both workflows:
+
+- Python CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074027
+- Dashboard CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074149
+
+**The V1 forward-observation acceptance criterion is not yet evidenced.** The current `paper-simulate` command is a historical replay, not a continuously running observer. Do not describe a historical replay or a CI fixture as forward observation. A supervised forward-observation service/session, using real appropriately adjusted and entitled equity data plus genuine instrument-specific adviser review evidence where a fill is to be permitted, remains a required operational sign-off task.
+
+V1 is not signed off for remote or multi-user deployment. That requires a separate authenticated API, role-based authorization, protected audit storage, backups/recovery and data-entitlement controls.

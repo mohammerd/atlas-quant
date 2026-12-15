@@ -10,11 +10,11 @@ Run from the repository root:
 atlas data inventory --root datasets --output .atlas/dataset-inventory.json
 ```
 
-The command recursively scans canonical CSV files below the selected root, validates each readable file, calculates its SHA-256, and verifies an adjacent `.csv.manifest.json` sidecar when present. Hidden folders and symlinked files/directories are skipped. The scan is limited to 1,000 CSV files by default; use `--max-files` to change the limit (maximum 10,000).
+The command recursively scans canonical CSV and Atlas Parquet files below the selected root, validates each readable dataset, calculates its SHA-256, and verifies an adjacent `.csv.manifest.json` sidecar for CSV files when present. Parquet embedded provider/manifest/data-rights fields are displayed only as unauthenticated claims; they do not upgrade the detached manifest or data-rights status. Hidden folders and symlinked files/directories are skipped. The scan is limited to 1,000 datasets by default; use `--max-files` to change the limit (maximum 10,000).
 
 The report contains dataset paths relative to the scan root, instrument metadata, observation counts, time coverage, validation issues, checksum state, manifest metadata and data-rights status. It does not include CSV observations, endpoint URLs, request parameters, or credentials. Local report files under `.atlas/` are git-ignored.
 
-A missing manifest is reported as missing. A malformed manifest, checksum mismatch, or failed manifest verification is reported as invalid. A valid checksum means only that the CSV bytes match the sidecar; it does not authenticate the provider, establish legal rights, verify corporate actions or prove Shariah permissibility.
+For CSV, a missing manifest is reported as missing. A malformed manifest, checksum mismatch, or failed manifest verification is reported as invalid. For Parquet, no detached manifest is currently implemented, so the manifest status remains missing. A valid CSV checksum means only that the bytes match the sidecar; it does not authenticate the provider, establish legal rights, verify corporate actions or prove Shariah permissibility.
 
 ## Local dashboard connection
 
@@ -22,4 +22,4 @@ Start the dashboard from `apps/dashboard` with `npm run dev`. Its read-only `GET
 
 The route is deliberately disabled unless `NODE_ENV=development` and the request host/origin is localhost or loopback. It is not a production API and must not be enabled for shared or public deployments. A production dashboard needs authenticated, role-aware read-only access, audit logging and explicit data-entitlement controls before it can expose private metadata.
 
-Regenerate the inventory after adding, replacing, or removing CSV files, then use the dashboard's Refresh control.
+Regenerate the inventory after adding, replacing, or removing CSV or Parquet datasets, then use the dashboard's Refresh control.
