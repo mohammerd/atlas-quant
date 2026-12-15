@@ -322,6 +322,7 @@ def run_forward_equity_observation(
     log = ObservationLog(record_path, session_id, provider)
 
     baseline_latest: datetime | None = None
+    baseline_identity: tuple[str, ...] | None = None
     baseline_count = 0
     known_hashes: dict[str, str] = {}
     provisional_seen: set[str] = set()
@@ -388,6 +389,24 @@ def run_forward_equity_observation(
                     },
                 )
             else:
+                snapshot_identity = (
+                    bars[0].instrument_id,
+                    bars[0].asset_class.value,
+                    bars[0].venue,
+                    bars[0].timeframe,
+                    bars[0].currency,
+                    bars[0].source,
+                    bars[0].adjustment,
+                )
+                if (
+                    baseline_identity is not None
+                    and snapshot_identity != baseline_identity
+                ):
+                    raise ValueError(
+                        "provider instrument, venue, currency, timeframe or adjustment changed between polls"
+                    )
+                if any(_utc(bar.timestamp, "bar.timestamp") > poll_at for bar in bars):
+                    raise ValueError("provider snapshot contains a future-dated daily bar")
                 latest_timestamp = _utc(bars[-1].timestamp, "bar.timestamp")
                 snapshot_payloads = [bar_payload(bar) for bar in bars]
                 snapshot_hash = hashlib.sha256(
@@ -396,6 +415,7 @@ def run_forward_equity_observation(
 
                 if baseline_latest is None:
                     baseline_latest = latest_timestamp
+                    baseline_identity = snapshot_identity
                     baseline_count = len(bars)
                     known_hashes.update({
                         _bar_key(bar): _bar_hash(bar) for bar in bars
