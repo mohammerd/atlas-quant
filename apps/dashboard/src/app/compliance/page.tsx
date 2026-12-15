@@ -15,10 +15,10 @@ const policyRows = [
     tone: "success" as const
   },
   {
-    name: "Crypto transaction authorization",
-    detail: "Disabled by default pending qualified review of the asset, venue, custody and transaction structure.",
-    status: "Disabled",
-    tone: "success" as const
+    name: "Crypto spot transaction authorization",
+    detail: "Cash-funded spot-only policy enabled. Per-instrument review is optional by default and can be required by configuration; futures, perpetuals and other derivatives remain blocked.",
+    status: "Spot only · cash funded",
+    tone: "warning" as const
   },
   {
     name: "Equity instrument approval",
@@ -53,7 +53,7 @@ export default function CompliancePage() {
         <Panel title="Transaction and data controls" subtitle="Default policy posture">
           <div className="policy-summary">
             <StatusChip tone="success"><LockKeyhole size={11} /> Live execution disabled</StatusChip>
-            <StatusChip tone="warning">Instrument approval required</StatusChip>
+            <StatusChip tone="warning">Equity review required</StatusChip>
             <StatusChip tone="warning">Data rights unverified</StatusChip>
           </div>
           {policyRows.map((row) => (
@@ -82,7 +82,7 @@ export default function CompliancePage() {
                 <div className="governance-icon"><ShieldCheck size={14} /></div>
                 <div>
                   <div className="governance-label">Fail-closed policy engine</div>
-                  <div className="governance-description">Blocks missing, expired, disputed and out-of-scope review records.</div>
+                  <div className="governance-description">Enforces required review evidence and validates any review record supplied for a proposal.</div>
                   <div style={{ marginTop: 6 }}><StatusChip tone="success">Implemented</StatusChip></div>
                 </div>
               </div>
@@ -98,7 +98,7 @@ export default function CompliancePage() {
           </Panel>
           <Panel title="Important distinction" subtitle="What a policy pass means">
             <p className="info-card-copy" style={{ marginTop: 0 }}>
-              A local policy pass means only that the configured software checks passed for the supplied proposal and review record. The system does not authenticate a scholar&apos;s signature, independently verify an issuer&apos;s financial statements, or issue religious rulings.
+              A local policy pass means only that the configured software checks passed for the proposal and any review evidence required or supplied. The system does not authenticate a scholar&apos;s signature, independently verify an issuer&apos;s financial statements, or issue religious rulings.
             </p>
           </Panel>
         </div>

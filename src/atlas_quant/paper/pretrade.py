@@ -52,24 +52,27 @@ class PreTradeDecision:
             if not isinstance(self.review.status, ReviewStatus):
                 raise TypeError("review.status must be a ReviewStatus")
         if self.compliance_decision.policy_checks_passed:
-            if self.review is None or self.review.status is not ReviewStatus.APPROVED:
-                raise ValueError("a passed Shariah decision requires approved review evidence")
-            if not all((
-                self.review.reviewer.strip(),
-                self.review.methodology.strip(),
-                self.review.decision_reference.strip(),
-            )):
-                raise ValueError("approved Shariah review evidence must be complete")
-            if (
-                self.review.reviewed_at.tzinfo is None
-                or self.review.expires_at.tzinfo is None
-            ):
-                raise ValueError("approved Shariah review dates must be timezone-aware")
-            if (
-                self.review.reviewed_at.astimezone(UTC) > self.evaluated_at
-                or self.review.expires_at.astimezone(UTC) <= self.evaluated_at
-            ):
-                raise ValueError("approved Shariah review must be current at evaluation time")
+            if self.compliance_decision.review_required and self.review is None:
+                raise ValueError("a passed Shariah decision requires its review evidence")
+            if self.review is not None:
+                if self.review.status is not ReviewStatus.APPROVED:
+                    raise ValueError("a passed Shariah decision cannot carry an unapproved review")
+                if not all((
+                    self.review.reviewer.strip(),
+                    self.review.methodology.strip(),
+                    self.review.decision_reference.strip(),
+                )):
+                    raise ValueError("approved Shariah review evidence must be complete")
+                if (
+                    self.review.reviewed_at.tzinfo is None
+                    or self.review.expires_at.tzinfo is None
+                ):
+                    raise ValueError("approved Shariah review dates must be timezone-aware")
+                if (
+                    self.review.reviewed_at.astimezone(UTC) > self.evaluated_at
+                    or self.review.expires_at.astimezone(UTC) <= self.evaluated_at
+                ):
+                    raise ValueError("approved Shariah review must be current at evaluation time")
         if not isinstance(self.allowed, bool):
             raise TypeError("allowed must be a boolean")
         expected_allowed = (
@@ -111,6 +114,7 @@ class PreTradeDecision:
                 "code": self.compliance_decision.code,
                 "explanation": self.compliance_decision.explanation,
                 "policy_version": self.compliance_decision.policy_version,
+                "review_required": self.compliance_decision.review_required,
             },
             "risk": {
                 "decision_id": self.risk_decision.decision_id,

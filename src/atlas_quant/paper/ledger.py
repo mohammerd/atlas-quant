@@ -679,29 +679,30 @@ class PaperLedger:
 
             if decision.compliance_decision.policy_checks_passed:
                 review = decision.review
-                if review is None:
+                if decision.compliance_decision.review_required and review is None:
                     raise LedgerError("Shariah approval requires stored review evidence")
-                if (
-                    review.instrument_id != order.intent.proposal.instrument_id
-                    or review.status is not ReviewStatus.APPROVED
-                    or review.transaction_scope != "spot"
-                ):
-                    raise LedgerIntegrityError(
-                        "Shariah review does not match the order's exact spot instrument"
-                    )
-                if not all((
-                    review.reviewer.strip(),
-                    review.methodology.strip(),
-                    review.decision_reference.strip(),
-                )):
-                    raise LedgerError("Shariah approval requires complete reviewer evidence")
-                if (
-                    review.reviewed_at.tzinfo is None
-                    or review.expires_at.tzinfo is None
-                    or review.reviewed_at.astimezone(UTC) > decision.evaluated_at
-                    or review.expires_at.astimezone(UTC) <= decision.evaluated_at
-                ):
-                    raise LedgerError("Shariah review is not current at decision time")
+                if review is not None:
+                    if (
+                        review.instrument_id != order.intent.proposal.instrument_id
+                        or review.status is not ReviewStatus.APPROVED
+                        or review.transaction_scope != "spot"
+                    ):
+                        raise LedgerIntegrityError(
+                            "Shariah review does not match the order's exact spot instrument"
+                        )
+                    if not all((
+                        review.reviewer.strip(),
+                        review.methodology.strip(),
+                        review.decision_reference.strip(),
+                    )):
+                        raise LedgerError("Shariah approval requires complete reviewer evidence")
+                    if (
+                        review.reviewed_at.tzinfo is None
+                        or review.expires_at.tzinfo is None
+                        or review.reviewed_at.astimezone(UTC) > decision.evaluated_at
+                        or review.expires_at.astimezone(UTC) <= decision.evaluated_at
+                    ):
+                        raise LedgerError("Shariah review is not current at decision time")
 
             existing = connection.execute(
                 """

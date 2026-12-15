@@ -34,10 +34,16 @@ from atlas_quant.paper.ledger import (
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
 
-def make_intent(*, side=Side.BUY, quantity="2", **proposal_changes):
+def make_intent(
+    *,
+    side=Side.BUY,
+    quantity="2",
+    asset_class=AssetClass.EQUITY,
+    **proposal_changes,
+):
     proposal = TradeProposal(
         instrument_id="ABC",
-        asset_class=AssetClass.EQUITY,
+        asset_class=asset_class,
         side=side,
         transaction_kind=TransactionKind.SPOT,
         cash_funded=True,
@@ -57,8 +63,14 @@ def make_intent(*, side=Side.BUY, quantity="2", **proposal_changes):
     )
 
 
-def make_order(*, side=Side.BUY, quantity="2", submitted_at=NOW):
-    intent = make_intent(side=side, quantity=quantity)
+def make_order(
+    *,
+    side=Side.BUY,
+    quantity="2",
+    submitted_at=NOW,
+    asset_class=AssetClass.EQUITY,
+):
+    intent = make_intent(side=side, quantity=quantity, asset_class=asset_class)
     return PaperOrder(
         order_id=f"order-{side.value}",
         intent=intent,
@@ -107,23 +119,35 @@ def make_ledger(tmp_path):
     return ledger
 
 
-def make_gate_decision(order, *, allowed=True, evaluated_at=None, rejection_code=None):
+def make_gate_decision(
+    order,
+    *,
+    allowed=True,
+    evaluated_at=None,
+    rejection_code=None,
+    review_required=True,
+):
     evaluated = evaluated_at or (order.updated_at + timedelta(seconds=1))
-    review = ShariahReview(
-        instrument_id=order.intent.proposal.instrument_id,
-        status=ReviewStatus.APPROVED if allowed else ReviewStatus.UNKNOWN,
-        reviewer="TEST FIXTURE ONLY",
-        methodology="TEST FIXTURE ONLY",
-        decision_reference="TEST-ONLY-NOT-ADVISER-APPROVAL",
-        reviewed_at=NOW - timedelta(days=1),
-        expires_at=NOW + timedelta(days=30),
-        transaction_scope="spot",
+    review = (
+        ShariahReview(
+            instrument_id=order.intent.proposal.instrument_id,
+            status=ReviewStatus.APPROVED if allowed else ReviewStatus.UNKNOWN,
+            reviewer="TEST FIXTURE ONLY",
+            methodology="TEST FIXTURE ONLY",
+            decision_reference="TEST-ONLY-NOT-ADVISER-APPROVAL",
+            reviewed_at=NOW - timedelta(days=1),
+            expires_at=NOW + timedelta(days=30),
+            transaction_scope="spot",
+        )
+        if review_required
+        else None
     )
     compliance = ComplianceDecision(
         policy_checks_passed=allowed,
         code="policy_checks_passed" if allowed else (rejection_code or "missing_shariah_review"),
         explanation="Test fixture only; not a religious ruling.",
         policy_version="test-policy",
+        review_required=review_required,
     )
     risk = RiskDecision(
         decision_id=f"risk-{order.intent.intent_id}",
@@ -210,6 +234,30 @@ def test_one_intent_cannot_be_submitted_as_two_orders(tmp_path):
     )
     with pytest.raises(LedgerIntegrityError, match="already exists for this intent_id"):
         ledger.record_order("paper-account-001", second)
+
+
+def test_crypto_spot_order_can_be_accepted_without_per_token_review(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order(asset_class=AssetClass.CRYPTO)
+    ledger.record_order("paper-account-001", order)
+
+    gate = make_gate_decision(order, review_required=False)
+    assert gate.review is None
+    assert gate.compliance_decision.review_required is False
+    assert ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+    assert not ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+
+    accepted = PaperOrder(
+        order_id=order.order_id,
+        intent=order.intent,
+        status=PaperOrderStatus.ACCEPTED,
+        submitted_at=order.submitted_at,
+        updated_at=gate.evaluated_at + timedelta(seconds=1),
+    )
+    ledger.record_order("paper-account-001", accepted)
+    stored = ledger.get_order("paper-account-001", order.order_id)
+    assert stored is not None
+    assert stored.status is PaperOrderStatus.ACCEPTED
 
 
 def test_order_cannot_be_accepted_without_a_pretrade_decision(tmp_path):

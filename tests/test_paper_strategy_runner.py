@@ -38,14 +38,14 @@ class InvalidWeight:
         return 1.5
 
 
-def make_bars(prices=(100, 100, 100, 100)):
+def make_bars(prices=(100, 100, 100, 100), *, asset_class=AssetClass.EQUITY):
     bars = []
     for index, raw_price in enumerate(prices):
         price = Decimal(str(raw_price))
         bars.append(MarketBar(
             instrument_id="ABC",
-            asset_class=AssetClass.EQUITY,
-            venue="TEST_EXCHANGE",
+            asset_class=asset_class,
+            venue="TEST_SPOT" if asset_class is AssetClass.CRYPTO else "TEST_EXCHANGE",
             timestamp=NOW + timedelta(days=index),
             timeframe="1d",
             open=price,
@@ -53,7 +53,7 @@ def make_bars(prices=(100, 100, 100, 100)):
             low=price - Decimal("1"),
             close=price,
             volume=Decimal("1000"),
-            volume_unit="shares",
+            volume_unit="BTC" if asset_class is AssetClass.CRYPTO else "shares",
             currency="USD",
             volume_type=VolumeType.TRADED,
             source="test_fixture_only",
@@ -102,6 +102,23 @@ def test_strategy_runner_uses_historical_prefix_and_fills_next_bar(tmp_path):
     assert result.fills[0].fee_amount > 0
     assert all(point.risk_limited_weight <= Decimal("0.20") for point in result.target_weights)
     assert all(point.requested_weight == Decimal("1.0") for point in result.target_weights)
+    assert result.audit_chain_verified is True
+
+
+def test_crypto_spot_runs_through_the_existing_paper_strategy_runner(tmp_path):
+    bars = make_bars(asset_class=AssetClass.CRYPTO)
+    ledger = PaperLedger(tmp_path / "crypto-paper-simulation.sqlite3")
+
+    result = run_paper_strategy(
+        bars,
+        AlwaysLong(),
+        ledger,
+        account_id="crypto-paper-sim-test",
+    )
+
+    assert result.accepted_order_count > 0
+    assert result.filled_order_count > 0
+    assert result.fills[0].instrument_id == "ABC"
     assert result.audit_chain_verified is True
 
 

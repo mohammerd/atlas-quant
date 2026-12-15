@@ -34,13 +34,13 @@ The strategy receives only `bars[:index + 1]`. It cannot read future bars, the l
 - Buy fills include upward slippage; sell fills include downward slippage. Fees are charged in the quote currency.
 - No signal from the final bar is submitted because no later bar exists for its fill.
 - Every order passes through the combined Shariah/risk gate and is recorded in the SQLite ledger before acceptance or rejection.
-- Missing, unknown, conditional, disputed, expired or mismatched Shariah review evidence blocks the order. FX and crypto remain disabled under the default policy.
+- Missing, unknown, conditional, disputed, expired or mismatched review evidence blocks any instrument for which a review is required, and any invalid review that is supplied. FX remains disabled. Cash-funded crypto spot is enabled by default without a per-token review; set `require_crypto_spot_review=True` to require one. Futures and other derivatives remain blocked.
 - The runner creates a new account. Reusing an existing account is rejected to avoid mixing a new experiment with prior portfolio state.
 - A fresh, single-currency local account is used; multi-currency portfolios and FX conversions are not part of this single-instrument runner.
 
 ## Example
 
-The review below must be replaced by genuine, current, adviser-provided review evidence before a paper proposal can pass. This example is illustrative only.
+The review below is illustrative. It is required for equities and for crypto only when `require_crypto_spot_review=True`; the default crypto spot policy can run without a per-token review record.
 
 ```python
 from datetime import UTC, datetime
