@@ -58,7 +58,7 @@ atlas data create-manifest \
 
 Omit `--retrieved-at` when the actual retrieval time is unknown. A manifest checksum proves only that the current bytes match the sidecar; it does not prove the provider is authentic, that the data is complete, or that you have redistribution rights.
 
-The existing Alpha Vantage equity adapter fetches raw, unadjusted daily OHLCV. Do not use it for return or performance conclusions across splits and distributions without a separately sourced and documented adjustment process. Crypto spot datasets are eligible for Shariah-gated paper simulation under `allow_crypto=True` only when a current, complete, approved review record covers the exact instrument and `spot` scope and all cash-funding, leverage, interest, ownership and possession checks pass. Derivative structures remain excluded.
+The existing Alpha Vantage equity adapter fetches raw, unadjusted daily OHLCV. Do not use it for return or performance conclusions across splits and distributions without a separately sourced and documented adjustment process. Crypto spot datasets are eligible for cash-funded paper simulation under `allow_crypto=True` without a mandatory per-token adviser review by default. Set `require_crypto_spot_review=True` to require current, complete, approved review evidence for the exact instrument and `spot` scope. Cash funding, no borrowing/leverage, no interest/swap charges, and ownership/possession before selling remain required. Derivative structures remain excluded.
 
 Optional Parquet conversion and validation:
 
@@ -120,7 +120,7 @@ atlas research paper-simulate \
 
 Each historical replay requires a fresh account identifier. The default local ledger is `.atlas/paper-ledger.sqlite3`; immutable run records are written under `.atlas/runs`. Inspect the run's gate decisions and `audit_chain_verified` value. All fills are simulated at the next bar close and are not broker fills.
 
-FX transaction authorization remains disabled by default. Crypto spot is enabled in the software policy but is not blanket approval: a genuine, current, qualified-adviser review for the exact instrument and spot scope is still required. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded. Never invent review evidence. A software pass is not a fatwa or proof of permissibility.
+FX transaction authorization remains disabled by default. Cash-funded crypto spot is enabled by default without a mandatory per-token review; `require_crypto_spot_review=True` enables that stricter gate. This is an Atlas software policy, not a universal religious ruling on every token or venue. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain excluded. Never invent review evidence. A software pass is not a fatwa or proof of permissibility.
 
 ## 5. Capture supervised forward equity observations
 
