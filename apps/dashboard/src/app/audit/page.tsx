@@ -26,6 +26,14 @@ export default function AuditPage() {
           />
         </Panel>
 
+        <Panel title="Forward strategy observations" subtitle="Local JSONL evidence; not loaded into this dashboard">
+          <EmptyState
+            icon={FileSearch}
+            title="Read-only forward observer available"
+            description="The CLI can capture supervised daily equity snapshots and shadow strategy weights under .atlas/observations. Verify a record with atlas research verify-observation. This observer does not run Shariah/risk gates or create paper orders and fills."
+          />
+        </Panel>
+
         <Panel title="Workspace-wide event timeline" subtitle="Not implemented in local V1">
           <EmptyState
             icon={FileSearch}
