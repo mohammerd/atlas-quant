@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -316,7 +317,7 @@ def run_forward_equity_observation(
             "poll_interval_seconds must be between 300 and 604800 seconds"
         )
     now = clock or (lambda: datetime.now(UTC))
-    pause = sleep or __import__("time").sleep
+    pause = sleep or time.sleep
     started_at = _utc(now(), "clock")
     log = ObservationLog(record_path, session_id, provider)
 
@@ -559,6 +560,15 @@ def run_forward_equity_observation(
         session_status = "interrupted"
     finally:
         ended_at = _utc(now(), "clock")
+        if session_status != "interrupted":
+            if baseline_latest is None:
+                session_status = "no_baseline"
+            elif provider_errors or rejected_snapshots:
+                session_status = "completed_with_errors"
+            elif forward_confirmed:
+                session_status = "forward_bars_confirmed"
+            else:
+                session_status = "no_forward_bars_confirmed"
         log.append(
             "session_ended",
             ended_at,
@@ -579,16 +589,6 @@ def run_forward_equity_observation(
         log.close()
 
     verification = verify_observation_log(record_path)
-    if session_status != "interrupted":
-        if baseline_latest is None:
-            session_status = "no_baseline"
-        elif provider_errors or rejected_snapshots:
-            session_status = "completed_with_errors"
-        elif forward_confirmed:
-            session_status = "forward_bars_confirmed"
-        else:
-            session_status = "no_forward_bars_confirmed"
-
     return ObservationSessionSummary(
         session_id=_safe_session_id(session_id),
         status=session_status,
