@@ -19,6 +19,25 @@ The evaluator requires all of the following to match:
 
 A passing report has a deliberately narrow scope: **internal US equity research only**. It does not mean the provider, licence, reference master, exchange calendar or coverage statement has been independently authenticated. The evaluator records and compares supplied evidence; it cannot verify external contracts or confirm that an external source is truthful.
 
+## CLI command
+
+The evaluator is now available through the local CLI:
+
+```bash
+atlas data check-us-equity-readiness \\
+  --input datasets/aapl.csv \\
+  --evidence datasets/aapl-readiness.json \\
+  --as-of 2026-12-15T12:00:00Z
+```
+
+The input must be a canonical CSV with an adjacent `.csv.manifest.json` sidecar. Atlas loads the CSV bytes, reads the sidecar, verifies the manifest against the file, and binds the verification result to the same loaded CSV checksum. The optional `--as-of` makes rights-expiry checks reproducible; otherwise current UTC time is used.
+
+Exit codes: `0` means the evidence passes for internal research; `1` means the dataset is blocked and the JSON report lists blockers; `2` means the evidence file or command input is malformed or unreadable. A malformed or mismatched manifest is reported as a blocker rather than being silently trusted.
+
+The evidence file must use the strict `atlas.us-equity-readiness-evidence.v1` schema. It contains four sections: `instrument_reference`, `calendar_coverage`, `rights_approval` and `corporate_actions`. Unknown fields are rejected. Corporate-action event types are `stock_split`, `cash_dividend` or an explicitly named unsupported type such as `spin_off`; monetary and ratio values must be JSON decimal strings, not binary floating-point numbers. All dates use `YYYY-MM-DD`, and all timestamps include a timezone.
+
+Do not fill the file with invented approvals or guessed calendar/action records. The evidence must come from the actual licensed provider, a maintained point-in-time reference master, a versioned exchange calendar and a real human rights review. The command validates shape and consistency, not the truth of those external statements.
+
 ## Example integration
 
 The caller must first read the exact CSV and validate its manifest against that file. It must obtain the reference-master, calendar, corporate-action and rights-review records from their respective sources. The core call is then:
@@ -46,7 +65,7 @@ Pass `verified_manifest_sha256` only from the manifest returned by a successful 
 - The current Alpha Vantage adapter does not produce the canonical `XNAS:TICKER` / `XNYS:TICKER` instrument identity and does not supply split/dividend events. It therefore cannot pass this gate as-is.
 - The exchange calendar is supplied as versioned evidence; this module does not independently generate NYSE/Nasdaq holidays, early closes or emergency closures.
 - The reference contract identifies a security as a common stock but does not yet model full historical ticker changes, mergers, delistings or listing-history intervals. These must be covered by a point-in-time reference master before survivorship-safe historical universe research.
-- The current evaluator is not wired into the strategy-promotion CLI. It is a separate domain gate pending a provider adapter and a real sample.
+- The CLI command evaluates a supplied local dataset and evidence bundle, but it is not yet a mandatory dependency of the strategy-promotion CLI or saved research-run creation. That integration follows after the provider and real evidence format are confirmed.
 - Split and dividend effects are not yet posted to the paper ledger. Separate deterministic quantity, cost-basis, entitlement, cash-credit and audit reconciliation tests are required before paper-ledger sign-off.
 - No dashboard endpoint, backend service, broker connector or live order path is introduced.
 
