@@ -15,10 +15,10 @@ const policyRows = [
     tone: "success" as const
   },
   {
-    name: "Crypto transaction authorization",
-    detail: "Disabled by default pending qualified review of the asset, venue, custody and transaction structure.",
-    status: "Disabled",
-    tone: "success" as const
+    name: "Crypto spot transaction authorization",
+    detail: "Spot-only policy enabled. Each exact instrument still requires a current qualified-adviser review; futures, perpetuals and other derivatives remain blocked.",
+    status: "Spot only · review required",
+    tone: "warning" as const
   },
   {
     name: "Equity instrument approval",
