@@ -24,10 +24,11 @@ A passing report has a deliberately narrow scope: **internal US equity research 
 The caller must first read the exact CSV and validate its manifest against that file. It must obtain the reference-master, calendar, corporate-action and rights-review records from their respective sources. The core call is then:
 
 ```python
+verified_manifest = verify_dataset_manifest(csv_path)
 report = evaluate_us_daily_equity_readiness(
     bars,
     verified_manifest,
-    manifest_checksum_verified=True,
+    verified_manifest_sha256=verified_manifest.sha256,
     instrument_reference=instrument_reference,
     calendar_coverage=calendar_coverage,
     rights_approval=rights_approval,
@@ -38,7 +39,7 @@ if not report.ready_for_internal_research:
     raise ValueError(report.blocking_reasons)
 ```
 
-Do not set `manifest_checksum_verified=True` unless `verify_dataset_manifest` succeeded for the actual local CSV and sidecar. Do not fabricate a rights review, instrument reference, calendar or corporate-action event feed for a real dataset. Synthetic fixtures are only for tests.
+Pass `verified_manifest_sha256` only from the manifest returned by a successful `verify_dataset_manifest` call for the actual local CSV and sidecar. The digest must match the manifest supplied to the evaluator. Do not fabricate a rights review, instrument reference, calendar or corporate-action event feed for a real dataset. Synthetic fixtures are only for tests.
 
 ## Known boundaries
 
