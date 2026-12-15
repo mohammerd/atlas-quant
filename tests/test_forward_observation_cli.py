@@ -80,6 +80,36 @@ def test_observe_equity_cli_uses_environment_key_without_recording_it(
     ] * 3
     assert "API-KEY-MUST-NOT-BE-RECORDED" not in record.read_text(encoding="utf-8")
 
+    monkeypatch.setattr(sys, "argv", [
+        "atlas",
+        "research",
+        "verify-observation",
+        "--input", str(record),
+    ])
+    assert cli.main() == 0
+    verification = json.loads(capsys.readouterr().out)
+    assert verification["valid"] is True
+    assert verification["event_count"] > 0
+
+
+def test_verify_observation_cli_returns_nonzero_for_tampered_input(
+    tmp_path,
+    monkeypatch,
+    capsys,
+) -> None:
+    record = tmp_path / "tampered.jsonl"
+    record.write_text('{"not":"an Atlas observation"}\\n', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "atlas",
+        "research",
+        "verify-observation",
+        "--input", str(record),
+    ])
+
+    assert cli.main() == 2
+    verification = json.loads(capsys.readouterr().out)
+    assert verification["valid"] is False
+
 
 def test_observe_equity_cli_requires_key_before_creating_a_session(
     tmp_path,
