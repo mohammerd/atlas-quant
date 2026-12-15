@@ -3,7 +3,7 @@
 **Engineering draft pending independent review by a qualified Shariah adviser. This is not a fatwa.**
 
 ## Purpose
-Commercial return is subordinate to Shariah constraints. The project may research markets, but transaction authorization remains disabled unless the exact instrument, contract, ownership, settlement and execution path have been reviewed under an explicitly adopted methodology.
+Commercial return is subordinate to Shariah constraints. Transaction authorization remains gated on review of the exact instrument, transaction type, ownership, settlement and execution path under an explicitly adopted methodology.
 
 ## Governance
 - No AI model, developer, data provider or test may independently issue a Shariah ruling.
@@ -18,7 +18,7 @@ Interest-based borrowing, leverage, interest/swap charges, short selling, conven
 ## Asset classes
 - **Equities:** only after an adviser approves a named screening methodology and the company passes business-activity and financial screens. Scholarly differences must be documented, not silently combined.
 - **FX:** disabled until an adviser reviews the exact sarf workflow, currencies, settlement timing, possession, broker terms and fees.
-- **Crypto:** research-only by default. Future authorization requires explicit asset-specific and transaction-specific review.
+- **Crypto:** spot transactions are enabled in the current Atlas software policy (`allow_crypto=True`), subject to the same exact-instrument, current, qualified-adviser review gate. This is a software scope decision, not a blanket religious ruling for all tokens or venues. Futures, forwards, options, perpetuals, CFDs and short selling remain excluded pending a separate qualified review and explicit policy change.
 - **Commodities/other:** disabled until ownership, possession, delivery, subject matter and contract are reviewed.
 
 ## Ownership and possession
@@ -31,4 +31,4 @@ No screening threshold or purification percentage is hard-coded. The adviser mus
 Record policy version, instrument, transaction type, reviewer reference, evidence timestamp, decision and explanation. Policy changes are versioned and regression-tested. Before live use, obtain qualified review of the equity standard, named instruments, FX/crypto workflows if enabled, broker/custody/settlement/fees, dividends, purification and any client-money/agency arrangements.
 
 ## Software status
-The present gate is a prototype. Review objects are not digitally signed or authenticated. FX and crypto are disabled by default; equities require a current instrument-specific review record. The demo does not create authentic adviser evidence or authorize real trading.
+The present gate is a prototype. Review objects are not digitally signed or authenticated. FX remains disabled; crypto spot is enabled in the software policy but still requires a current exact-instrument review record. Equities also require current instrument-specific review evidence. The demo does not create authentic adviser evidence or authorize real-money trading.
