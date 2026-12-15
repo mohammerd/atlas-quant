@@ -173,11 +173,11 @@ Do not publish local datasets, review evidence, ledger files or experiment recor
 
 The repository has automated end-to-end tests for reproducible data-to-paper replay, gate outcomes, ledger consistency and audit-chain verification. The Python CI workflow runs pytest and Ruff; Dashboard CI runs TypeScript checking, ESLint and a production Next.js build.
 
-The post-PR-29 main commit (`594b6d6d76e1c9750ff6275be4b3db5a5190bbff`) passed both workflows:
+The post-PR-31 main commit (`aa708c0253becba3ce46d68d19388684286f85a6`) passed both workflows. Python CI reports 271 tests passed and Ruff passed; Dashboard CI completed typecheck, ESLint and production build:
 
-- Python CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074027
-- Dashboard CI: https://github.com/mohammerd/atlas-quant/actions/runs/49630074149
+- Python CI: https://github.com/mohammerd/atlas-quant/actions/runs/49636987816
+- Dashboard CI: https://github.com/mohammerd/atlas-quant/actions/runs/49636987881
 
 **The forward observer is implemented, but no genuine observation session is yet evidenced in the repository.** Run `atlas research observe-equity` against real, entitled equity data and require `forward_bars_confirmed > 0`; verify the JSONL chain with `atlas research verify-observation`. This observer only records shadow strategy weights: it does not evaluate Shariah/risk gates, create paper orders or fills, or write to the paper ledger. The existing `paper-simulate` command remains a historical replay. A separately supervised, gated paper-ledger observation remains a sign-off task if any paper fills are to be permitted, and it requires properly adjusted data plus genuine current instrument-specific qualified-adviser review evidence. Do not describe a CI fixture or historical replay as forward observation.
 
-V1 is not signed off for remote or multi-user deployment. That requires a separate authenticated API, role-based authorization, protected audit storage, backups/recovery and data-entitlement controls.
+V1 is not signed off for remote or multi-user deployment. That requires a separate authenticated API, role-based authorization, protected audit storage, backups/recovery and data-entitlement controls. See [PRE_BACKEND_EXIT_CRITERIA.md](PRE_BACKEND_EXIT_CRITERIA.md) for the ordered data/accounting tasks and backend start gate.
