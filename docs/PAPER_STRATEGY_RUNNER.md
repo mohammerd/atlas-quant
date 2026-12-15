@@ -34,7 +34,7 @@ The strategy receives only `bars[:index + 1]`. It cannot read future bars, the l
 - Buy fills include upward slippage; sell fills include downward slippage. Fees are charged in the quote currency.
 - No signal from the final bar is submitted because no later bar exists for its fill.
 - Every order passes through the combined Shariah/risk gate and is recorded in the SQLite ledger before acceptance or rejection.
-- Missing, unknown, conditional, disputed, expired or mismatched Shariah review evidence blocks the order. FX and crypto remain disabled under the default policy.
+- Missing, unknown, conditional, disputed, expired or mismatched Shariah review evidence blocks the order. FX remains disabled; crypto spot is enabled subject to exact-instrument, current review evidence. Futures and other derivatives remain blocked.
 - The runner creates a new account. Reusing an existing account is rejected to avoid mixing a new experiment with prior portfolio state.
 - A fresh, single-currency local account is used; multi-currency portfolios and FX conversions are not part of this single-instrument runner.
 
