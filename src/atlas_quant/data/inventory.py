@@ -1,4 +1,4 @@
-"""Read-only inventory of canonical CSV datasets for analyst workspaces."""
+"""Read-only inventory of canonical CSV and Atlas Parquet datasets for analyst workspaces."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -10,13 +10,16 @@ from typing import Any
 
 from atlas_quant.data.csv_provider import read_bars
 from atlas_quant.data.dataset_manifest import default_manifest_path, verify_dataset_manifest
+from atlas_quant.data.parquet_store import read_bars_parquet, read_parquet_metadata, sha256_file
 from atlas_quant.data.validation import validate_bars
 
 INVENTORY_SCHEMA = "atlas.dataset-inventory.v1"
 _MAX_ISSUES = 25
+_SUPPORTED_SUFFIXES = {".csv", ".parquet"}
 
 
-def _csv_paths(root: Path, limit: int) -> tuple[list[Path], bool]:
+def _dataset_paths(root: Path, limit: int) -> tuple[list[Path], bool]:
+    """Find supported datasets without traversing hidden or symlinked paths."""
     found: list[Path] = []
     truncated = False
     for current, directory_names, file_names in os.walk(root, followlinks=False):
@@ -27,10 +30,13 @@ def _csv_paths(root: Path, limit: int) -> tuple[list[Path], bool]:
             if not name.startswith(".") and not (current_path / name).is_symlink()
         )
         for name in sorted(file_names):
-            if name.startswith(".") or Path(name).suffix.casefold() != ".csv":
-                continue
             candidate = current_path / name
-            if candidate.is_symlink() or not candidate.is_file():
+            if (
+                name.startswith(".")
+                or candidate.suffix.casefold() not in _SUPPORTED_SUFFIXES
+                or candidate.is_symlink()
+                or not candidate.is_file()
+            ):
                 continue
             found.append(candidate)
             if len(found) > limit:
@@ -55,15 +61,20 @@ def _unique_value(bars: list[Any], field_name: str) -> str | None:
 
 def _inventory_record(root: Path, path: Path) -> dict[str, object]:
     relative_path = path.relative_to(root).as_posix()
-    sidecar = default_manifest_path(path)
+    dataset_format = path.suffix.casefold().lstrip(".")
+    is_csv = dataset_format == "csv"
+    sidecar = default_manifest_path(path) if is_csv else None
     try:
         file_size_bytes = path.stat().st_size
     except OSError:
         file_size_bytes = 0
+
+    unreadable_code = "csv_unreadable" if is_csv else "parquet_unreadable"
     record: dict[str, object] = {
         "id": relative_path,
         "file_name": path.name,
         "relative_path": relative_path,
+        "dataset_format": dataset_format,
         "file_size_bytes": file_size_bytes,
         "sha256": None,
         "instrument_ids": [],
@@ -80,19 +91,43 @@ def _inventory_record(root: Path, path: Path) -> dict[str, object]:
         "validation_status": "unreadable",
         "validation_issue_count": 1,
         "validation_issues": [
-            {"code": "csv_unreadable", "message": "CSV could not be parsed."}
+            {"code": unreadable_code, "message": "Dataset could not be parsed or validated."}
         ],
-        "manifest_status": "missing" if not sidecar.exists() else "invalid",
+        # A Parquet file has embedded metadata, not a detached manifest. Its
+        # embedded fields below are descriptive claims and never upgrade this
+        # manifest or data-rights status.
+        "manifest_status": "missing" if sidecar is None or not sidecar.exists() else "invalid",
         "manifest_provider": None,
         "manifest_retrieved_at": None,
         "data_rights_status": "unverified",
         "corporate_action_coverage": "not_recorded",
         "manifest_adjustment_policy": None,
+        "embedded_source_csv_sha256_claim": None,
+        "embedded_source_manifest_status_claim": None,
+        "embedded_source_manifest_sha256_claim": None,
+        "embedded_source_provider_claim": None,
+        "embedded_data_rights_status_claim": None,
     }
 
     try:
-        record["sha256"] = sha256(path.read_bytes()).hexdigest()
-        bars = read_bars(path)
+        record["sha256"] = sha256_file(path)
+        if is_csv:
+            bars = read_bars(path)
+        else:
+            metadata = read_parquet_metadata(path)
+            bars = read_bars_parquet(path)
+            record.update(
+                {
+                    "embedded_source_csv_sha256_claim": metadata.get("source_csv_sha256"),
+                    "embedded_source_manifest_status_claim": metadata.get("source_manifest_status"),
+                    "embedded_source_manifest_sha256_claim": metadata.get("source_manifest_sha256"),
+                    "embedded_source_provider_claim": metadata.get("source_provider"),
+                    "embedded_data_rights_status_claim": metadata.get(
+                        "source_data_rights_status"
+                    ),
+                }
+            )
+
         report = validate_bars(bars)
         record.update(
             {
@@ -132,23 +167,24 @@ def _inventory_record(root: Path, path: Path) -> dict[str, object]:
         # arbitrary parser exception text in the browser.
         pass
 
-    if sidecar.is_symlink():
-        record["manifest_status"] = "invalid"
-    elif sidecar.is_file():
-        try:
-            manifest = verify_dataset_manifest(path)
-            record.update(
-                {
-                    "manifest_status": "verified",
-                    "manifest_provider": manifest.provider,
-                    "manifest_retrieved_at": manifest.retrieved_at,
-                    "data_rights_status": manifest.data_rights_status,
-                    "corporate_action_coverage": manifest.corporate_action_coverage,
-                    "manifest_adjustment_policy": manifest.adjustment_policy,
-                }
-            )
-        except (OSError, ValueError, RuntimeError):
+    if sidecar is not None:
+        if sidecar.is_symlink():
             record["manifest_status"] = "invalid"
+        elif sidecar.is_file():
+            try:
+                manifest = verify_dataset_manifest(path)
+                record.update(
+                    {
+                        "manifest_status": "verified",
+                        "manifest_provider": manifest.provider,
+                        "manifest_retrieved_at": manifest.retrieved_at,
+                        "data_rights_status": manifest.data_rights_status,
+                        "corporate_action_coverage": manifest.corporate_action_coverage,
+                        "manifest_adjustment_policy": manifest.adjustment_policy,
+                    }
+                )
+            except (OSError, ValueError, RuntimeError):
+                record["manifest_status"] = "invalid"
 
     return record
 
@@ -158,7 +194,7 @@ def build_dataset_inventory(
     *,
     max_files: int = 1000,
 ) -> dict[str, object]:
-    """Build a metadata-only inventory; CSV contents are never included in the output."""
+    """Build a metadata-only CSV/Parquet inventory; raw observations are never returned."""
     if isinstance(max_files, bool) or not isinstance(max_files, int) or not 1 <= max_files <= 10000:
         raise ValueError("max_files must be an integer between 1 and 10000")
 
@@ -172,7 +208,7 @@ def build_dataset_inventory(
         truncated = False
     else:
         resolved_root = root.resolve()
-        paths, truncated = _csv_paths(resolved_root, max_files)
+        paths, truncated = _dataset_paths(resolved_root, max_files)
         records = [_inventory_record(resolved_root, path) for path in paths]
 
     summary = {
