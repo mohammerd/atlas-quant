@@ -30,9 +30,22 @@ def test_expired_review_is_blocked():
     old = replace(review(), expires_at=NOW - timedelta(seconds=1))
     assert evaluate_trade(proposal(), old, now=NOW).code == "expired_shariah_review"
 
-def test_crypto_disabled_by_default():
+def test_crypto_spot_is_enabled_by_default_but_requires_exact_review():
     item = proposal(asset_class=AssetClass.CRYPTO)
-    assert evaluate_trade(item, None, now=NOW).code == "asset_class_disabled"
+    assert ShariahPolicy().allow_crypto is True
+    assert evaluate_trade(item, None, now=NOW).code == "missing_shariah_review"
+
+    decision = evaluate_trade(item, review(), now=NOW)
+    assert decision.policy_checks_passed
+    assert decision.policy_version == "0.2.0"
+
+
+def test_crypto_futures_remain_blocked():
+    item = proposal(
+        asset_class=AssetClass.CRYPTO,
+        transaction_kind=TransactionKind.FUTURE,
+    )
+    assert evaluate_trade(item, review(), now=NOW).code == "prohibited_transaction_structure"
 
 def test_perpetual_is_blocked():
     item = proposal(transaction_kind=TransactionKind.PERPETUAL)
