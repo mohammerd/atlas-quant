@@ -132,14 +132,14 @@ def _actions(*, instrument_id="XNAS:AAPL", coverage_start=date(2024, 1, 1),
     )
 
 
-def _evaluate(*, bars=None, manifest=None, manifest_verified=True,
+def _evaluate(*, bars=None, manifest=None, verified_manifest_sha=DATASET_SHA,
               instrument_reference=None, calendar=None, rights=None, actions=None, as_of=AS_OF):
     values = bars if bars is not None else _bars()
     source_manifest = manifest if manifest is not None else _manifest(values)
     return evaluate_us_daily_equity_readiness(
         values,
         source_manifest,
-        manifest_checksum_verified=manifest_verified,
+        verified_manifest_sha256=verified_manifest_sha,
         instrument_reference=instrument_reference or _instrument_reference(
             instrument_id=values[0].instrument_id
         ),
@@ -166,7 +166,7 @@ def test_missing_manifest_blocks_readiness():
     report = evaluate_us_daily_equity_readiness(
         _bars(),
         None,
-        manifest_checksum_verified=False,
+        verified_manifest_sha256=None,
         instrument_reference=_instrument_reference(),
         calendar_coverage=_calendar(),
         rights_approval=None,
@@ -181,7 +181,7 @@ def test_missing_manifest_blocks_readiness():
 
 
 def test_unverified_manifest_blocks_readiness():
-    report = _evaluate(manifest_verified=False)
+    report = _evaluate(verified_manifest_sha=None)
     assert "dataset_manifest_not_verified" in {
         issue.code for issue in report.blocking_reasons
     }
@@ -277,7 +277,7 @@ def test_instrument_reference_is_required_and_must_match_exchange_identity():
     report = evaluate_us_daily_equity_readiness(
         _bars(),
         _manifest(),
-        manifest_checksum_verified=True,
+        verified_manifest_sha256=DATASET_SHA,
         instrument_reference=None,
         calendar_coverage=_calendar(),
         rights_approval=_rights(),
