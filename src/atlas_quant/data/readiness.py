@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 import re
 
@@ -75,6 +75,50 @@ class USListedCommonStockReference:
             raise ValueError("instrument exchange must match its qualified identifier")
         if self.currency != "USD":
             raise ValueError("US V1 common-stock reference currency must be USD")
+        for field_name in ("source", "source_revision"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must not be empty")
+        object.__setattr__(
+            self, "retrieved_at", _normalize_utc(self.retrieved_at, "retrieved_at")
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class USMarketCalendarCoverage:
+    """Versioned expected daily trading sessions for one US exchange."""
+
+    exchange: USExchange
+    coverage_start: date
+    coverage_end: date
+    session_dates: tuple[date, ...]
+    source: str
+    source_revision: str
+    retrieved_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.exchange, USExchange):
+            raise TypeError("exchange must be a USExchange")
+        for field_name in ("coverage_start", "coverage_end"):
+            value = getattr(self, field_name)
+            if not isinstance(value, date) or isinstance(value, datetime):
+                raise TypeError(f"{field_name} must be a date")
+        if self.coverage_end < self.coverage_start:
+            raise ValueError("calendar coverage_end cannot be earlier than coverage_start")
+        if not isinstance(self.session_dates, tuple):
+            raise TypeError("session_dates must be an immutable tuple")
+        if any(
+            not isinstance(session, date) or isinstance(session, datetime)
+            for session in self.session_dates
+        ):
+            raise TypeError("session_dates must contain dates")
+        if tuple(sorted(set(self.session_dates))) != self.session_dates:
+            raise ValueError("session_dates must be unique and in ascending order")
+        if any(
+            not self.coverage_start <= session <= self.coverage_end
+            for session in self.session_dates
+        ):
+            raise ValueError("session date falls outside declared calendar coverage")
         for field_name in ("source", "source_revision"):
             value = getattr(self, field_name)
             if not isinstance(value, str) or not value.strip():
@@ -157,6 +201,7 @@ def evaluate_us_daily_equity_readiness(
     *,
     manifest_checksum_verified: bool,
     instrument_reference: USListedCommonStockReference | None,
+    calendar_coverage: USMarketCalendarCoverage | None,
     rights_approval: DataRightsApproval | None,
     corporate_actions: EquityCorporateActionSnapshot | None,
     as_of: datetime,
@@ -286,6 +331,13 @@ def evaluate_us_daily_equity_readiness(
                     "mixed_data_venues",
                     "dataset must use one provider/data venue",
                 ))
+            if len({bar.venue for bar in materialized}) == 1 and (
+                manifest.venue != materialized[0].venue
+            ):
+                issues.append(DatasetReadinessIssue(
+                    "manifest_venue_mismatch",
+                    "manifest data venue does not match market bars",
+                ))
             if len({bar.source for bar in materialized}) != 1:
                 issues.append(DatasetReadinessIssue(
                     "mixed_data_sources",
@@ -309,6 +361,51 @@ def evaluate_us_daily_equity_readiness(
             "instrument_reference_mismatch",
             "instrument reference does not match the market bars",
         ))
+
+    if calendar_coverage is None:
+        issues.append(DatasetReadinessIssue(
+            "market_calendar_coverage_missing",
+            "a versioned Nasdaq/NYSE trading-calendar schedule is required",
+        ))
+    elif materialized:
+        if instrument_id is not None:
+            prefix = instrument_id.split(":", maxsplit=1)[0]
+            expected_exchange = (
+                USExchange.NASDAQ if prefix == USExchange.NASDAQ.value
+                else USExchange.NYSE if prefix == USExchange.NYSE.value
+                else None
+            )
+            if expected_exchange is not None and calendar_coverage.exchange is not expected_exchange:
+                issues.append(DatasetReadinessIssue(
+                    "market_calendar_exchange_mismatch",
+                    "trading calendar exchange does not match the instrument listing",
+                ))
+        start_date = min(bar.timestamp.astimezone(UTC).date() for bar in materialized)
+        end_date = max(bar.timestamp.astimezone(UTC).date() for bar in materialized)
+        if calendar_coverage.coverage_start > start_date or calendar_coverage.coverage_end < end_date:
+            issues.append(DatasetReadinessIssue(
+                "market_calendar_history_incomplete",
+                "trading calendar does not cover the full market-bar date range",
+            ))
+        expected_sessions = {
+            session for session in calendar_coverage.session_dates
+            if start_date <= session <= end_date
+        }
+        observed_sessions = {
+            bar.timestamp.astimezone(UTC).date() for bar in materialized
+        }
+        missing_sessions = expected_sessions - observed_sessions
+        unexpected_sessions = observed_sessions - expected_sessions
+        if missing_sessions:
+            issues.append(DatasetReadinessIssue(
+                "market_data_sessions_missing",
+                f"market data is missing {len(missing_sessions)} expected exchange session(s)",
+            ))
+        if unexpected_sessions:
+            issues.append(DatasetReadinessIssue(
+                "market_data_contains_non_session_dates",
+                f"market data contains {len(unexpected_sessions)} date(s) absent from the exchange calendar",
+            ))
 
     if rights_approval is None:
         issues.append(DatasetReadinessIssue(
