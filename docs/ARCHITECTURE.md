@@ -1,20 +1,33 @@
-# Project Atlas architecture — Phase 1
+# Project Atlas architecture — V1
 
 ## Operating mode
-Local-first research and paper-investment preparation. No order router, broker credentials, live execution, custody or investment-advice functionality.
 
-## Layers
-1. Read-only provider adapters for Binance public spot klines and Alpha Vantage daily equity/FX data.
-2. Canonical market-data contract with timezone-aware timestamps, OHLC, volume semantics, currency and provenance.
-3. Optional PyArrow Parquet snapshots and DuckDB analytics for local dataset profiling; CSV remains the current research-command input.
-3. Data-quality checks for malformed values, invalid OHLC ranges, duplicates and negative volume.
-4. Research and backtesting with single-instrument, multi-asset fixed-weight, out-of-sample and walk-forward evaluation. The portfolio benchmark uses exact shared timestamps and does not create an executable order in Phase 1.
-5. Shariah governance requiring current instrument- and transaction-scoped review evidence.
-6. Portfolio analytics for fixed-weight historical allocation research; independent portfolio risk controls remain future work.
-7. Future paper ledger for cash, holdings, fees and settlement; no broker orders.
+Local-first quantitative research and paper-investment preparation. V1 has no broker credentials, exchange-private API access, live order router, custody, deposits, withdrawals or investment-advice functionality. The dashboard's file-backed APIs are enabled only for local development.
+
+## Implemented layers
+
+1. **Market data:** canonical local CSV inputs plus read-only Binance public spot, Alpha Vantage daily equity/FX and optional CCXT public spot adapters. Provider terms, data entitlements and corporate-action treatment remain separate review obligations.
+2. **Canonical data contract:** typed market bars with timezone-aware UTC timestamps, decimal OHLCV, volume semantics, quote currency, timeframe, source and adjustment labels.
+3. **Validation and provenance:** timestamp/order/duplicate/OHLCV validation, CSV SHA-256 sidecar manifests, versioned exact-decimal PyArrow Parquet snapshots and DuckDB coverage profiling. Parquet metadata is descriptive and is not a signed provider attestation.
+4. **Research:** single-instrument long-only backtesting, point-in-time features, purged chronological LightGBM evaluation, expanding walk-forward testing and fixed-weight multi-asset portfolio backtesting using exact shared timestamps.
+5. **Shariah governance:** exact-instrument and transaction-scope review records, current-date checks and default-deny handling for unknown, missing, expired, disputed, conditional or mismatched evidence. FX and crypto authorization remain disabled by default.
+6. **Independent risk:** fail-closed market-data freshness/validity checks, cash and exposure limits, order-notional limits, order-frequency/cooldown rules, daily-loss and drawdown circuit breakers, and a manual halt.
+7. **Paper simulation and accounting:** a deterministic, single-instrument-per-run strategy replay fills at the next bar close after both gates pass. SQLite stores decimal-safe cash, long positions, orders, fills and per-account hash-chained audit events. A fresh account is required for each historical replay.
+8. **Local dashboard:** Next.js/React/TypeScript pages display metadata-only dataset inventory, saved research and paper-run artefacts, paper outcomes and governance boundaries. Local API routes are development-only and loopback-bound.
+
+## Explicit V1 boundaries
+
+- The multi-asset portfolio command is a historical research benchmark; it is not a multi-asset paper execution engine.
+- The paper simulator is a historical replay, not a continuously running forward-observation service or a broker-fill model.
+- The local SQLite hash chain detects ordinary record modification but is not tamper-proof against an actor who can replace the database or rewrite the chain.
+- Dataset inventory and experiment APIs have no authentication or role-based authorization and must not be exposed remotely.
+- The dashboard does not fetch live prices or display fabricated portfolio balances.
+- A software Shariah-policy pass is not a fatwa, authenticated adviser signature or proof that an asset or transaction is permissible.
 
 ## Market posture
-Equities are the first candidate for deeper research but require exact issuer screening. FX remains research-only until its sarf workflow is reviewed. Crypto remains research-only by default due to differing scholarly positions and asset/venue-specific matters. Data availability does not establish permissibility.
+
+Equities are the first candidate for paper research, but require exact-instrument, current, qualified adviser evidence and appropriate data adjustments/rights. FX remains research-only until its sarf workflow and settlement/possession mechanics are reviewed. Crypto remains research-only by default due to differing scholarly positions and asset/venue-specific matters. Data availability does not establish permissibility.
 
 ## Technology
-Python 3.12+, standard library, CSV, PyArrow and DuckDB. Parquet/DuckDB are optional dependencies used for versioned analytical snapshots and metadata/coverage profiling; research and gated paper commands accept CSV or Atlas Parquet inputs, while the transactional paper ledger remains SQLite. Polars is deferred until profiling demonstrates a measured need. LEAN and NautilusTrader are evaluation candidates, not Phase 1 dependencies. LightGBM is optional for leakage-aware research; PyTorch is deferred until a well-defined dataset and baseline justify neural models.
+
+Python 3.12+ and the standard library own the canonical contracts, CLI, Decimal accounting, policy and risk decisions. PyArrow and DuckDB are optional data dependencies; research and paper-simulation commands accept CSV or Atlas Parquet. SQLite is the local transactional paper ledger. LightGBM is an optional research extra; CCXT is an optional public-spot adapter. Polars is deferred until profiling demonstrates a measured need. LEAN and NautilusTrader remain evaluation candidates, not V1 dependencies. PyTorch is deferred until a well-defined dataset and baseline justify neural models.
