@@ -1,12 +1,12 @@
 # Pre-backend exit criteria: data, accounting and V1 evidence
 
-**Status:** planning decision for the next engineering milestone  
+**Status:** US equities selected; provider qualification and corporate-action accounting remain open  
 **Reviewed:** 15 December 2026  
-**Baseline:** `main` at `aa708c0253becba3ce46d68d19388684286f85a6`
+**Baseline before this PR:** `main` at `9ffd55d48efa442acf30d46a16da0b59a834e82e`
 
 ## Decision
 
-Do not begin the multi-user backend yet. Finish the local-first market-data and corporate-action contracts first. Atlas currently has raw daily equity ingestion, research/backtesting, a historical single-instrument paper simulator and a read-only forward shadow observer. It does not yet have a qualified corporate-action-aware equity dataset, a licensed production data arrangement, or a completed real-data forward paper-ledger record.
+Do not begin the multi-user backend yet. US-listed common stocks on Nasdaq and NYSE are now the first market, with daily USD data as the V1 target. Finish the local-first market-data, reference-data, calendar, rights and corporate-action gates first. Atlas has research/backtesting, a historical single-instrument paper simulator and a read-only forward shadow observer, but it does not yet have a provider-approved, corporate-action-qualified US equity dataset or a completed real-data forward paper-ledger record.
 
 The next milestone is therefore **equity data qualification and corporate-action accounting**. It is a dependency of trustworthy research results, paper-ledger reconciliation and any backend schema.
 
@@ -14,65 +14,22 @@ The next milestone is therefore **equity data qualification and corporate-action
 
 - Canonical Decimal OHLCV bars and CSV/Parquet import, validation and provenance checks.
 - Read-only public data adapters for Alpha Vantage, Binance spot and optional CCXT spot.
-- An Alpha Vantage daily equity adapter, but its OHLCV is explicitly marked `unadjusted`.
+- An Alpha Vantage daily equity adapter, but its OHLCV is explicitly marked `unadjusted` and does not yet map to the canonical US exchange-qualified instrument identity.
+- Typed, versioned stock-split, cash-dividend and unsupported-action records with snapshot hashing and fail-closed event validation (`src/atlas_quant/data/corporate_actions.py`).
+- An initial US daily-equity readiness evaluator covering raw USD bars, common-stock reference identity, manifest checksum binding, explicit internal-use rights, exchange-session coverage and corporate-action history (`src/atlas_quant/data/readiness.py`). It is not yet wired into the CLI or research-promotion gate; external evidence remains manually supplied and unauthenticated by the evaluator.
 - A dataset manifest and a research-promotion evidence gate with separate manifest, data-rights and corporate-action review booleans.
 - A historical one-instrument paper runner, SQLite ledger, Shariah/risk pre-trade gates and audit-chain verification.
 - A foreground Alpha Vantage daily-equity observer that records a baseline, provisional/confirmed bars and shadow strategy weights. It does not touch the paper ledger or evaluate the Shariah/risk gates.
 
-The code does not currently model split, cash-dividend, bonus-issue or rights-issue events as first-class accounting inputs. A free-text adjustment label is not sufficient to establish that returns and account balances are correct.
+Corporate actions are now typed as data inputs, but they are not yet applied to paper positions or the ledger. The accounting layer still needs split unit/cost-basis handling, dividend entitlement and cash-credit handling, idempotency, revision conflict handling and reconciliation tests. Bonus/rights issues and other unsupported actions continue to block readiness.
 
 ## Provider research and selection
 
-Provider coverage and price pages were checked on 15 December 2026. Prices are indicative published list prices; confirm the latest quote, applicable tax, market coverage, and permitted use directly with the provider before subscribing.
+US equities were selected as the first market on 15 December 2026. The first data scope is daily USD common stocks primarily listed on Nasdaq and NYSE.
 
-### Candidate A — Nigerian Exchange (NGX) official API
+The current provider shortlist and provider-specific coverage, pricing and licensing questions are maintained in [US equities V1 scope and provider evaluation](US_EQUITIES_V1_SCOPE.md). Tiingo is the first candidate to request a written startup quote and matched raw-bars/corporate-actions sample from; Massive is the commercial comparison candidate; the existing Alpha Vantage adapter remains a technical/internal adapter only. **No provider is approved or selected yet.**
 
-The NGX developer portal currently lists these annual products:
-
-| Product | Published local price | What it provides |
-|---|---:|---|
-| End-of-day prices | ₦125,000 | Daily market prices for listed securities |
-| Interday prices | ₦300,000 | OHLCV history up to 10 years for specified securities |
-| Historical dividends — selected security | ₦250,000 | Historical dividends for one or more selected securities |
-| Historical dividends — all securities | ₦600,000 | Historical dividends across listed firms |
-| NGX news and corporate actions | ₦650,000 | News and corporate-action information |
-
-Sources:
-- NGX API products and prices: https://marketdataapiv3.ngxgroup.com/portal/getstarted/index
-- NGX data access and market-data agreement information: https://ngxgroup.com/exchange/data/
-- NGX data pricing, policies and contracts: https://ngxgroup.com/exchange/data/data-pricing-policies-contracts/
-- NGX authorized data vendors: https://ngxgroup.com/exchange/data/vendors-list/
-
-**Assessment:** this is the first provider to evaluate if Nigeria is the first target market. Ask NGX to confirm the precise instrument universe, historical coverage, data fields, adjustment factors, dividend and split/bonus/rights event completeness, corrections policy, authentication and quotas, and rights for local storage, internal research, charting, derivative calculations and external display. Do not assume that buying an API product grants every redistribution or derived-data right. NGX's published policy states that usage and dissemination are governed by its market-data agreements; confirm the current agreement and required permission for Atlas's exact use case.
-
-The lowest published price is not necessarily the correct product. The EOD price product may be sufficient for a display proof of concept but is not the same as the 10-year interday history or the separate corporate-action/dividend products needed for historical research accounting.
-
-### Candidate B — EOD Historical Data (EODHD)
-
-EODHD lists the Nigerian Stock Exchange using the `XNSA` exchange code. Its published personal EOD All-World plan is $19.99 monthly or $199 annually; the free tier lists 20 calls per day and one year of EOD, splits and dividends. These are personal-use plans.
-
-Its corporate pricing page lists an internal-use commercial plan at $499 monthly ($4,990 annually) and an enterprise plan at $2,499 monthly ($24,990 annually). The internal-use plan explicitly does not permit sharing data outside the company. A data services agreement is shown as included with the enterprise plan. Atlas must obtain written confirmation of the exact permitted rights before using EODHD data in a product or sharing it with external users.
-
-Sources:
-- NGX/XNSA coverage: https://eodhd.com/list-of-stock-markets
-- Personal pricing: https://eodhd.com/pricing/
-- Personal plan scope: https://eodhd.com/help/plans
-- Commercial/B2B pricing and use limits: https://eodhd.com/commercial-pricing
-- Data adjustment methodology: https://eodhd.com/help/methodology
-
-EODHD documents that raw OHLC remains unadjusted, adjusted close includes splits and dividends, and volume is adjusted for splits. It also documents split-adjusted OHLC through its Technical API and a method for deriving fully adjusted OHLC. Its historical adjusted-close series may be recalculated when later corporate actions are added. Therefore the adapter must preserve raw values, the adjustment methodology, the retrieval timestamp and the exact data snapshot; it must not silently replace raw execution prices with dividend-adjusted history.
-
-**Assessment:** useful for a personal technical evaluation and possibly an internal dataset pilot, but not approved as Atlas's product data source until the commercial/display/redistribution rights and NGX data lineage are confirmed in writing.
-
-### Candidate C — Financial Modeling Prep (FMP)
-
-FMP's published Ultimate tier lists global coverage and 30+ years of history at $99 per month when billed annually. FMP's FAQ distinguishes close adjusted for splits from adjusted close adjusted for splits and dividends. Its pricing page says displaying or redistributing FMP data requires a specific Data Display and Licensing Agreement.
-
-Sources:
-- Pricing and coverage: https://site.financialmodelingprep.com/pricing-plans
-- Adjusted price FAQ: https://site.financialmodelingprep.com/faqs
-
-**Assessment:** keep as a comparison candidate. Confirm NGX ticker coverage, required tier and written licence before investing in an adapter. A global plan label alone is not evidence that a particular exchange or instrument is covered.
+Do not buy a subscription or build a production adapter until the provider confirms in writing the rights for private storage, internal research, derived analytics, dashboard display and any future customer access. A low-cost personal plan must not be assumed to cover business or redistribution use. Keep raw samples and API credentials out of Git.
 
 ## Required data contract before an adapter is promoted
 
@@ -85,13 +42,13 @@ Atlas must preserve the difference between market observations and corporate-act
 5. **Adjustment views:** raw prices, split-adjusted series and total-return/dividend-adjusted series must be distinguishable. Total-return adjusted bars are useful for some research comparisons but are not historical executable fill prices. The selected series and adjustment methodology must be explicit in every run.
 6. **Revisions:** provider corrections or revised adjustment factors create a new immutable dataset snapshot with a new checksum and retrieval timestamp. Existing research runs keep their original dataset identity.
 
-The first implementation should support split and cash-dividend events end-to-end. Unsupported events must block research promotion and paper-ledger sign-off until implemented and independently tested.
+Typed split and cash-dividend event contracts are implemented. End-to-end accounting remains incomplete: splits and dividends must be applied exactly once and reconciled through cash, units, cost basis, equity and immutable audit events. Unsupported events must block research promotion and paper-ledger sign-off until implemented and independently tested.
 
 ## Work to finish before backend
 
 ### Milestone 1 — choose the first market and obtain data rights
 
-- Select the first equity universe: NGX or another explicitly named exchange.
+- US-listed common stocks on Nasdaq and NYSE are selected as the first equity universe. The market selection is closed; the data-provider selection remains open.
 - Request a representative sample from the provider, including raw daily OHLCV and the related split/dividend/corporate-action history for the same instruments and dates.
 - Obtain written terms for internal storage, research, derived analytics, dashboard display, customer access, retention and redistribution. Record which uses are permitted and which are prohibited.
 - Confirm the exact symbols, exchange codes, quote currencies, trading timezone/calendar, history depth, missing-day conventions and provider correction policy.
@@ -113,7 +70,8 @@ The first implementation should support split and cash-dividend events end-to-en
 
 ### Milestone 3 — data readiness and promotion
 
-- Add a dataset readiness report with separate blockers for provenance, provider entitlement, corporate-action coverage, adjustment mode, calendar/gaps, symbol identity and unsupported events.
+- An initial US-specific readiness evaluator is implemented. It blocks missing or mismatched provenance, checksum verification, provider rights, common-stock identity, exchange calendar/session coverage, raw adjustment mode and corporate-action evidence. See [US equity dataset readiness](US_EQUITY_DATA_READINESS.md).
+- Still required: generate calendar evidence from a versioned and independently reviewed Nasdaq/NYSE schedule; connect a point-in-time reference master with listing-history coverage; load real provider data and action snapshots; and integrate the report into the CLI and research-promotion gate.
 - Keep legal/data-rights review and qualified Shariah review as distinct human-evidence requirements. An adapter or schema validator cannot authenticate either one.
 - Make research promotion consume validated dataset-readiness evidence rather than accepting an unrelated boolean claim that corporate actions were reviewed.
 - Ensure an unadjusted equity dataset cannot be labelled corporate-action-ready for long-horizon return research.
