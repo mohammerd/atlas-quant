@@ -199,7 +199,7 @@ def evaluate_us_daily_equity_readiness(
     bars: Sequence[MarketBar],
     manifest: DatasetManifest | None,
     *,
-    manifest_checksum_verified: bool,
+    verified_manifest_sha256: str | None,
     instrument_reference: USListedCommonStockReference | None,
     calendar_coverage: USMarketCalendarCoverage | None,
     rights_approval: DataRightsApproval | None,
@@ -208,13 +208,16 @@ def evaluate_us_daily_equity_readiness(
 ) -> USDailyEquityReadinessReport:
     """Evaluate whether one raw US daily-equity snapshot is fit for internal research.
 
-    The caller may set manifest_checksum_verified=True only after a successful
+    The caller may pass verified_manifest_sha256 only from a successful
     verify_dataset_manifest call against the actual local file and sidecar.
     This evaluator cannot independently inspect the filesystem or authenticate
     provider and reviewer statements.
     """
-    if not isinstance(manifest_checksum_verified, bool):
-        raise TypeError("manifest_checksum_verified must be a boolean")
+    if verified_manifest_sha256 is not None and (
+        not isinstance(verified_manifest_sha256, str)
+        or not _SHA256_PATTERN.fullmatch(verified_manifest_sha256)
+    ):
+        raise ValueError("verified_manifest_sha256 must be a lowercase SHA-256 digest or null")
     instant = _normalize_utc(as_of, "as_of")
     issues: list[DatasetReadinessIssue] = []
 
@@ -263,6 +266,11 @@ def evaluate_us_daily_equity_readiness(
             ))
 
     if manifest is None:
+        if verified_manifest_sha256 is not None:
+            issues.append(DatasetReadinessIssue(
+                "manifest_verification_without_manifest",
+                "a verified manifest digest was supplied without a manifest",
+            ))
         issues.append(DatasetReadinessIssue(
             "dataset_manifest_missing",
             "a provenance manifest is required",
@@ -270,10 +278,10 @@ def evaluate_us_daily_equity_readiness(
         manifest_sha256 = None
     else:
         manifest_sha256 = manifest.sha256
-        if not manifest_checksum_verified:
+        if verified_manifest_sha256 != manifest.sha256:
             issues.append(DatasetReadinessIssue(
                 "dataset_manifest_not_verified",
-                "manifest checksum and metadata must be verified against the actual dataset file",
+                "the exact manifest SHA-256 must be verified against the actual dataset file",
             ))
         if instrument_id is not None and manifest.instrument_id != instrument_id:
             issues.append(DatasetReadinessIssue(
