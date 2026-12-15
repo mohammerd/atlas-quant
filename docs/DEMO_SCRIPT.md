@@ -6,6 +6,6 @@ Duration: 5–8 minutes. Local software and read-only historical data only. No o
 2. Run data validation on a sourced provider dataset or the explicitly illustrative fixture.
 3. Run the coverage report and compare counts, sources, venues and volume semantics.
 4. Run atlas demo and show unreviewed equity, leveraged FX and crypto perpetual examples are blocked.
-5. Explain that review records are not authenticated, equity screening methodology is not adopted, FX and crypto authorization remain disabled, and no live execution exists.
+5. Explain that review records are not authenticated, equity screening methodology is not adopted, FX authorization remains disabled, crypto spot requires a current exact-instrument review, futures/perpetuals remain excluded, and no live execution exists.
 
 Success requires reproducible setup, passing tests, honest disclosure of fixture vs live data, and no real-money orders or credentials.
