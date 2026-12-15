@@ -1,7 +1,7 @@
 # Atlas V1 — seven-day build and test plan
 
 **Planning window:** Monday 14 December to Sunday 20 December 2026  
-**Repository baseline:** `main` after merged PR #29 (15 December 2026)  
+**Repository baseline:** `main` after merged PR #31 (15 December 2026)  
 **Release target:** local-first V1 research and paper-trading demo  
 **Operating boundary:** no real-money orders, broker credentials, exchange private APIs, custody, withdrawals, leverage or unattended live execution.
 
@@ -45,7 +45,7 @@ The code and automated test suite are substantially implemented. V1 operational 
 - A deterministic long-only, cash-funded paper execution simulator with a persistent ledger.
 - Independent pre-trade risk checks and the existing default-deny Shariah review gate.
 - Saved paper portfolio, positions, order decisions, risk outcomes and per-run audit-chain verification in the local dashboard; workspace-wide audit events remain out of V1.
-- Automated tests, an end-to-end replay and a forward paper-observation run using public data only.
+- Automated tests, reproducible historical replay and a supervised read-only forward shadow-observation session using explicitly entitled data. Shadow observation does not create paper fills; a gated paper-ledger observation is a separate sign-off requirement.
 
 ### Explicitly out of scope for V1
 
@@ -247,7 +247,22 @@ Shariah policy gate ---- Risk gate
 
 The strategy proposes; it does not authorize. The governance and risk layers are independent of strategy implementation. The paper simulator is the only execution destination in V1.
 
-## 6. Next after V1
+## 6. Pre-backend exit gate
+
+Do not start the multi-user backend until the data and accounting contracts are reliable. The next engineering phase is corporate-action-aware equity data readiness, not authentication or database scaffolding.
+
+The required order is:
+
+1. Choose the first exchange and confirm provider coverage and written rights for storage, analysis, derived results and any future external display.
+2. Freeze canonical raw-bar and corporate-action contracts. Implement split and cash-dividend events first; block unsupported rights issues, spin-offs, mergers, symbol changes and delistings rather than silently ignoring them.
+3. Preserve raw executable OHLC separately from split-adjusted and total-return views. Apply splits to units/cost basis and dividend entitlements to cash exactly once.
+4. Add a dataset readiness gate that consumes verified provenance, explicit rights review, corporate-action coverage, adjustment method, exchange calendar and unsupported-action status.
+5. Run the forward observer on entitled real data and separately reconcile a fresh Shariah/risk-gated paper-ledger run with genuine instrument-specific adviser evidence.
+6. Freeze the data, review, portfolio and audit domain contracts; only then design the API and persistent multi-user backend.
+
+See [PRE_BACKEND_EXIT_CRITERIA.md](PRE_BACKEND_EXIT_CRITERIA.md) for the provider comparison, NGX/EODHD/FMP evidence, published prices, data-rights cautions, corporate-action design, acceptance checks and proposed backend stack.
+
+## 7. Next after V1
 
 Only after the paper V1 passes its test evidence should Atlas evaluate:
 - LEAN engine parity on a small, fixed historical dataset.
