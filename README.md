@@ -68,6 +68,12 @@ atlas research portfolio-backtest \
 
 Without `--weight`, Atlas uses equal weights. Explicit weights must cover every instrument and sum to 1.0 or less; the remainder stays in zero-yield cash. Atlas requires the same quote currency and bar timeframe and uses only exact shared UTC timestamps. Missing prices are not forward-filled. The portfolio is rebalanced at each shared close, with estimated fees and slippage charged on traded weight. The engine does not optimize weights, convert currencies, model corporate actions, or create orders. See [docs/PORTFOLIO_RESEARCH.md](docs/PORTFOLIO_RESEARCH.md) for the execution contract and limitations.
 
+## Supervised forward equity observation
+
+Atlas includes a foreground, read-only daily equity observer. It records a baseline, newly confirmed daily bars and shadow strategy target weights in a hash-chained JSONL record. It does not create paper orders, evaluate Shariah/risk gates or write to the paper ledger. Alpha Vantage daily equity data is unadjusted and its usage rights remain subject to provider terms.
+
+See [docs/FORWARD_PAPER_OBSERVATION.md](docs/FORWARD_PAPER_OBSERVATION.md) for setup, command options and evidence limitations.
+
 ## Run the predictive research experiment
 
 Install the optional LightGBM research dependency:
