@@ -10,7 +10,7 @@ Local-first quantitative research and paper-investment preparation. V1 has no br
 2. **Canonical data contract:** typed market bars with timezone-aware UTC timestamps, decimal OHLCV, volume semantics, quote currency, timeframe, source and adjustment labels.
 3. **Validation and provenance:** timestamp/order/duplicate/OHLCV validation, CSV SHA-256 sidecar manifests, versioned exact-decimal PyArrow Parquet snapshots and DuckDB coverage profiling. Parquet metadata is descriptive and is not a signed provider attestation.
 4. **Research:** single-instrument long-only backtesting, point-in-time features, purged chronological LightGBM evaluation, expanding walk-forward testing and fixed-weight multi-asset portfolio backtesting using exact shared timestamps.
-5. **Shariah governance:** exact-instrument and transaction-scope review records, current-date checks and default-deny handling for unknown, missing, expired, disputed, conditional or mismatched evidence. FX and crypto authorization remain disabled by default.
+5. **Shariah governance:** exact-instrument and transaction-scope review records, current-date checks and default-deny handling for unknown, missing, expired, disputed, conditional or mismatched evidence. FX remains disabled; crypto spot is enabled subject to the exact-instrument spot-review gate, while futures and other derivatives remain blocked.
 6. **Independent risk:** fail-closed market-data freshness/validity checks, cash and exposure limits, order-notional limits, order-frequency/cooldown rules, daily-loss and drawdown circuit breakers, and a manual halt.
 7. **Paper simulation and accounting:** a deterministic, single-instrument-per-run strategy replay fills at the next bar close after both gates pass. SQLite stores decimal-safe cash, long positions, orders, fills and per-account hash-chained audit events. A fresh account is required for each historical replay.
 8. **Local dashboard:** Next.js/React/TypeScript pages display metadata-only dataset inventory, saved research and paper-run artefacts, paper outcomes and governance boundaries. Local API routes are development-only and loopback-bound.
@@ -28,7 +28,7 @@ Local-first quantitative research and paper-investment preparation. V1 has no br
 
 ## Market posture
 
-Equities are the first candidate for paper research, but require exact-instrument, current, qualified adviser evidence and appropriate data adjustments/rights. FX remains research-only until its sarf workflow and settlement/possession mechanics are reviewed. Crypto remains research-only by default due to differing scholarly positions and asset/venue-specific matters. Data availability does not establish permissibility.
+Equities require exact-instrument, current, qualified-adviser evidence and appropriate data adjustments/rights. FX remains research-only until its sarf workflow and settlement/possession mechanics are reviewed. Crypto spot may enter the paper-trading path only with a current, approved review for the exact instrument and spot transaction scope; venue and asset due diligence still apply. Futures and other derivative structures remain excluded. Data availability does not establish permissibility.
 
 ## Technology
 
