@@ -334,7 +334,9 @@ def _run_create_research_proof(args: argparse.Namespace) -> int:
     bundle = build_research_commitment(payload)
     destination = Path(args.output)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("x", encoding="utf-8", newline="\n") as handle:
+    open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    file_descriptor = os.open(destination, open_flags, 0o600)
+    with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False))
         handle.write("\n")
 
