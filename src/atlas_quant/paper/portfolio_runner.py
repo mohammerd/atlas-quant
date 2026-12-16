@@ -352,7 +352,7 @@ def run_multi_market_paper(
             session_key = current_session
 
         # Fill first, then mark. Each instrument uses its own next bar.
-        for instrument_id, index, bar in current_items:
+        for instrument_id, _index, bar in current_items:
             pending = pending_orders.get(instrument_id)
             if pending is not None:
                 intent = pending.intent
