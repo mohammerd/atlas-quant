@@ -18,6 +18,16 @@ from atlas_quant.paper.contracts import (
 )
 from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
 from atlas_quant.paper.risk import MarketDataStatus, RiskConfig, RiskContext, RiskEngine
+from atlas_quant.paper.settlement import (
+    CurrencyAmount,
+    FXExchangeProposal,
+    FXSettlementEvidence,
+    SettlementEvidenceClass,
+    SettlementLegDirection,
+    SettlementLegEvidence,
+    SettlementLegStatus,
+    SettlementValidation,
+)
 
 __all__ = [
     "AuditEvent",
@@ -36,4 +46,12 @@ __all__ = [
     "RiskConfig",
     "RiskContext",
     "RiskEngine",
+    "CurrencyAmount",
+    "FXExchangeProposal",
+    "FXSettlementEvidence",
+    "SettlementEvidenceClass",
+    "SettlementLegDirection",
+    "SettlementLegEvidence",
+    "SettlementLegStatus",
+    "SettlementValidation",
 ]
