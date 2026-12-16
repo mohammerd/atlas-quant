@@ -2,13 +2,17 @@
 
 The analyst-facing workspace for Project Atlas. It is designed for dataset preparation, quantitative research review and governance evidence—not transaction execution.
 
-## Stack
+## Stack and design system
 
-- Next.js App Router and React
-- TypeScript
-- Tailwind CSS 4 with repository-owned UI components and design tokens
-- Lucide icons
-- Lightweight Charts retained for future verified-data visualisations
+- Next.js App Router, React and TypeScript.
+- Tailwind CSS 4 with repository-owned design tokens and components.
+- shadcn/ui conventions for copy-owned, composable interface components; the project does not depend on a monolithic theme or UI runtime.
+- Radix UI primitives for accessible interaction patterns such as menus, including keyboard navigation and focus management.
+- Lucide React as the single icon family for a consistent, tree-shakable icon system.
+- `next-themes` for system-aware light/dark mode and persisted appearance preference.
+- Lightweight Charts retained for future verified-data visualisations.
+
+The visual language is a restrained quantitative research workstation: graphite navigation, a neutral analytical canvas, teal action accents, precise tables and clear data-integrity states. Components are added selectively and remain editable in this repository.
 
 ## Run locally
 
@@ -21,6 +25,10 @@ Use Node.js 22.3 or newer.
 The development script binds to `127.0.0.1` so the local experiment API is not exposed to other machines. Do not override this host with `0.0.0.0` or another network interface.
 
 Open http://localhost:3000.
+
+## Appearance
+
+Atlas follows the operating-system appearance by default. Use the appearance control in the top bar to select System, Light or Dark. The choice is stored locally in the browser; it does not require an account or send a preference to a server.
 
 ## Current integration boundary
 
@@ -47,10 +55,10 @@ Then refresh the Datasets page while the dashboard is running locally. The inven
 
 Backtest, LightGBM, walk-forward, multi-asset portfolio and paper-simulation CLI commands save new JSON artefacts to `.atlas/runs` by default. Override the location with `--run-dir`. The Experiments and Paper portfolio pages read local run summaries and selected run details only when the dashboard is running in development mode with the loopback-only `npm run dev` command. See [EXPERIMENT_RUNS.md](../../docs/EXPERIMENT_RUNS.md).
 
-## Product design
+## Product design and roadmap
 
-See [DASHBOARD_DESIGN_RESEARCH.md](../../docs/DASHBOARD_DESIGN_RESEARCH.md) for the benchmark review, UI audit, design principles and roadmap. See [DASHBOARD_ARCHITECTURE.md](../../docs/DASHBOARD_ARCHITECTURE.md) for the application and integration boundaries.
+See [DASHBOARD_DESIGN_RESEARCH.md](../../docs/DASHBOARD_DESIGN_RESEARCH.md) for the benchmark review and design principles, [DASHBOARD_ARCHITECTURE.md](../../docs/DASHBOARD_ARCHITECTURE.md) for application boundaries, and [FRONTEND_COMPLETION_ROADMAP.md](../../docs/FRONTEND_COMPLETION_ROADMAP.md) for the implementation phases and acceptance criteria.
 
 ## Financial chart attribution
 
-The Lightweight Charts package is retained for a later verified-data result view. The current primary dashboard does not mount a financial chart. When the chart component is used in a public page or application, display the required TradingView creator notice and link in accordance with the upstream licence and notice.
+The Lightweight Charts package is retained for future research-result visualisations. The current primary dashboard does not mount a financial chart. When the chart component is used in a public page or application, display the required creator attribution and TradingView link in accordance with the upstream licence and notice.
