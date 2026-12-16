@@ -10,18 +10,24 @@ import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from atlas_quant.compliance.policy import ReviewStatus, Side, TradeProposal, TransactionKind
+from atlas_quant.data.corporate_actions import (
+    CashDividend,
+    StockSplit,
+    UnsupportedCorporateAction,
+)
 from atlas_quant.models import AssetClass
 from atlas_quant.paper.pretrade import PreTradeDecision
 from atlas_quant.paper.contracts import (
     AuditEvent,
     CashBalance,
+    DividendReceivable,
     OrderIntent,
     PaperFill,
     PaperOrder,
@@ -227,6 +233,66 @@ def _fill_from_payload(payload_json: str) -> PaperFill:
         raise LedgerIntegrityError("stored paper fill is invalid or unreadable") from exc
 
 
+def _corporate_action_payload(event: StockSplit | CashDividend) -> dict[str, str]:
+    payload = {
+        "action_type": event.action_type,
+        "event_id": event.event_id,
+        "instrument_id": event.instrument_id,
+        "ex_date": event.ex_date.isoformat(),
+        "source": event.source,
+        "source_revision": event.source_revision,
+    }
+    if isinstance(event, StockSplit):
+        payload["new_shares_per_old_share"] = str(event.new_shares_per_old_share)
+    else:
+        payload.update({
+            "payment_date": event.payment_date.isoformat(),
+            "gross_amount_per_share": str(event.gross_amount_per_share),
+            "currency": event.currency,
+            "declaration_date": (
+                event.declaration_date.isoformat() if event.declaration_date else ""
+            ),
+            "record_date": event.record_date.isoformat() if event.record_date else "",
+        })
+    return payload
+
+
+def _dividend_receivable_payload(receivable: DividendReceivable) -> dict[str, str]:
+    return {
+        "source": receivable.source,
+        "event_id": receivable.event_id,
+        "instrument_id": receivable.instrument_id,
+        "ex_date": receivable.ex_date.isoformat(),
+        "payment_date": receivable.payment_date.isoformat(),
+        "entitled_quantity": str(receivable.entitled_quantity),
+        "gross_amount_per_share": str(receivable.gross_amount_per_share),
+        "amount": str(receivable.amount),
+        "currency": receivable.currency,
+        "accrued_at": _timestamp_text(receivable.accrued_at),
+    }
+
+
+def _dividend_receivable_from_payload(payload_json: str) -> DividendReceivable:
+    try:
+        payload = json.loads(payload_json)
+        return DividendReceivable(
+            source=payload["source"],
+            event_id=payload["event_id"],
+            instrument_id=payload["instrument_id"],
+            ex_date=date.fromisoformat(payload["ex_date"]),
+            payment_date=date.fromisoformat(payload["payment_date"]),
+            entitled_quantity=Decimal(payload["entitled_quantity"]),
+            gross_amount_per_share=Decimal(payload["gross_amount_per_share"]),
+            amount=Decimal(payload["amount"]),
+            currency=payload["currency"],
+            accrued_at=datetime.fromisoformat(payload["accrued_at"]),
+        )
+    except (KeyError, TypeError, ValueError, ArithmeticError, json.JSONDecodeError) as exc:
+        raise LedgerIntegrityError(
+            "stored dividend receivable is invalid or unreadable"
+        ) from exc
+
+
 class PaperLedger:
     """A local, file-backed paper ledger with atomic and idempotent fill processing."""
 
@@ -309,6 +375,7 @@ class PaperLedger:
                     asset_class TEXT NOT NULL,
                     quantity TEXT NOT NULL,
                     average_entry_price TEXT NOT NULL,
+                    cost_basis TEXT,
                     mark_price TEXT NOT NULL,
                     quote_currency TEXT NOT NULL,
                     marked_at TEXT NOT NULL,
@@ -323,6 +390,40 @@ class PaperLedger:
                     amount TEXT NOT NULL,
                     PRIMARY KEY (account_id, currency),
                     FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+
+                CREATE TABLE IF NOT EXISTS corporate_actions (
+                    account_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    applied_at TEXT NOT NULL,
+                    PRIMARY KEY (account_id, source, event_id),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS dividend_receivables (
+                    account_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, source, event_id),
+                    FOREIGN KEY (account_id, source, event_id)
+                        REFERENCES corporate_actions(account_id, source, event_id)
+                        ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS dividend_payments (
+                    account_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (account_id, source, event_id),
+                    FOREIGN KEY (account_id, source, event_id)
+                        REFERENCES dividend_receivables(account_id, source, event_id)
                         ON DELETE RESTRICT
                 );
 
@@ -409,6 +510,43 @@ class PaperLedger:
                     SELECT RAISE(ABORT, 'paper fills are append-only');
                 END;
 
+
+                CREATE TRIGGER IF NOT EXISTS corporate_actions_no_update
+                BEFORE UPDATE ON corporate_actions
+                BEGIN
+                    SELECT RAISE(ABORT, 'corporate actions are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS corporate_actions_no_delete
+                BEFORE DELETE ON corporate_actions
+                BEGIN
+                    SELECT RAISE(ABORT, 'corporate actions are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS dividend_receivables_no_update
+                BEFORE UPDATE ON dividend_receivables
+                BEGIN
+                    SELECT RAISE(ABORT, 'dividend receivables are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS dividend_receivables_no_delete
+                BEFORE DELETE ON dividend_receivables
+                BEGIN
+                    SELECT RAISE(ABORT, 'dividend receivables are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS dividend_payments_no_update
+                BEFORE UPDATE ON dividend_payments
+                BEGIN
+                    SELECT RAISE(ABORT, 'dividend payments are append-only');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS dividend_payments_no_delete
+                BEFORE DELETE ON dividend_payments
+                BEGIN
+                    SELECT RAISE(ABORT, 'dividend payments are append-only');
+                END;
+
                 CREATE TRIGGER IF NOT EXISTS audit_events_no_update
                 BEFORE UPDATE ON audit_events
                 BEGIN
@@ -422,6 +560,26 @@ class PaperLedger:
                 END;
                 """
             )
+            position_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(positions)")
+            }
+            if "cost_basis" not in position_columns:
+                connection.execute("ALTER TABLE positions ADD COLUMN cost_basis TEXT")
+            legacy_positions = connection.execute(
+                """
+                SELECT account_id, instrument_id, quantity, average_entry_price
+                FROM positions WHERE cost_basis IS NULL
+                """
+            ).fetchall()
+            for row in legacy_positions:
+                basis = Decimal(row["quantity"]) * Decimal(row["average_entry_price"])
+                connection.execute(
+                    """
+                    UPDATE positions SET cost_basis = ?
+                    WHERE account_id = ? AND instrument_id = ?
+                    """,
+                    (str(basis), row["account_id"], row["instrument_id"]),
+                )
         finally:
             connection.close()
 
@@ -922,7 +1080,7 @@ class PaperLedger:
 
         position_row = connection.execute(
             """
-            SELECT asset_class, quantity, average_entry_price, quote_currency
+            SELECT asset_class, quantity, average_entry_price, cost_basis, quote_currency
             FROM positions WHERE account_id = ? AND instrument_id = ?
             """,
             (account_id, fill.instrument_id),
@@ -936,7 +1094,11 @@ class PaperLedger:
             ):
                 raise LedgerIntegrityError("existing position metadata conflicts with the fill")
             old_quantity = Decimal(position_row["quantity"])
-            old_cost_basis = old_quantity * Decimal(position_row["average_entry_price"])
+            old_cost_basis = (
+                Decimal(position_row["cost_basis"])
+                if position_row["cost_basis"] is not None
+                else old_quantity * Decimal(position_row["average_entry_price"])
+            )
 
         new_quantity = old_quantity + fill.quantity
         new_cost_basis = old_cost_basis + fill.gross_notional + fill.fee_amount
@@ -954,11 +1116,12 @@ class PaperLedger:
             """
             INSERT INTO positions(
                 account_id, instrument_id, asset_class, quantity,
-                average_entry_price, mark_price, quote_currency, marked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                average_entry_price, cost_basis, mark_price, quote_currency, marked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_id, instrument_id) DO UPDATE SET
                 quantity = excluded.quantity,
                 average_entry_price = excluded.average_entry_price,
+                cost_basis = excluded.cost_basis,
                 mark_price = excluded.mark_price,
                 marked_at = excluded.marked_at
             """,
@@ -968,6 +1131,7 @@ class PaperLedger:
                 asset_class.value,
                 str(new_quantity),
                 str(new_average_entry),
+                str(new_cost_basis),
                 str(fill.price),
                 fill.quote_currency,
                 fill.filled_at.isoformat(),
@@ -983,7 +1147,7 @@ class PaperLedger:
     ) -> None:
         position_row = connection.execute(
             """
-            SELECT asset_class, quantity, average_entry_price, quote_currency
+            SELECT asset_class, quantity, average_entry_price, cost_basis, quote_currency
             FROM positions WHERE account_id = ? AND instrument_id = ?
             """,
             (account_id, fill.instrument_id),
@@ -997,11 +1161,20 @@ class PaperLedger:
             raise LedgerIntegrityError("position metadata conflicts with the sell fill")
 
         position_quantity = Decimal(position_row["quantity"])
-        average_entry_price = Decimal(position_row["average_entry_price"])
+        position_cost_basis = (
+            Decimal(position_row["cost_basis"])
+            if position_row["cost_basis"] is not None
+            else position_quantity * Decimal(position_row["average_entry_price"])
+        )
         if fill.quantity > position_quantity:
             raise InsufficientPositionError("sell quantity exceeds the owned position")
         if fill.fee_amount > fill.gross_notional:
             raise LedgerError("sell fee cannot exceed gross sale proceeds")
+        allocated_cost_basis = (
+            position_cost_basis
+            if fill.quantity == position_quantity
+            else position_cost_basis * fill.quantity / position_quantity
+        )
 
         cash_row = connection.execute(
             """
@@ -1024,7 +1197,7 @@ class PaperLedger:
             (account_id, fill.quote_currency, str(current_settled + proceeds), str(reserved)),
         )
 
-        realized_delta = (fill.price - average_entry_price) * fill.quantity - fill.fee_amount
+        realized_delta = fill.gross_notional - allocated_cost_basis - fill.fee_amount
         realized_row = connection.execute(
             """
             SELECT amount FROM realized_pnl
@@ -1052,17 +1225,403 @@ class PaperLedger:
         else:
             connection.execute(
                 """
-                UPDATE positions SET quantity = ?, mark_price = ?, marked_at = ?
+                UPDATE positions
+                SET quantity = ?, average_entry_price = ?, cost_basis = ?,
+                    mark_price = ?, marked_at = ?
                 WHERE account_id = ? AND instrument_id = ?
                 """,
                 (
                     str(remaining),
+                    str((position_cost_basis - allocated_cost_basis) / remaining),
+                    str(position_cost_basis - allocated_cost_basis),
                     str(fill.price),
                     fill.filled_at.isoformat(),
                     account_id,
                     fill.instrument_id,
                 ),
             )
+
+    def apply_corporate_action(
+        self,
+        account_id: str,
+        event: StockSplit | CashDividend | UnsupportedCorporateAction,
+        *,
+        applied_at: datetime,
+    ) -> bool:
+        """Apply one equity action once, before ex-date fills or marks.
+
+        Action dates use the UTC calendar. Source/event identity is immutable
+        within an account; a changed source revision requires a clean replay.
+        """
+        if isinstance(event, UnsupportedCorporateAction):
+            raise LedgerError(
+                f"unsupported corporate action cannot be applied: {event.action_type}"
+            )
+        if not isinstance(event, (StockSplit, CashDividend)):
+            raise TypeError("event must be a StockSplit or CashDividend")
+        applied = _utc(applied_at, "applied_at")
+        if applied.date() != event.ex_date:
+            raise ValueError("applied_at must fall on the event ex_date in UTC")
+        action_payload = _corporate_action_payload(event)
+        action_json = _json_dumps(action_payload)
+        action_hash = sha256(
+            f"{event.source}|{event.event_id}".encode()
+        ).hexdigest()[:20]
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            existing = connection.execute(
+                """
+                SELECT payload_json FROM corporate_actions
+                WHERE account_id = ? AND source = ? AND event_id = ?
+                """,
+                (account_id, event.source, event.event_id),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_json"] == action_json:
+                    return False
+                raise LedgerIntegrityError(
+                    "corporate action source/event ID already exists with different data or revision"
+                )
+
+            later_events = connection.execute(
+                """
+                SELECT event_type, payload_json FROM audit_events
+                WHERE account_id = ?
+                  AND event_type IN ('paper_fill_applied', 'position_marked')
+                  AND occurred_at >= ?
+                ORDER BY sequence
+                """,
+                (account_id, applied.isoformat()),
+            ).fetchall()
+            for row in later_events:
+                try:
+                    prior_payload = json.loads(row["payload_json"])
+                except json.JSONDecodeError as exc:
+                    raise LedgerIntegrityError(
+                        "stored instrument event is invalid or unreadable"
+                    ) from exc
+                if prior_payload.get("instrument_id") == event.instrument_id:
+                    raise LedgerError(
+                        "corporate action must be applied before fills or marks on its ex-date"
+                    )
+
+            position_row = connection.execute(
+                """
+                SELECT asset_class, quantity, average_entry_price, cost_basis,
+                       mark_price, quote_currency, marked_at
+                FROM positions WHERE account_id = ? AND instrument_id = ?
+                """,
+                (account_id, event.instrument_id),
+            ).fetchone()
+            accounting: dict[str, str] = {}
+
+            if isinstance(event, StockSplit):
+                open_orders = connection.execute(
+                    """
+                    SELECT payload_json FROM orders
+                    WHERE account_id = ? AND status IN (?, ?, ?)
+                    """,
+                    (
+                        account_id,
+                        PaperOrderStatus.PENDING_REVIEW.value,
+                        PaperOrderStatus.ACCEPTED.value,
+                        PaperOrderStatus.PARTIALLY_FILLED.value,
+                    ),
+                ).fetchall()
+                for row in open_orders:
+                    order = _order_from_payload(row["payload_json"])
+                    if order.intent.proposal.instrument_id == event.instrument_id:
+                        raise LedgerError(
+                            "cancel or resolve open orders for the instrument before applying a split"
+                        )
+
+                if position_row is not None:
+                    if position_row["asset_class"] != AssetClass.EQUITY.value:
+                        raise LedgerIntegrityError(
+                            "stock splits can only be applied to equity positions"
+                        )
+                    old_quantity = Decimal(position_row["quantity"])
+                    old_cost_basis = (
+                        Decimal(position_row["cost_basis"])
+                        if position_row["cost_basis"] is not None
+                        else old_quantity * Decimal(position_row["average_entry_price"])
+                    )
+                    old_average = Decimal(position_row["average_entry_price"])
+                    old_mark = Decimal(position_row["mark_price"])
+                    new_quantity = old_quantity * event.new_shares_per_old_share
+                    new_average = old_cost_basis / new_quantity
+                    new_mark = old_mark / event.new_shares_per_old_share
+                    connection.execute(
+                        """
+                        UPDATE positions
+                        SET quantity = ?, average_entry_price = ?, cost_basis = ?,
+                            mark_price = ?
+                        WHERE account_id = ? AND instrument_id = ?
+                        """,
+                        (
+                            str(new_quantity),
+                            str(new_average),
+                            str(old_cost_basis),
+                            str(new_mark),
+                            account_id,
+                            event.instrument_id,
+                        ),
+                    )
+                    accounting = {
+                        "previous_quantity": str(old_quantity),
+                        "new_quantity": str(new_quantity),
+                        "previous_average_entry_price": str(old_average),
+                        "new_average_entry_price": str(new_average),
+                        "previous_mark_price": str(old_mark),
+                        "new_mark_price": str(new_mark),
+                        "cost_basis_before": str(old_cost_basis),
+                        "cost_basis_after": str(old_cost_basis),
+                        "market_value_before": str(old_quantity * old_mark),
+                        "market_value_after": str(new_quantity * new_mark),
+                    }
+            else:
+                entitled_quantity = Decimal("0")
+                if position_row is not None:
+                    if position_row["asset_class"] != AssetClass.EQUITY.value:
+                        raise LedgerIntegrityError(
+                            "cash dividends can only be applied to equity positions"
+                        )
+                    if position_row["quote_currency"] != event.currency:
+                        raise LedgerError(
+                            "cash dividend currency must match the position quote currency"
+                        )
+                    entitled_quantity = Decimal(position_row["quantity"])
+                receivable_amount = entitled_quantity * event.gross_amount_per_share
+                accounting = {
+                    "entitled_quantity": str(entitled_quantity),
+                    "gross_amount_per_share": str(event.gross_amount_per_share),
+                    "receivable_amount": str(receivable_amount),
+                    "currency": event.currency,
+                }
+
+            connection.execute(
+                """
+                INSERT INTO corporate_actions(
+                    account_id, source, event_id, payload_json, applied_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    account_id,
+                    event.source,
+                    event.event_id,
+                    action_json,
+                    applied.isoformat(),
+                ),
+            )
+
+            if isinstance(event, CashDividend) and position_row is not None:
+                receivable_amount = (
+                    Decimal(position_row["quantity"]) * event.gross_amount_per_share
+                )
+                if receivable_amount > 0:
+                    receivable = DividendReceivable(
+                        source=event.source,
+                        event_id=event.event_id,
+                        instrument_id=event.instrument_id,
+                        ex_date=event.ex_date,
+                        payment_date=event.payment_date,
+                        entitled_quantity=Decimal(position_row["quantity"]),
+                        gross_amount_per_share=event.gross_amount_per_share,
+                        amount=receivable_amount,
+                        currency=event.currency,
+                        accrued_at=applied,
+                    )
+                    receivable_json = _json_dumps(
+                        _dividend_receivable_payload(receivable)
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO dividend_receivables(
+                            account_id, source, event_id, payload_json
+                        ) VALUES (?, ?, ?, ?)
+                        """,
+                        (account_id, event.source, event.event_id, receivable_json),
+                    )
+                    realized_row = connection.execute(
+                        """
+                        SELECT amount FROM realized_pnl
+                        WHERE account_id = ? AND currency = ?
+                        """,
+                        (account_id, event.currency),
+                    ).fetchone()
+                    realized_total = (
+                        Decimal(realized_row["amount"])
+                        if realized_row is not None
+                        else Decimal("0")
+                    ) + receivable_amount
+                    connection.execute(
+                        """
+                        INSERT INTO realized_pnl(account_id, currency, amount)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(account_id, currency) DO UPDATE SET amount = excluded.amount
+                        """,
+                        (account_id, event.currency, str(realized_total)),
+                    )
+
+            audit_payload = {
+                **action_payload,
+                "applied_at": applied.isoformat(),
+                "accounting": accounting,
+            }
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"corporate-action-{action_hash}",
+                    aggregate_type="paper_position",
+                    aggregate_id=event.instrument_id,
+                    event_type="corporate_action_applied",
+                    occurred_at=applied,
+                    actor="atlas-corporate-action-processor",
+                    source=event.source,
+                    payload_json=_json_dumps(audit_payload),
+                ),
+            )
+        return True
+
+    def settle_due_dividends(
+        self,
+        account_id: str,
+        *,
+        as_of: datetime,
+    ) -> tuple[DividendReceivable, ...]:
+        """Credit due dividend receivables once, without recognizing P&L again."""
+        settled_at = _utc(as_of, "as_of")
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT r.payload_json
+                FROM dividend_receivables AS r
+                LEFT JOIN dividend_payments AS p
+                  ON p.account_id = r.account_id
+                 AND p.source = r.source
+                 AND p.event_id = r.event_id
+                WHERE r.account_id = ? AND p.event_id IS NULL
+                """,
+                (account_id,),
+            ).fetchall()
+            due = sorted(
+                (
+                    _dividend_receivable_from_payload(row["payload_json"])
+                    for row in rows
+                ),
+                key=lambda item: (
+                    item.payment_date, item.currency, item.source, item.event_id
+                ),
+            )
+            matured = tuple(
+                item for item in due if item.payment_date <= settled_at.date()
+            )
+            for receivable in matured:
+                payment_payload = {
+                    "source": receivable.source,
+                    "event_id": receivable.event_id,
+                    "instrument_id": receivable.instrument_id,
+                    "payment_date": receivable.payment_date.isoformat(),
+                    "currency": receivable.currency,
+                    "amount": str(receivable.amount),
+                    "paid_at": settled_at.isoformat(),
+                }
+                payment_json = _json_dumps(payment_payload)
+                connection.execute(
+                    """
+                    INSERT INTO dividend_payments(
+                        account_id, source, event_id, payload_json
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        account_id,
+                        receivable.source,
+                        receivable.event_id,
+                        payment_json,
+                    ),
+                )
+                cash_row = connection.execute(
+                    """
+                    SELECT settled_amount, reserved_amount FROM cash_balances
+                    WHERE account_id = ? AND currency = ?
+                    """,
+                    (account_id, receivable.currency),
+                ).fetchone()
+                settled_cash = (
+                    Decimal(cash_row["settled_amount"])
+                    if cash_row is not None
+                    else Decimal("0")
+                )
+                reserved_cash = (
+                    Decimal(cash_row["reserved_amount"])
+                    if cash_row is not None
+                    else Decimal("0")
+                )
+                connection.execute(
+                    """
+                    INSERT INTO cash_balances(
+                        account_id, currency, settled_amount, reserved_amount
+                    ) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(account_id, currency) DO UPDATE SET
+                        settled_amount = excluded.settled_amount
+                    """,
+                    (
+                        account_id,
+                        receivable.currency,
+                        str(settled_cash + receivable.amount),
+                        str(reserved_cash),
+                    ),
+                )
+                payment_hash = sha256(
+                    f"{receivable.source}|{receivable.event_id}".encode()
+                ).hexdigest()[:20]
+                self._append_event(
+                    connection,
+                    account_id,
+                    AuditEvent(
+                        event_id=f"dividend-payment-{payment_hash}",
+                        aggregate_type="paper_dividend",
+                        aggregate_id=f"{receivable.source}:{receivable.event_id}",
+                        event_type="cash_dividend_paid",
+                        occurred_at=settled_at,
+                        actor="atlas-corporate-action-processor",
+                        source=receivable.source,
+                        payload_json=payment_json,
+                    ),
+                )
+        return matured
+
+    def get_dividend_receivables(
+        self, account_id: str
+    ) -> tuple[DividendReceivable, ...]:
+        """Return unpaid dividend receivables in deterministic order."""
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT r.payload_json
+                FROM dividend_receivables AS r
+                LEFT JOIN dividend_payments AS p
+                  ON p.account_id = r.account_id
+                 AND p.source = r.source
+                 AND p.event_id = r.event_id
+                WHERE r.account_id = ? AND p.event_id IS NULL
+                """,
+                (account_id,),
+            ).fetchall()
+        receivables = tuple(
+            _dividend_receivable_from_payload(row["payload_json"])
+            for row in rows
+        )
+        return tuple(sorted(
+            receivables,
+            key=lambda item: (
+                item.payment_date, item.currency, item.source, item.event_id
+            ),
+        ))
 
     def mark_to_market(
         self,
@@ -1163,7 +1722,7 @@ class PaperLedger:
             rows = connection.execute(
                 """
                 SELECT instrument_id, asset_class, quantity, average_entry_price,
-                       mark_price, quote_currency, marked_at
+                       cost_basis, mark_price, quote_currency, marked_at
                 FROM positions WHERE account_id = ? ORDER BY instrument_id
                 """,
                 (account_id,),
@@ -1177,6 +1736,10 @@ class PaperLedger:
                 mark_price=Decimal(row["mark_price"]),
                 quote_currency=row["quote_currency"],
                 marked_at=datetime.fromisoformat(row["marked_at"]),
+                total_cost_basis=(
+                    Decimal(row["cost_basis"])
+                    if row["cost_basis"] is not None else None
+                ),
             )
             for row in rows
         )
@@ -1222,13 +1785,25 @@ class PaperLedger:
             position_rows = connection.execute(
                 """
                 SELECT instrument_id, asset_class, quantity, average_entry_price,
-                       mark_price, quote_currency, marked_at
+                       cost_basis, mark_price, quote_currency, marked_at
                 FROM positions WHERE account_id = ? ORDER BY instrument_id
                 """,
                 (account_id,),
             ).fetchall()
             realized_rows = connection.execute(
                 "SELECT currency, amount FROM realized_pnl WHERE account_id = ?",
+                (account_id,),
+            ).fetchall()
+            receivable_rows = connection.execute(
+                """
+                SELECT r.payload_json
+                FROM dividend_receivables AS r
+                LEFT JOIN dividend_payments AS p
+                  ON p.account_id = r.account_id
+                 AND p.source = r.source
+                 AND p.event_id = r.event_id
+                WHERE r.account_id = ? AND p.event_id IS NULL
+                """,
                 (account_id,),
             ).fetchall()
             latest_event = connection.execute(
@@ -1260,8 +1835,27 @@ class PaperLedger:
                 mark_price=Decimal(row["mark_price"]),
                 quote_currency=row["quote_currency"],
                 marked_at=datetime.fromisoformat(row["marked_at"]),
+                total_cost_basis=(
+                    Decimal(row["cost_basis"])
+                    if row["cost_basis"] is not None else None
+                ),
             )
             for row in position_rows
+        )
+        dividend_receivables = tuple(
+            sorted(
+                (
+                    receivable
+                    for row in receivable_rows
+                    for receivable in (
+                        _dividend_receivable_from_payload(row["payload_json"]),
+                    )
+                    if receivable.accrued_at <= captured
+                ),
+                key=lambda item: (
+                    item.payment_date, item.currency, item.source, item.event_id
+                ),
+            )
         )
 
         def rate_for(currency: str) -> Decimal:
@@ -1283,6 +1877,13 @@ class PaperLedger:
             Decimal("0"),
         )
         equity += gross_exposure
+        equity += sum(
+            (
+                receivable.amount * rate_for(receivable.currency)
+                for receivable in dividend_receivables
+            ),
+            Decimal("0"),
+        )
         unrealized_pnl = sum(
             (position.unrealized_pnl * rate_for(position.quote_currency) for position in positions),
             Decimal("0"),
@@ -1305,6 +1906,7 @@ class PaperLedger:
             gross_exposure=gross_exposure,
             realized_pnl=realized_pnl,
             unrealized_pnl=unrealized_pnl,
+            dividend_receivables=dividend_receivables,
         )
 
     def verify_audit_chain(self, account_id: str) -> bool:

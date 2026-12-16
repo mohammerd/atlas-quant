@@ -6,15 +6,51 @@ The V1 paper ledger is a local SQLite component. It applies simulated fills, mai
 
 ## Accounting rules
 
-- All stored quantities and monetary amounts are serialized as decimal strings; Python calculations use `Decimal`.
+- All stored quantities and monetary amounts, including aggregate position cost basis, are serialized as decimal strings; Python calculations use `Decimal`. Total cost basis is stored separately from per-share average entry price so split ratios with repeating decimal prices do not rewrite the aggregate basis.
 - A buy debits quote-currency cash by `quantity × execution price + fee`.
-- Buy-side fees are included in average entry cost basis.
+- Buy-side fees are included in the stored aggregate cost basis and reflected in average entry price.
 - A sell requires an existing long position and cannot exceed its quantity. It credits quote-currency cash by `quantity × execution price − fee`.
-- Realised P&L on a sell is `(execution price − average entry price) × quantity − sell fee`.
+- Realised P&L on a sell is net sale proceeds less the portion of stored aggregate cost basis allocated to the units sold.
 - Partial fills update the weighted average execution price; the order cannot be overfilled.
 - A fill ID is idempotent. Replaying an identical fill returns without changing balances; reusing the ID with different content is an integrity error.
 - Cash reserved for other orders is excluded from available cash when processing buys. V1 does not yet reserve cash automatically when an order is accepted.
 - Position marks update valuation only; they do not create fills or change cash.
+
+## Corporate-action accounting
+
+The ledger supports the typed `StockSplit` and `CashDividend` events from
+`atlas_quant.data.corporate_actions`. It does not silently apply unknown event
+types: rights issues, spin-offs, mergers, symbol changes, delistings and other
+unsupported actions fail closed.
+
+- Apply each event to the account on its UTC ex-date, before recording any fill
+  or mark for that instrument on that date. Source and event ID form an immutable
+  idempotency key. Replaying identical event data is a no-op; a changed payload
+  or provider revision under the same key is an integrity error and requires a
+  clean replay.
+- A stock split multiplies units by the stated new-shares-per-old-share ratio
+  and divides the average entry price and last mark by that ratio. Stored total
+  cost basis is preserved exactly; market value is preserved to Decimal
+  arithmetic precision. No cash or P&L is created. Open orders
+  for that instrument must be cancelled or resolved before the split. Fractional
+  units remain decimal quantities; cash-in-lieu accounting is not implemented.
+- A cash dividend accrues a gross receivable using the position quantity held
+  when the ex-date action is applied. The receivable is included in portfolio
+  equity and realized P&L, but is not included in settled or available cash.
+  Selling the shares after the ex-date does not remove the accrued entitlement.
+- `settle_due_dividends` transfers receivables into settled cash on or after
+  their payment dates. Settlement is idempotent and does not recognize income a
+  second time, so moving the amount from receivable to cash does not change equity.
+- Dividend currency must match the position quote currency. The V1 ledger books
+  gross declared amounts; withholding taxes, fees, local tax treatment,
+  purification and cash-in-lieu are outside this accounting contract.
+
+These are ledger primitives, not automatic corporate-action ingestion. The
+caller must validate provider coverage and event payloads, process actions in
+date order, apply split events before any same-date dividend events when both
+affect one instrument, and supply raw unadjusted price history. The historical
+strategy runner does not yet load corporate-action snapshots automatically.
+A dataset readiness pass remains separate and does not itself apply events.
 
 ## Audit and persistence
 

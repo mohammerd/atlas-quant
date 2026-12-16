@@ -77,7 +77,7 @@ The strategy interface never receives the authority to set gate outcomes or muta
 - Risk context such as peak equity, session start, recent-order history and manual-halt state must be supplied by the caller and persisted by a future orchestration layer.
 - Market-data freshness and status are only as reliable as the upstream ingestion and caller.
 - Explicit FX rates are inputs; their source, timestamp, validity window and provenance need to be integrated before multi-currency paper operation.
-- No corporate action, market-impact, intraday liquidity, tax, custody or broker settlement simulation is included.
+- Corporate-action accounting is limited to explicit stock-split and gross cash-dividend ledger events; validated snapshots are not yet loaded automatically by the historical runner. Fractional-share cash-in-lieu, withholding tax, purification, rights issues, spin-offs, mergers, symbol changes, delistings, market impact, intraday liquidity, custody and broker settlement remain unsupported.
 - Risk and Shariah decisions require independent review and scenario testing before any future live-execution milestone.
 
 See `docs/PAPER_TRADING_CONTRACTS.md`, `docs/PAPER_LEDGER.md` and `docs/ROADMAP.md`.

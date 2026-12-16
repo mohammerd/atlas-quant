@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -253,6 +253,44 @@ class CashBalance:
 
 
 @dataclass(frozen=True, slots=True)
+class DividendReceivable:
+    """An unpaid gross cash dividend entitlement accrued to an owned position."""
+
+    source: str
+    event_id: str
+    instrument_id: str
+    ex_date: date
+    payment_date: date
+    entitled_quantity: Decimal
+    gross_amount_per_share: Decimal
+    amount: Decimal
+    currency: str
+    accrued_at: datetime
+
+    def __post_init__(self) -> None:
+        _require_text(self.source, "source")
+        _require_identifier(self.event_id, "event_id")
+        _require_identifier(self.instrument_id, "instrument_id")
+        for field_name in ("ex_date", "payment_date"):
+            value = getattr(self, field_name)
+            if not isinstance(value, date) or isinstance(value, datetime):
+                raise TypeError(f"{field_name} must be a date")
+        if self.payment_date < self.ex_date:
+            raise ValueError("payment_date cannot be earlier than ex_date")
+        _require_decimal(self.entitled_quantity, "entitled_quantity", allow_zero=False)
+        _require_decimal(
+            self.gross_amount_per_share, "gross_amount_per_share", allow_zero=False
+        )
+        _require_decimal(self.amount, "amount", allow_zero=False)
+        if self.amount != self.entitled_quantity * self.gross_amount_per_share:
+            raise ValueError("amount must equal entitled_quantity times gross_amount_per_share")
+        _require_currency(self.currency, "currency")
+        object.__setattr__(
+            self, "accrued_at", _normalize_timestamp(self.accrued_at, "accrued_at")
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Position:
     """An open long position marked in its quote currency."""
 
@@ -263,6 +301,7 @@ class Position:
     mark_price: Decimal
     quote_currency: str
     marked_at: datetime
+    total_cost_basis: Decimal | None = None
 
     def __post_init__(self) -> None:
         _require_identifier(self.instrument_id, "instrument_id")
@@ -271,11 +310,15 @@ class Position:
         _require_decimal(self.quantity, "quantity", allow_zero=False)
         _require_decimal(self.average_entry_price, "average_entry_price", allow_zero=False)
         _require_decimal(self.mark_price, "mark_price", allow_zero=False)
+        if self.total_cost_basis is not None:
+            _require_decimal(self.total_cost_basis, "total_cost_basis", allow_zero=False)
         _require_currency(self.quote_currency, "quote_currency")
         object.__setattr__(self, "marked_at", _normalize_timestamp(self.marked_at, "marked_at"))
 
     @property
     def cost_basis(self) -> Decimal:
+        if self.total_cost_basis is not None:
+            return self.total_cost_basis
         return self.quantity * self.average_entry_price
 
     @property
@@ -300,6 +343,7 @@ class PortfolioSnapshot:
     gross_exposure: Decimal
     realized_pnl: Decimal
     unrealized_pnl: Decimal
+    dividend_receivables: tuple[DividendReceivable, ...] = ()
 
     def __post_init__(self) -> None:
         _require_identifier(self.snapshot_id, "snapshot_id")
@@ -311,10 +355,23 @@ class PortfolioSnapshot:
             raise TypeError("cash_balances must be an immutable tuple")
         if not isinstance(self.positions, tuple):
             raise TypeError("positions must be an immutable tuple")
+        if not isinstance(self.dividend_receivables, tuple):
+            raise TypeError("dividend_receivables must be an immutable tuple")
         if any(not isinstance(item, CashBalance) for item in self.cash_balances):
             raise TypeError("cash_balances must contain CashBalance records")
         if any(not isinstance(item, Position) for item in self.positions):
             raise TypeError("positions must contain Position records")
+        if any(
+            not isinstance(item, DividendReceivable) for item in self.dividend_receivables
+        ):
+            raise TypeError("dividend_receivables must contain DividendReceivable records")
+        receivable_ids = [
+            (item.source, item.event_id) for item in self.dividend_receivables
+        ]
+        if len(receivable_ids) != len(set(receivable_ids)):
+            raise ValueError("dividend_receivables cannot contain duplicate source event IDs")
+        if any(item.accrued_at > self.captured_at for item in self.dividend_receivables):
+            raise ValueError("dividend receivables cannot be accrued after snapshot capture")
         cash_currencies = [item.currency for item in self.cash_balances]
         if len(cash_currencies) != len(set(cash_currencies)):
             raise ValueError("cash_balances cannot contain duplicate currencies")
