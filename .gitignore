@@ -27,7 +27,8 @@ reports/private/
 # Local dashboard inventory metadata
 .atlas/
 
-# Foundry build outputs
-contracts/base/cache/
-contracts/base/out/
-contracts/base/broadcast/
+# Solana / Anchor build outputs and generated local keypairs
+onchain/target/
+onchain/.anchor/
+onchain/node_modules/
+**/*-keypair.json

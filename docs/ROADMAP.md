@@ -19,8 +19,8 @@ The long-term platform can include agents and on-chain proof receipts, but the f
 - The paper engine includes deterministic historical replay, a local SQLite ledger, cash reservations, risk limits, instrument policy checks, corporate-action event handling and per-account audit-chain verification.
 - US daily-equity readiness checks are wired to the CLI and research-promotion evidence. Split and cash-dividend accounting has implementation and regression coverage.
 - The dashboard has its design foundation, responsive mobile navigation, keyboard accessibility, reusable data tables and an improved paper portfolio workspace.
-- PRs #44 and #45 are merged. PR #46 adds a private research commitment format, a minimal Solidity registry and Foundry tests.
-- The latest main-branch CI after PR #46 passed Python tests, Ruff and Foundry contract tests.
+- PRs #44 and #45 are merged. The previous commitment prototype used Base; Atlas is now moving its optional anchoring layer to Solana.
+- The last main-branch CI run passed Python tests, Ruff and the previous contract-test job; Solana program CI is introduced in this change.
 
 ### Still local-only or not operationally qualified
 
@@ -28,7 +28,7 @@ The long-term platform can include agents and on-chain proof receipts, but the f
 - There is no production user authentication, workspace isolation, shared PostgreSQL persistence or private object storage.
 - No US-equity data provider has been approved. Provider rights, listing/reference data, calendar coverage and corporate-action history still require genuine evidence.
 - The forward equity observer records read-only shadow observations; it does not create paper orders or fills. No genuine end-to-end forward paper-ledger observation is evidenced yet.
-- The Base registry has not been deployed. The CLI creates and verifies local bundles only; it does not connect a wallet or submit a transaction.
+- The Solana Anchor program is not deployed. The CLI creates and verifies local bundles only; it does not connect a wallet or submit a transaction.
 - No autonomous agent is connected to user funds or execution endpoints.
 
 ## Release scope for 9 January
@@ -57,7 +57,7 @@ The dates are targets. A missed milestone narrows the beta scope; it does not ju
 | 21–25 Dec | Backend foundation | FastAPI app, PostgreSQL, migrations, authentication boundary, workspace ownership and API contracts are in place. |
 | 26–30 Dec | Research persistence | Dataset metadata/uploads, job lifecycle, experiment artefacts and paper-account persistence work through authenticated services. |
 | 31 Dec–3 Jan | Frontend/backend integration | The dashboard uses the API; saved state is private, durable and isolated between users. |
-| 4–6 Jan | Read-only agents and Base Sepolia preparation | Initial research agents use scoped tools; testnet proof anchoring is optional and does not block core workflows. |
+| 4–6 Jan | Read-only agents and Solana devnet preparation | Initial research agents use scoped tools; testnet proof anchoring is optional and does not block core workflows. |
 | 7–8 Jan | Release hardening | Security review, backups/restore, monitoring, rate limits, access checks and private-beta walkthrough pass. |
 | 9 Jan | Private beta target | Invited users can complete the core research-to-paper workflow without local filesystem access. |
 | 16 Jan | Possible wider beta | Only after private feedback, operational stability and remaining release gates are reviewed. |
@@ -122,28 +122,38 @@ Agents are an orchestration layer over existing Atlas services. They are not sub
 - Human approval is required for policy changes, external publication and any future transaction-capable tool.
 - No autonomous live execution, reinforcement-learning execution or agent-to-agent authority escalation is part of the private beta.
 
-## Base roadmap
+## Solana roadmap
 
-Base is an optional evidence layer, not Atlas's execution layer.
+Solana is an optional evidence layer, not Atlas's research engine or execution layer.
 
-### Completed in PR #46
+### Initial program scope
 
-- Versioned, domain-separated salted SHA-256 commitment bundles.
-- Local atlas proof create and atlas proof verify commands.
-- Exclusive private-bundle creation, with owner-only POSIX permissions where supported.
-- Minimal append-only Solidity registry with duplicate/zero-digest rejection and Foundry tests.
+- Keep the existing versioned, domain-separated salted SHA-256 bundle format.
+- Move Python proof helpers into the chain-neutral `atlas_quant.proofs` package.
+- Use an Anchor/Rust program to derive one PDA per digest and record only the digest, submitter and chain timestamp.
+- Keep the payload and salt private and off-chain.
+- Use Mollusk for local instruction tests. No deployment or wallet integration is included.
 
-### Next Base steps
+### Program boundaries
 
-1. Keep the payload and random salt off-chain; only publish the opaque 32-byte digest.
-2. Prepare a dedicated Base Sepolia test wallet controlled by the project owner. Never commit its private key.
-3. Deploy and verify the contract on Base Sepolia, recording chain ID, address, deployment transaction and verified source.
-4. Add a small adapter that checks chain ID and deployed contract code before any write.
-5. Add a transaction-receipt verifier that checks the expected contract, event, digest, submitter and block.
-6. Store a proof receipt off-chain and test recovery with the private bundle.
-7. Keep anchoring optional. The research product must work when no wallet or blockchain RPC is configured.
+- A signer submits a non-zero digest and pays the account rent and transaction fee.
+- Anchor account initialization prevents the same digest PDA from being initialized twice.
+- The program has no update, delete, close, token, swap, custody, withdrawal or trading instructions.
+- An on-chain record does not prove that a research result is correct, profitable, reproducible, lawful to use or independently reviewed.
+- The declared program ID is a local-build placeholder. Generate and verify a deployment keypair before any network deployment; never commit a private key.
+- A deployed program may remain upgradeable under its upgrade authority. Revoking that authority is irreversible and requires a separate reviewed decision.
 
-Base Sepolia is the only initial deployment target. Mainnet, tokens, custody, gas sponsorship and any trading execution are outside this roadmap.
+### Next Solana steps
+
+1. Build and test the Anchor program locally, including valid writes, zero-digest rejection and PDA derivation.
+2. Review the IDL, account layout, program ID and deployment authority.
+3. Deploy to Solana devnet only after review, using a dedicated test wallet and an explicitly configured RPC.
+4. Add a typed client that checks the cluster and program ID before submitting a user-authorized transaction.
+5. Add a read-only receipt verifier for account owner, PDA, digest, submitter and timestamp.
+6. Store transaction signatures and account addresses in off-chain receipts and test recovery with private bundles.
+7. Keep anchoring optional. Research and paper-portfolio workflows must work without a wallet or blockchain RPC.
+
+Devnet is the only initial deployment target. Mainnet, tokens, custody, gas sponsorship and trading execution are outside this roadmap.
 
 ## Private-beta acceptance gates
 
@@ -163,10 +173,10 @@ All must pass on the release candidate:
 
 ## What can slip without blocking private beta
 
-- Base Sepolia deployment and wallet integration.
+- Solana devnet deployment and wallet integration.
 - Agent catalogue beyond the first read-only research/quant workflows.
 - Advanced market-news ingestion, predictive agents and strategy search.
 - Public APIs, marketplace, mobile app, USSD/SMS, and live execution.
-- Base Mainnet or any production transaction flow.
+- Solana Mainnet or any production transaction flow.
 
 If a release gate fails, keep the beta private or reduce its supported workflows. Do not weaken data, accounting, security or risk controls to meet a calendar date.

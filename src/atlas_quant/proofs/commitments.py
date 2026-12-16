@@ -18,13 +18,7 @@ DOMAIN_SEPARATOR = b"atlas.research-commitment.v1\x00"
 SALT_BYTES = 32
 _COMMITMENT_PATTERN = re.compile(r"^0x[0-9a-f]{64}$")
 _SALT_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_REQUIRED_FIELDS = {
-    "schema_version",
-    "hash_algorithm",
-    "salt_hex",
-    "payload",
-    "commitment",
-}
+_REQUIRED_FIELDS = {"schema_version", "hash_algorithm", "salt_hex", "payload", "commitment"}
 
 
 def _validate_json_value(value: object, path: str = "payload") -> None:
@@ -71,9 +65,7 @@ def _canonical_payload(payload: Mapping[str, object]) -> tuple[dict[str, object]
 
 
 def _digest(salt: bytes, payload_bytes: bytes) -> str:
-    return "0x" + hashlib.sha256(
-        DOMAIN_SEPARATOR + salt + payload_bytes
-    ).hexdigest()
+    return "0x" + hashlib.sha256(DOMAIN_SEPARATOR + salt + payload_bytes).hexdigest()
 
 
 def build_research_commitment(

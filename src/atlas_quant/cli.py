@@ -13,7 +13,7 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
-from atlas_quant.base.commitments import (
+from atlas_quant.proofs.commitments import (
     build_research_commitment,
     verify_research_commitment,
 )
@@ -77,7 +77,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     proof = sub.add_parser(
         "proof",
-        help="Create and verify private proof bundles for future on-chain anchoring",
+        help="Create and verify private proof bundles for optional Solana anchoring",
     )
     proof_commands = proof.add_subparsers(dest="proof_command", required=True)
     proof_create = proof_commands.add_parser(
@@ -348,7 +348,7 @@ def _run_create_research_proof(args: argparse.Namespace) -> int:
         "on_chain_anchor_created": False,
         "notice": (
             "The proof bundle contains the original payload and its private salt. "
-            "Store it securely; this command does not submit a transaction to Base."
+            "Store it securely; this command does not submit a Solana transaction."
         ),
     }, indent=2, allow_nan=False))
     return 0

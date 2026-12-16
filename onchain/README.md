@@ -1,0 +1,14 @@
+# Atlas Solana programs
+
+This is the Anchor workspace for optional research-proof anchoring. It is isolated from the Python research engine and FastAPI backend.
+
+The workspace pins Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.89.0.
+
+~~~bash
+anchor build
+cargo test --features test-sbf
+~~~
+
+The program stores only a salted research commitment digest, submitter public key and timestamp. It has no token or trading functionality. The declared program ID is a placeholder for local builds; do not deploy until a dedicated program keypair has been generated and the program ID updated consistently.
+
+See [the Solana proof anchoring design](../docs/SOLANA_PROOF_ANCHORING.md) for data format, security boundaries and deployment gates.

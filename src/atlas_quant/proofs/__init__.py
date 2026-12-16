@@ -1,6 +1,6 @@
-"""Base-chain proof commitment helpers for Atlas research records."""
+"""Chain-neutral proof-bundle helpers for Atlas research records."""
 
-from atlas_quant.base.commitments import (
+from atlas_quant.proofs.commitments import (
     HASH_ALGORITHM,
     SCHEMA_VERSION,
     build_research_commitment,

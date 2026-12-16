@@ -219,16 +219,16 @@ The initial API slice exposes `/api/v1/health/live` and `/api/v1/health/ready`. 
 
 The current delivery plan and January 2027 private-beta scope are maintained in [docs/ROADMAP.md](docs/ROADMAP.md). Backend sequencing and remaining real-data evidence gates are documented in [docs/PRE_BACKEND_EXIT_CRITERIA.md](docs/PRE_BACKEND_EXIT_CRITERIA.md).
 
-## Base research proof commitments
+## Solana research proof commitments
 
-Atlas includes an experimental commitment format and a minimal Solidity registry for a future Base Sepolia proof-anchor workflow. The Python CLI creates and verifies a local, salted commitment bundle; it does not submit a blockchain transaction. The contract stores only a 32-byte digest, submitter address and timestamp. The payload and salt remain private and must be backed up securely.
+Atlas creates a private, salted research commitment locally and verifies it later. The Anchor program in `onchain/` can record the resulting 32-byte digest on Solana, alongside the submitting wallet and on-chain timestamp. The payload and salt stay off-chain. The CLI does not connect a wallet, call an RPC endpoint, or submit a transaction, and the program has not been deployed.
 
-~~~bash
+~~~
 atlas proof create --input research-record.json --output .atlas/proofs/research-proof.json
 atlas proof verify --input .atlas/proofs/research-proof.json
 ~~~
 
-See [Base proof anchoring](docs/BASE_PROOF_ANCHORING.md) for the contract, threat model and testnet boundary. This prototype does not connect a wallet, move funds, or authorize live trading.
+See [Solana proof anchoring](docs/SOLANA_PROOF_ANCHORING.md) for the program design, local build/test commands, security boundaries and deployment gates. This feature does not move funds, custody tokens, or authorize trading.
 
 ## Atlas research dashboard
 
