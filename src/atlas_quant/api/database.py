@@ -1,8 +1,12 @@
 """SQLAlchemy engine construction and dependency health checks."""
 from __future__ import annotations
 
+from collections.abc import Generator
+
+from fastapi import HTTPException, Request
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
 
 def create_database_engine(database_url: str | None) -> Engine | None:
@@ -26,3 +30,35 @@ def check_database_connection(engine: Engine) -> bool:
     except SQLAlchemyError:
         return False
     return True
+
+
+def create_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """Create request-scoped SQLAlchemy sessions; callers own transactions."""
+    return sessionmaker(
+        bind=engine,
+        class_=Session,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+
+def get_session(request: Request) -> Generator[Session, None, None]:
+    """FastAPI dependency for request-scoped sessions without implicit commits."""
+    factory: sessionmaker[Session] | None = getattr(request.app.state, "session_factory", None)
+    if factory is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "not_ready",
+                "dependency": "database",
+                "reason": "not_configured",
+            },
+        )
+    session = factory()
+    try:
+        yield session
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
