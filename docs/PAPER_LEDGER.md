@@ -2,7 +2,7 @@
 
 ## Scope
 
-The V1 paper ledger is a local SQLite component. It applies simulated fills, maintains cash and long positions, records order state and exposes portfolio snapshots. It has no broker credentials, exchange-private API access or real order routing.
+The V1 paper ledger is a local SQLite component. It applies simulated fills, maintains separate cash balances by quote currency and long positions, records order state and exposes portfolio snapshots. It has no broker credentials, exchange-private API access or real order routing. Multi-market simulations use the same account ledger rather than one ledger per instrument.
 
 ## Accounting rules
 
@@ -15,6 +15,19 @@ The V1 paper ledger is a local SQLite component. It applies simulated fills, mai
 - A fill ID is idempotent. Replaying an identical fill returns without changing balances; reusing the ID with different content is an integrity error.
 - Cash reserved for other orders is excluded from available cash when processing buys. V1 does not yet reserve cash automatically when an order is accepted.
 - Position marks update valuation only; they do not create fills or change cash.
+
+
+## Buy-order cash reservations
+
+A buy order can reserve settled quote cash only after an allowed pre-trade decision has been persisted. The reservation is stored against the order ID and increases the currency balance's reserved amount without changing settled cash.
+
+- Available cash is settled cash less active reservations.
+- A simulated fill consumes the reservation amount associated with that order inside the same SQLite transaction as the fill and position/cash update.
+- Any unused reservation is released when the order is fully filled. Cancelling an order releases its remaining reservation.
+- Repeating the same active reservation request is idempotent. A conflicting reservation for the same order is an integrity error.
+- Reservation, consumption and release are recorded in the account's hash-chained audit history.
+
+Reservations protect accepted buy intents from competing orders spending the same quote-currency cash. They are not bank holds, exchange locks, or proof that external funds exist.
 
 ## Corporate-action accounting
 

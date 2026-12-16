@@ -1,143 +1,80 @@
 # FX settlement and multi-currency ledger design
 
-**Status:** Phase A contracts implemented; multi-currency ledger not implemented  
-**Current runtime state:** FX transaction simulation remains disabled (allow_fx=False).
+**Status:** Portfolio accounting across quote currencies is implemented; FX settlement and posting are not implemented.  
+**Current runtime state:** FX transaction simulation remains disabled (`allow_fx=False`).
 
-## 1. Purpose
+## Purpose
 
-Define the minimum safe architecture for recording a genuine spot currency exchange in a local paper ledger. The goal is to represent both currency legs and settlement evidence accurately—not to infer a completed exchange from a reference-rate feed or a strategy's price movement.
+Define the minimum safe architecture for representing a spot currency exchange in a local paper ledger. The objective is to distinguish ordinary portfolio valuation from an actual exchange in which one currency is debited and another is credited, final and available.
 
 This document does not enable FX, connect to a broker or bank, approve a venue, or authorize live transactions.
 
-## 2. Current system gap
+## Current implementation
 
-The current implementation has four material limitations:
+Atlas supports separate cash balances and long positions in multiple quote currencies within one paper account. The multi-market Python runner processes more than one instrument in that account and produces a base-currency snapshot using explicit caller-supplied valuation rates.
 
-1. The Alpha Vantage FX adapter returns reference rates. It does not show that the sold currency was debited or the purchased currency was credited.
-2. The main paper ledger is single-currency and cannot maintain independently reconciled balances for two currencies.
-3. The existing FX review and settlement inputs are caller-supplied booleans. They are not authenticated settlement records.
-4. There is no production evidence source proving that the purchased currency is final, credited, and available to use.
+The ledger supports order-level buy-cash reservations. A reservation reduces available quote cash, is consumed or released inside the paper-ledger workflow, and is reflected in the account hash-chained audit log.
 
-For these reasons, allow_fx=False must remain the default and no FX paper transaction should be accepted by the current engine.
+These capabilities provide portfolio accounting and protection against multiple accepted buy orders claiming the same cash. They do not settle currency transfers or exchanges.
 
-## 3. Scope and non-goals
+## Remaining system gap
 
-The first implementation remains local and paper-only. It may validate sanitised, manually supplied evidence fixtures for deterministic tests, but it must not call private bank or broker endpoints.
+1. The FX data adapter returns reference rates. It does not show that sold currency was debited or purchased currency was credited.
+2. The paper ledger has no pending-incoming or pending-outgoing settlement buckets.
+3. The ledger has no atomic, two-currency settlement journal that posts source debit and destination credit as one authenticated event.
+4. Existing FX review and settlement inputs are caller-supplied values, not authenticated evidence.
+5. There is no production evidence source proving that purchased currency is final and available to use.
 
-Out of scope:
+For these reasons, `allow_fx=False` must remain the default. The multi-market paper runner explicitly rejects FX instruments.
 
-- Live order routing, broker credentials, custody, deposits, withdrawals, or fund movement.
-- Margin, borrowing, leverage, negative balances, or short currency positions.
-- Swaps, rollover charges, forwards, futures, options, CFDs, perpetuals, spread bets, or price-only cash settlement.
-- Automatic approval of a venue, currency pair, broker contract, or strategy.
-- Treating an indicative market-data rate as an executed exchange rate.
+## Implemented portfolio accounting
 
-## 4. Proposed domain contracts
+The existing `PaperLedger` stores settled and reserved cash independently by currency. Portfolio snapshots preserve each cash balance and position in its own denomination. A caller must supply an explicit positive valuation rate for each non-base currency; rates are used only for reporting and risk calculations.
 
-The initial immutable contracts now live in `src/atlas_quant/paper/settlement.py` and are re-exported from `atlas_quant.paper`.
+Buy orders can reserve quote cash only after an allowed pre-trade decision is stored. The reservation is keyed by order ID, reduces available cash, and is consumed or released transactionally with the paper fill. Cancellation releases any remaining amount. Reservation lifecycle records join the per-account audit hash chain.
 
-### Currency amount
+## Not implemented: settlement buckets and posting
 
-A `CurrencyAmount` contains a three-letter uppercase currency code and a positive `Decimal` amount. The current contract validates code shape only; it does not query an up-to-date ISO currency registry or enforce currency-specific minor-unit precision. Binary floating-point values are rejected.
-
-### Exchange proposal
-
-An `FXExchangeProposal` binds one exact research proposal to:
-
-- A stable proposal identifier and idempotency key.
-- Exact sell and buy currency codes and amounts.
-- A positive quote rate expressed as units of buy currency per one unit of sell currency.
-- Venue and contract identifiers.
-- Quote creation and expiry timestamps, both timezone-aware.
-- A reference to the exact external review record.
-- An optional fee amount denominated in its actual currency.
-
-The contract does not infer that a quote is an executed exchange or settle currency balances.
-
-### Settlement evidence
-
-An `FXSettlementEvidence` binds to one proposal and contains two separate `SettlementLegEvidence` records:
-
-- A debit of the exact sold currency amount.
-- A credit of the exact purchased currency amount.
-- Transaction references and timezone-aware event timestamps for each leg.
-- Finality timestamps for final legs and an availability timestamp for the purchased-currency credit.
-- A SHA-256 checksum for the sanitised evidence package.
-- An evidence class identifying a test fixture, manual unverified record, or external-attestation claim.
-
-The evidence class and reviewer reference are supplied values. This module cannot authenticate a provider, reviewer, bank statement, or transaction reference. A clean structural validation is not settlement approval and cannot post to the paper ledger.
-
-### Structural validation
-
-`validate_against` checks the proposal ID, currency and amount equality, quote window at the debit event, debit/credit ordering, leg finality, reversal state, finality time, and acquired-currency availability as of the selected check time. It returns machine-readable issue codes.
-
-A mechanically consistent result is not an independently authenticated settlement. `SettlementValidation.external_authentication_established` and `ledger_posting_enabled` remain false by design in this milestone.
-
-### Multi-currency balance
-
-The main ledger continues to maintain its existing single-base-currency account. A later implementation must separately track, for each account/currency pair:
+A future ledger version may add, per account and currency:
 
 - Settled and available balance.
-- Reserved amount.
-- Pending incoming amount.
-- Pending outgoing amount.
-- Currency precision and ledger version.
+- Reserved amount for accepted orders.
+- Pending incoming amount, unavailable until settlement is final.
+- Pending outgoing amount, unavailable for new orders once committed.
+- Versioned currency precision and an explicit settlement transaction identifier.
 
-The ledger must not convert every balance into one base currency and treat the conversion as if the second currency were actually received. Any base-currency valuation is a reporting view only.
+A future exchange should create one immutable transaction with at least two linked ledger legs:
 
-## 5. Transaction lifecycle
+- Debit of the exact sold currency.
+- Credit of the exact purchased currency.
 
-Use an explicit state machine:
+The debit and credit must be committed atomically. If either leg is missing, mismatched, pending, reversed or unauthenticated, neither leg may be posted as a completed exchange. Corrections and reversals must be compensating events, not edits to history.
 
-`proposed → quoted → awaiting_settlement → settled`
+## Existing evidence contracts
 
-Terminal alternatives are `rejected`, `expired`, and `cancelled`. A transition to `settled` is allowed only after both debit and credit legs have matching evidence and the acquired balance is final and available.
+The immutable contracts in `src/atlas_quant/paper/settlement.py` represent a stable proposal and idempotency key, exact sell and buy currency/amounts, quote rate, venue and contract references, separate debit and credit evidence legs, finality and availability timestamps, and a sanitised evidence checksum.
 
-The final ledger event should apply both currency legs atomically:
+Structural validation checks identity, amount, currency, timestamps, quote validity and leg ordering. A mechanically consistent result does not authenticate a provider, reviewer, bank statement or transaction reference. It cannot post to the portfolio ledger.
 
-1. Verify that the source currency has enough settled, unreserved cash.
-2. Debit the exact sold amount.
-3. Credit the exact purchased amount.
-4. Record fees in their actual currency.
-5. Link all entries to one exchange event and one proposal ID.
-6. Persist the event idempotently so replaying the same evidence cannot apply it twice.
+## Activation gates
 
-If either leg is absent, mismatched, pending, reversed, or not available, the exchange remains unsettled and no purchased-currency balance is credited as available.
+Before any FX paper capability is considered:
 
-## 6. Invariants
+1. Review the exact venue, instrument pair and contract terms independently.
+2. Define and test an authenticated evidence-source format for both settlement legs.
+3. Implement currency precision and the pending/settled accounting lifecycle.
+4. Implement atomic two-leg journal posting with idempotency and compensating reversals.
+5. Test delayed credits, partial settlement, duplicate evidence, expiry, mismatches, reversals and restart/replay.
+6. Complete independent technical, legal and product review of the exact transaction flow.
 
-The implementation and tests must prove:
+Passing software tests alone is not enough to activate FX. Keep `allow_fx=False` until all gates are independently satisfied and a separate activation decision is made.
 
-- Every exchange contains exactly one sold leg and one purchased leg.
-- Currency codes, amounts, instrument pair, venue, and proposal ID match the supplied evidence.
-- The two legs are recorded as one atomic event; partial posting is impossible.
-- Settled balances cannot become negative.
-- No exchange may use a quote before its creation or at/after its expiry.
-- A pending or provisional credit is not spendable.
-- Both legs are final and the purchased balance is available before the event is considered mechanically complete.
-- Evidence cannot be replayed against another proposal or consumed twice.
-- Reversals and corrections are append-only compensating events, never edits to historical ledger entries.
-- Every rejected proposal retains specific, machine-readable reasons.
+## Delivery sequence
 
-## 7. Verification and activation gates
+- **Phase A — evidence contracts (implemented):** typed currency amounts, exchange proposals, settlement evidence and structural validation.
+- **Phase B — portfolio accounting (implemented):** per-currency cash balances, order-level buy reservations, multi-market portfolio snapshots and shared risk evaluation.
+- **Phase C — settlement lifecycle (not implemented):** pending incoming/outgoing balances, authenticated evidence source, finality checks and two-leg journal posting.
+- **Phase D — replay and recovery (partial):** deterministic multi-market historical paper replay and local audit verification exist; settlement-specific replay/reversal testing remains future work.
+- **Phase E — review and activation (not started):** independent review of the exact venue, evidence source and contract before any separate FX activation proposal.
 
-Before any FX paper capability is considered, the project must have:
-
-1. A reviewed venue and contract specification for the exact currency pair and transaction flow.
-2. An independently verified source format for both currency legs and settlement finality.
-3. A multi-currency ledger with deterministic, atomic debit/credit accounting.
-4. Tests for precision, partial settlement, delayed credit, reversals, duplicates, expiry, mismatch, and restart/replay.
-5. A complete audit record that links proposal, review, evidence, and ledger event.
-6. Independent technical, legal, and product review of the exact venue and contract.
-
-Passing software tests alone is not enough to activate FX. Keep `allow_fx=False` until all gates are independently satisfied and a separate implementation decision is approved.
-
-## 8. Suggested implementation sequence
-
-- **Phase A — contracts (implemented):** add typed currency amounts, exchange proposals, evidence states, and structural validation fixtures.
-- **Phase B — ledger (not started):** add per-currency balances and atomic, append-only exchange events.
-- **Phase C — validator:** add verified evidence-source integration, finality and availability checks, and idempotency at the ledger boundary.
-- **Phase D — replay:** test deterministic paper-only scenarios without adding private API access.
-- **Phase E — review:** independently inspect the exact contract and evidence source before considering a separate activation proposal.
-
-Do not implement FX routing or turn on `allow_fx` as part of the domain-model milestone.
+Do not implement FX routing or turn on `allow_fx` as part of the portfolio-accounting milestone.

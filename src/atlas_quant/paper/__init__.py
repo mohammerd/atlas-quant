@@ -16,6 +16,12 @@ from atlas_quant.paper.contracts import (
     RiskDecision,
     RiskOutcome,
 )
+from atlas_quant.paper.portfolio_runner import (
+    InstrumentTargetObservation,
+    MultiMarketPaperSimulationConfig,
+    MultiMarketPaperSimulationResult,
+    run_multi_market_paper,
+)
 from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
 from atlas_quant.paper.risk import MarketDataStatus, RiskConfig, RiskContext, RiskEngine
 from atlas_quant.paper.settlement import (
@@ -40,6 +46,10 @@ __all__ = [
     "Position",
     "RiskDecision",
     "RiskOutcome",
+    "InstrumentTargetObservation",
+    "MultiMarketPaperSimulationConfig",
+    "MultiMarketPaperSimulationResult",
+    "run_multi_market_paper",
     "PreTradeDecision",
     "evaluate_pretrade",
     "MarketDataStatus",
