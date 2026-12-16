@@ -1265,7 +1265,7 @@ class PaperLedger:
         action_payload = _corporate_action_payload(event)
         action_json = _json_dumps(action_payload)
         action_hash = sha256(
-            f"{event.source}|{event.event_id}".encode("utf-8")
+            f"{event.source}|{event.event_id}".encode()
         ).hexdigest()[:20]
 
         with self._transaction() as connection:
@@ -1576,7 +1576,7 @@ class PaperLedger:
                     ),
                 )
                 payment_hash = sha256(
-                    f"{receivable.source}|{receivable.event_id}".encode("utf-8")
+                    f"{receivable.source}|{receivable.event_id}".encode()
                 ).hexdigest()[:20]
                 self._append_event(
                     connection,
