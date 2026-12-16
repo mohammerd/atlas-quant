@@ -2,7 +2,7 @@
 
 This is the Anchor workspace for optional research-proof anchoring. It is isolated from the Python research engine and FastAPI backend.
 
-The workspace pins Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.91.0.
+The workspace pins Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.95.0. The Rust pin is required by the current Solana SBPF build dependencies.
 
 ~~~bash
 anchor build

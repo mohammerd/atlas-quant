@@ -12,7 +12,7 @@ The proof bundle schema is `atlas.research-commitment.v1`. Its digest is:
 
 ~~~text
 SHA-256(
-  "atlas.research-commitment.v1\x00"
+  "atlas.research-commitment.v1\\x00"
   || 32-byte cryptographically random salt
   || UTF-8(canonical JSON payload)
 )
@@ -30,7 +30,7 @@ The deployed program's upgrade authority can replace its code while it remains u
 
 ## Local build and tests
 
-Pinned versions: Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.91.0.
+Pinned versions: Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.95.0. The Rust pin is required by the current Solana SBPF build dependencies.
 
 ~~~bash
 cd onchain
