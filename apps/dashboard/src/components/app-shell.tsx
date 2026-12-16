@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -39,23 +39,44 @@ const navigation = [
 function Sidebar({
   pathname,
   open,
-  onNavigate
+  onNavigate,
+  onClose,
+  sidebarRef
 }: {
   pathname: string;
   open: boolean;
   onNavigate: () => void;
+  onClose: () => void;
+  sidebarRef: Ref<HTMLElement>;
 }) {
   return (
-    <aside className={"sidebar" + (open ? " open" : "")} aria-label="Main navigation">
-      <Link href="/" className="brand" onClick={onNavigate}>
-        <span className="brand-mark">
-          <ChartNoAxesCombined size={19} strokeWidth={1.9} aria-hidden="true" />
-        </span>
-        <span className="brand-lockup">
-          <span className="brand-name">ATLAS</span>
-          <span className="brand-subtitle">QUANTITATIVE RESEARCH</span>
-        </span>
-      </Link>
+    <aside
+      ref={sidebarRef}
+      id="atlas-sidebar"
+      className={"sidebar" + (open ? " open" : "")}
+      role={open ? "dialog" : undefined}
+      aria-modal={open ? true : undefined}
+      aria-labelledby="atlas-sidebar-title"
+    >
+      <div className="sidebar-brand-row">
+        <Link href="/" className="brand" onClick={onNavigate}>
+          <span className="brand-mark">
+            <ChartNoAxesCombined size={19} strokeWidth={1.9} aria-hidden="true" />
+          </span>
+          <span className="brand-lockup">
+            <span className="brand-name" id="atlas-sidebar-title">ATLAS</span>
+            <span className="brand-subtitle">QUANTITATIVE RESEARCH</span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          className="sidebar-close"
+          onClick={onClose}
+          aria-label="Close navigation menu"
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
 
       <div className="workspace-switcher" aria-label="Current workspace">
         <span className="workspace-avatar">AQ</span>
@@ -119,6 +140,74 @@ function Sidebar({
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeMenu = () => setMenuOpen(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const closeButton = sidebar.querySelector<HTMLButtonElement>(".sidebar-close");
+    closeButton?.focus();
+
+    const getFocusableElements = () =>
+      Array.from(
+        sidebar.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((element) => !element.hasAttribute("hidden"));
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMenu();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const focusable = getFocusableElements();
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    const desktopQuery = window.matchMedia("(min-width: 761px)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) closeMenu();
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    desktopQuery.addEventListener("change", closeOnDesktop);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      desktopQuery.removeEventListener("change", closeOnDesktop);
+      document.body.style.overflow = previousOverflow;
+
+      if (window.matchMedia("(max-width: 760px)").matches) {
+        menuButtonRef.current?.focus();
+      }
+    };
+  }, [menuOpen]);
+
   const currentPage =
     navigation.flatMap((group) => group.items).find((item) =>
       item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/")
@@ -126,16 +215,23 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-frame">
-      <Sidebar pathname={pathname} open={menuOpen} onNavigate={() => setMenuOpen(false)} />
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <Sidebar
+        pathname={pathname}
+        open={menuOpen}
+        onNavigate={closeMenu}
+        onClose={closeMenu}
+        sidebarRef={sidebarRef}
+      />
       <button
         type="button"
         className={"mobile-scrim" + (menuOpen ? " visible" : "")}
-        aria-label="Close navigation"
-        onClick={() => setMenuOpen(false)}
-        tabIndex={menuOpen ? 0 : -1}
+        aria-hidden="true"
+        onClick={closeMenu}
+        tabIndex={-1}
       />
 
-      <div className="main-column">
+      <div className="main-column" inert={menuOpen}>
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -143,8 +239,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               className="mobile-menu-button"
               aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
               aria-expanded={menuOpen}
-              aria-controls="atlas-primary-navigation"
+              aria-controls="atlas-sidebar"
               onClick={() => setMenuOpen((value) => !value)}
+              ref={menuButtonRef}
             >
               {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
             </button>
@@ -160,7 +257,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ThemeToggle />
           </div>
         </header>
-        <main className="main-content">{children}</main>
+        <main id="main-content" className="main-content" tabIndex={-1}>{children}</main>
       </div>
     </div>
   );
