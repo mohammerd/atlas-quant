@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Database, FileCheck2, LockKeyhole, RefreshCw, Search, ShieldAlert } from "lucide-react";
 import { StatusChip } from "@/components/atlas-ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 
 type ValidationStatus = "valid" | "invalid" | "unreadable";
 type ManifestStatus = "verified" | "missing" | "invalid";
@@ -208,20 +212,34 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           {inventory ? (
             <span className="inventory-generated">Scanned {formatDate(inventory.generated_at)}</span>
           ) : null}
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="small"
             className="inventory-refresh"
             onClick={refreshInventory}
             disabled={response.status === "loading"}
           >
-            <RefreshCw size={14} />
-            Refresh
-          </button>
+            <RefreshCw size={14} aria-hidden="true" />
+            Refresh inventory
+          </Button>
         </div>
       </div>
 
       {response.status === "loading" ? (
-        <div className="inventory-state" role="status">Loading local dataset inventory…</div>
+        <div className="inventory-loading" role="status" aria-live="polite" aria-busy="true">
+          <span className="sr-only">Loading local dataset inventory…</span>
+          <div className="inventory-loading-grid">
+            {[0, 1, 2, 3].map((item) => (
+              <div className="inventory-loading-card" key={item}>
+                <Skeleton className="inventory-skeleton-label" />
+                <Skeleton className="inventory-skeleton-value" />
+                <Skeleton className="inventory-skeleton-caption" />
+              </div>
+            ))}
+          </div>
+          <Skeleton className="inventory-skeleton-table" />
+        </div>
       ) : null}
 
       {response.status === "not_generated" ? (
@@ -238,7 +256,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
         <div className="inventory-error" role="alert">
           <AlertTriangle size={16} />
           <span>{response.message ?? "The inventory report is unavailable."}</span>
-          <button type="button" onClick={refreshInventory}>Retry</button>
+          <Button type="button" variant="outline" size="small" onClick={refreshInventory}>Retry</Button>
         </div>
       ) : null}
 
@@ -277,7 +295,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           <div className="inventory-toolbar">
             <label className="inventory-search">
               <Search size={15} />
-              <input
+              <Input
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -287,29 +305,54 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
             </label>
             <label className="inventory-filter">
               <span>Validation</span>
-              <select value={validationFilter} onChange={(event) => setValidationFilter(event.target.value)}>
+              <Select value={validationFilter} onChange={(event) => setValidationFilter(event.target.value)}>
                 <option value="all">All</option>
                 <option value="valid">Valid</option>
                 <option value="invalid">Issues found</option>
                 <option value="unreadable">Unreadable</option>
-              </select>
+              </Select>
             </label>
             <label className="inventory-filter">
               <span>Manifest</span>
-              <select value={manifestFilter} onChange={(event) => setManifestFilter(event.target.value)}>
+              <Select value={manifestFilter} onChange={(event) => setManifestFilter(event.target.value)}>
                 <option value="all">All</option>
                 <option value="verified">Verified</option>
                 <option value="missing">Missing</option>
                 <option value="invalid">Verification failed</option>
-              </select>
+              </Select>
             </label>
           </div>
 
+          <div className="inventory-results-meta" role="status" aria-live="polite">
+            <span>Showing <strong>{filteredDatasets.length}</strong> of <strong>{inventory.datasets.length}</strong> datasets</span>
+            <span>{query || validationFilter !== "all" || manifestFilter !== "all" ? "Filters applied" : "All local inventory records"}</span>
+          </div>
+
           {filteredDatasets.length === 0 ? (
-            <div className="inventory-no-results">
-              {inventory.dataset_count === 0
-                ? "No canonical CSV files were found in this directory."
-                : "No datasets match the current search and filters."}
+            <div className="inventory-no-results" role="status">
+              <div className="inventory-no-results-copy">
+                <Search size={18} aria-hidden="true" />
+                <div>
+                  <strong>{inventory.dataset_count === 0 ? "No datasets discovered" : "No matching datasets"}</strong>
+                  <span>{inventory.dataset_count === 0
+                    ? "Generate the local inventory after adding canonical CSV or Parquet files."
+                    : "Try another search term or clear the selected filters."}</span>
+                </div>
+              </div>
+              {inventory.dataset_count > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setValidationFilter("all");
+                    setManifestFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
             </div>
           ) : (
             <div className="inventory-table-wrap">
@@ -369,7 +412,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                   <h3>{selectedDataset.file_name}</h3>
                   <p>{selectedDataset.relative_path} · {formatBytes(selectedDataset.file_size_bytes)}</p>
                 </div>
-                <button type="button" className="inventory-close" onClick={() => setSelectedId(null)}>Close details</button>
+                <Button type="button" variant="ghost" size="small" className="inventory-close" onClick={() => setSelectedId(null)}>Close details</Button>
               </div>
 
               <div className="dataset-detail-grid">

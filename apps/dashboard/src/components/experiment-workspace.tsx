@@ -16,6 +16,10 @@ import {
 } from "lucide-react";
 import { StatusChip } from "@/components/atlas-ui";
 import { EquityAnalyticsCharts, type EquityCurvePoint } from "@/components/equity-analytics-charts";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 
 type MetricMap = Record<string, number | string | null>;
 
@@ -819,13 +823,27 @@ export function ExperimentWorkspace({
             {response.status === "available" ? (
               <span className="inventory-generated">Updated {formatDate(response.generated_at)}</span>
             ) : null}
-            <button type="button" className="inventory-refresh" onClick={refresh} disabled={response.status === "loading"}>
-              <RefreshCw size={14} /> Refresh
-            </button>
+            <Button type="button" variant="outline" size="small" className="inventory-refresh" onClick={refresh} disabled={response.status === "loading"}>
+              <RefreshCw size={14} aria-hidden="true" /> Refresh runs
+            </Button>
           </div>
         </div>
 
-        {response.status === "loading" ? <div className="inventory-state" role="status">Loading saved experiment runs…</div> : null}
+        {response.status === "loading" ? (
+          <div className="experiment-loading" role="status" aria-live="polite" aria-busy="true">
+            <span className="sr-only">Loading saved experiment runs…</span>
+            <div className="experiment-loading-grid">
+              {[0, 1, 2, 3].map((item) => (
+                <div className="experiment-loading-card" key={item}>
+                  <Skeleton className="inventory-skeleton-label" />
+                  <Skeleton className="inventory-skeleton-value" />
+                  <Skeleton className="inventory-skeleton-caption" />
+                </div>
+              ))}
+            </div>
+            <Skeleton className="experiment-skeleton-table" />
+          </div>
+        ) : null}
 
         {response.status === "not_generated" ? (
           <div className="experiment-empty">
@@ -843,7 +861,7 @@ export function ExperimentWorkspace({
         {response.status === "unavailable" ? (
           <div className="inventory-error" role="alert">
             <AlertTriangle size={15} />{response.message ?? "The experiment store is unavailable."}
-            <button type="button" onClick={refresh}>Retry</button>
+            <Button type="button" variant="outline" size="small" onClick={refresh}>Retry</Button>
           </div>
         ) : null}
 
@@ -877,7 +895,7 @@ export function ExperimentWorkspace({
             <div className="experiment-toolbar">
               <label className="inventory-search">
                 <Search size={15} />
-                <input
+                <Input
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
@@ -887,18 +905,40 @@ export function ExperimentWorkspace({
               </label>
               <label className="inventory-filter">
                 <span>Method</span>
-                <select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)}>
+                <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)}>
                   <option value="all">All methods</option>
                   <option value="backtest">Backtest</option>
                   <option value="train-lightgbm">LightGBM test</option>
                   <option value="walk-forward-lightgbm">Walk-forward</option>
                   <option value="paper-simulate">Paper simulation</option>
                   <option value="portfolio-backtest">Portfolio backtest</option>
-                </select>
+                </Select>
               </label>
             </div>
+            <div className="experiment-results-meta" role="status" aria-live="polite">
+              <span>Showing <strong>{filteredRuns.length}</strong> of <strong>{runs.length}</strong> saved runs</span>
+              <span>{query || methodFilter !== "all" ? "Filters applied" : "Latest local records"}</span>
+            </div>
             {filteredRuns.length === 0 ? (
-              <div className="inventory-no-results">No runs match the current search and filter.</div>
+              <div className="inventory-no-results experiment-no-results" role="status">
+                <div className="inventory-no-results-copy">
+                  <Search size={18} aria-hidden="true" />
+                  <div>
+                    <strong>{runs.length === 0 ? "No saved runs yet" : "No matching runs"}</strong>
+                    <span>{runs.length === 0
+                      ? "Run a research workflow from the repository root to create a local result."
+                      : "Try another search term or clear the method filter."}</span>
+                  </div>
+                </div>
+                {runs.length > 0 ? (
+                  <Button type="button" variant="ghost" size="small" onClick={() => {
+                    setQuery("");
+                    setMethodFilter(paperOnly ? "paper-simulate" : "all");
+                  }}>
+                    Clear filters
+                  </Button>
+                ) : null}
+              </div>
             ) : (
               <div className="experiment-table-wrap">
                 <table className="experiment-table">

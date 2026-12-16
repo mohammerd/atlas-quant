@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 
 export function PageHeader({
   eyebrow,
@@ -32,7 +33,7 @@ export function StatusChip({
   children: ReactNode;
   tone?: "success" | "warning" | "neutral" | "danger";
 }) {
-  return <span className={`status-chip ${tone}`}>{children}</span>;
+  return <Badge variant={tone} className="status-chip">{children}</Badge>;
 }
 
 export function Panel({
