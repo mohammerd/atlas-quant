@@ -559,8 +559,15 @@ def run_multi_market_paper(
                     configured_cost_allowance = (
                         Decimal("1") + risk_config.estimated_fee_bps / Decimal("10000")
                     )
+                    # Reserve against the next bar's high as a conservative
+                    # historical cash bound. Strategy signals still use only
+                    # the current prefix and fills still occur at next-bar close.
+                    # The next-bar high is used only for paper cash reservation.
+                    next_bar_high = series_map[instrument_id][index + 1].high
                     reserve_amount = (
-                        quantity * bar.close * max(modeled_fill_cost, configured_cost_allowance)
+                        quantity
+                        * next_bar_high
+                        * max(modeled_fill_cost, configured_cost_allowance)
                     )
                     ledger.reserve_cash(
                         account,

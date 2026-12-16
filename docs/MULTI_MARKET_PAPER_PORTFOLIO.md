@@ -28,7 +28,7 @@ Every proposed order passes the existing independent policy and portfolio risk g
 
 After an order passes both gates, a buy reserves quote-currency cash against its order ID. The reservation reduces available cash for later proposals at the same timestamp. The reservation is consumed inside the same SQLite transaction as the fill and balance/position update. Cancellation or full fill releases any remaining amount. Reservation lifecycle events are recorded in the account hash chain.
 
-The reservation amount covers the configured fee and slippage assumptions. A price gap that makes a fill exceed the remaining reservation fails closed and rolls back the fill transaction. The simulator does not invent additional cash or force a fill.
+In historical multi-market replay, a buy reservation uses the next bar's high as a conservative bound, plus the configured fee and slippage allowance. Strategy signals still see only the current historical prefix, and simulated fills still occur at the next bar's close; the future high is used only to size the local reservation, not to choose the signal or execution price. This is a historical-only reservation technique, not a live-order estimate. If the actual fill cost still exceeds its remaining reservation, the ledger rolls back the fill transaction. The simulator does not invent additional cash or force a fill.
 
 The runner maintains at most one pending order per instrument, preventing overlapping buy/sell intents for the same position. Pending buys are counted in same-timestamp gross and asset-class exposure. A pending sell does not reduce projected exposure until it actually fills.
 

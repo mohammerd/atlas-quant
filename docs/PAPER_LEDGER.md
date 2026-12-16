@@ -21,7 +21,7 @@ The V1 paper ledger is a local SQLite component. It applies simulated fills, mai
 A buy order may reserve settled quote cash only after its allowed pre-trade decision has been persisted. The reservation is keyed by account and order ID and increases the currency balance's reserved amount without changing settled cash.
 
 - Available cash is settled cash less all active reservations in that currency.
-- The reservation amount is calculated to cover the configured fee and slippage assumptions.
+- In the multi-market historical runner, the reservation is calculated from the next bar's high plus the configured fee/slippage allowance. That high is used only as a conservative reservation bound; strategy signals still use the available historical prefix and simulated fills still occur at next-bar close. This technique is for historical replay only, not a live-order estimate.
 - A fill consumes its reservation inside the same SQLite transaction as the cash, position, fill and order updates. If the fill cost exceeds the remaining reservation, the complete transaction fails and is rolled back.
 - Unused reserved cash is released when an order is fully filled. Cancelling an order releases its remaining reservation.
 - Repeating an identical active reservation request is idempotent; conflicting data for the same order is an integrity error.
