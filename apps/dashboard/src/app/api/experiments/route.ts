@@ -129,6 +129,20 @@ export async function GET() {
 
         if (parsed.schema_version === "atlas.experiment-run.v1") {
           const dataset = parsed.dataset;
+          const result = parsed.result as Record<string, unknown>;
+          const finalSnapshot =
+            typeof result.final_snapshot === "object" &&
+            result.final_snapshot !== null &&
+            !Array.isArray(result.final_snapshot)
+              ? result.final_snapshot as Record<string, unknown>
+              : {};
+          const positions = Array.isArray(finalSnapshot.positions) ? finalSnapshot.positions : [];
+          const cashBalances = Array.isArray(finalSnapshot.cash_balances) ? finalSnapshot.cash_balances : [];
+          const reservedCashCurrencyCount = cashBalances.filter((entry) => {
+            if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return false;
+            const amount = String((entry as Record<string, unknown>).reserved_amount ?? "0");
+            return /^\d+(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount);
+          }).length;
           runs.push({
             run_id: parsed.run_id,
             created_at: parsed.created_at,
@@ -142,6 +156,11 @@ export async function GET() {
             observation_count: dataset.observations ?? 0,
             manifest_status: dataset.manifest_status ?? "missing",
             data_rights_status: dataset.data_rights_status ?? "unverified",
+            base_currency: parsed.command === "paper-simulate" && typeof finalSnapshot.base_currency === "string"
+              ? finalSnapshot.base_currency
+              : null,
+            open_position_count: parsed.command === "paper-simulate" ? positions.length : null,
+            reserved_cash_currency_count: parsed.command === "paper-simulate" ? reservedCashCurrencyCount : null,
             summary: parsed.summary
           });
         } else {

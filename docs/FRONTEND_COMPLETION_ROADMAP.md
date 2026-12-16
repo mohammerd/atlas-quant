@@ -1,6 +1,6 @@
 # Frontend completion roadmap
 
-**Status:** Design-system foundation complete; mobile navigation hardening complete; browser regression coverage in progress  
+**Status:** Design-system foundation and mobile navigation complete; reusable table sorting and pagination added; paper portfolio workspace hardening in progress  
 **Scope:** Next.js dashboard in `apps/dashboard`  
 **Product boundary:** Research, historical simulation and portfolio analysis only. This roadmap does not authorize live trading or money movement.
 
@@ -33,7 +33,7 @@ Build the components needed by real workflows, then replace page-specific duplic
 
 - Buttons, icon buttons, badges, tooltips, dialogs, dropdowns and confirmation sheets.
 - Searchable selects, date-range controls, numeric inputs and form validation.
-- Tabs, table sorting/filtering/pagination and column visibility.
+- Tabs, reusable table sorting and pagination with keyboard-accessible headers, page-size controls and responsive overflow. Column visibility remains a later enhancement.
 - Toasts and inline feedback for successful, failed and pending operations.
 - Skeletons, empty states and recoverable error panels.
 
@@ -59,7 +59,7 @@ Acceptance: every displayed result identifies its source dataset, configuration,
 - Test desktop, tablet and mobile widths; do not simply shrink dense tables.
 - Add keyboard-only and screen-reader checks for navigation, menus, forms and tables.
 - Verify contrast and status communication without colour alone.
-- Playwright browser tests cover the mobile navigation drawer, keyboard focus containment, Escape dismissal, focus restoration, route navigation and skip-to-content behaviour.
+- Playwright browser tests cover the mobile navigation drawer, keyboard focus containment, Escape dismissal, focus restoration, route navigation, skip-to-content behaviour and the production paper-workspace boundary.
 - Extend browser coverage across dataset inspection, experiment history, paper portfolio, theme switching and narrow-screen overflow checks.
 - Run Dashboard CI: TypeScript, ESLint and a production Next.js build.
 - Review third-party notices, accessible labels, dependency licences and bundle size.

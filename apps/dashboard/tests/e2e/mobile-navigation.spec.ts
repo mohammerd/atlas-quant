@@ -79,4 +79,12 @@ test.describe("mobile navigation accessibility", () => {
       expect(widths.document, `Unexpected horizontal overflow on ${route}`).toBeLessThanOrEqual(widths.viewport);
     }
   });
+  test("keeps the paper workspace explicitly local and simulation-only", async ({ page }) => {
+    await page.goto("/paper");
+
+    await expect(page.getByRole("heading", { name: "Paper portfolio", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Local run store disabled" })).toBeVisible();
+    await expect(page.getByText("Paper only · no live orders")).toBeVisible();
+    await expect(page.getByText(/each saved row is a separate replay/i)).toBeVisible();
+  });
 });

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 
 type ValidationStatus = "valid" | "invalid" | "unreadable";
 type ManifestStatus = "verified" | "missing" | "invalid";
@@ -264,6 +265,76 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
 
   const selectedDataset = inventory?.datasets.find((dataset) => dataset.id === selectedId) ?? null;
 
+  const datasetColumns: DataTableColumn<DatasetRecord>[] = [
+    {
+      id: "dataset",
+      header: "Dataset",
+      sortValue: (dataset) => dataset.file_name,
+      cell: (dataset) => (
+        <>
+          <button
+            type="button"
+            className="inventory-dataset-link"
+            onClick={() => setSelectedId(selectedId === dataset.id ? null : dataset.id)}
+            aria-haspopup="dialog"
+            aria-label={"Open dataset details for " + dataset.file_name}
+          >
+            {dataset.file_name}
+          </button>
+          <StatusChip tone="neutral">{(dataset.dataset_format ?? "csv").toUpperCase()}</StatusChip>
+          <span className="inventory-path">{dataset.relative_path}</span>
+        </>
+      )
+    },
+    {
+      id: "instrument",
+      header: "Instrument",
+      sortValue: (dataset) => dataset.instrument_ids.join(", "),
+      cell: (dataset) => (
+        <>
+          <span className="inventory-primary">{dataset.instrument_ids.join(", ") || "Unknown"}</span>
+          <span className="inventory-secondary">{dataset.asset_class ?? "Asset class unknown"}</span>
+        </>
+      )
+    },
+    {
+      id: "coverage",
+      header: "Coverage",
+      sortValue: (dataset) => dataset.start_timestamp ?? "",
+      cell: (dataset) => (
+        <>
+          <span className="inventory-primary">{formatDate(dataset.start_timestamp).split(",")[0]}</span>
+          <span className="inventory-secondary">to {formatDate(dataset.end_timestamp).split(",")[0]}</span>
+        </>
+      )
+    },
+    {
+      id: "rows",
+      header: "Rows",
+      className: "numeric",
+      sortValue: (dataset) => dataset.observations,
+      cell: (dataset) => dataset.observations.toLocaleString()
+    },
+    {
+      id: "validation",
+      header: "Validation",
+      sortValue: (dataset) => dataset.validation_status,
+      cell: (dataset) => <ValidationLabel status={dataset.validation_status} />
+    },
+    {
+      id: "manifest",
+      header: "Manifest",
+      sortValue: (dataset) => dataset.manifest_status,
+      cell: (dataset) => <ManifestLabel status={dataset.manifest_status} />
+    },
+    {
+      id: "rights",
+      header: "Rights",
+      sortValue: (dataset) => dataset.data_rights_status,
+      cell: (dataset) => <StatusChip tone="warning">{dataset.data_rights_status}</StatusChip>
+    }
+  ];
+
   if (!localMode) {
     return (
       <section className="dataset-inventory-panel">
@@ -442,54 +513,15 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
               ) : null}
             </div>
           ) : (
-            <div className="inventory-table-wrap">
-              <table className="inventory-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Dataset</th>
-                    <th scope="col">Instrument</th>
-                    <th scope="col">Coverage</th>
-                    <th scope="col" className="numeric">Rows</th>
-                    <th scope="col">Validation</th>
-                    <th scope="col">Manifest</th>
-                    <th scope="col">Rights</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredDatasets.map((dataset) => (
-                    <tr key={dataset.id} className={selectedId === dataset.id ? "selected" : ""}>
-                      <td>
-                        <button
-                          type="button"
-                          className="inventory-dataset-link"
-                          onClick={() => setSelectedId(selectedId === dataset.id ? null : dataset.id)}
-                          aria-haspopup="dialog"
-                          aria-label={"Open dataset details for " + dataset.file_name}
-                        >
-                          {dataset.file_name}
-                        </button>
-                        <StatusChip tone="neutral">{(dataset.dataset_format ?? "csv").toUpperCase()}</StatusChip>
-                        <span className="inventory-path">{dataset.relative_path}</span>
-                      </td>
-                      <td>
-                        <span className="inventory-primary">{dataset.instrument_ids.join(", ") || "Unknown"}</span>
-                        <span className="inventory-secondary">{dataset.asset_class ?? "Asset class unknown"}</span>
-                      </td>
-                      <td>
-                        <span className="inventory-primary">{formatDate(dataset.start_timestamp).split(",")[0]}</span>
-                        <span className="inventory-secondary">to {formatDate(dataset.end_timestamp).split(",")[0]}</span>
-                      </td>
-                      <td className="numeric">{dataset.observations.toLocaleString()}</td>
-                      <td><ValidationLabel status={dataset.validation_status} /></td>
-                      <td><ManifestLabel status={dataset.manifest_status} /></td>
-                      <td>
-                        <StatusChip tone="warning">{dataset.data_rights_status}</StatusChip>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              rows={filteredDatasets}
+              columns={datasetColumns}
+              getRowId={(dataset) => dataset.id}
+              rowClassName={(dataset) => selectedId === dataset.id ? "selected" : ""}
+              tableClassName="inventory-table"
+              wrapperClassName="inventory-table-wrap"
+              ariaLabel="Dataset inventory records"
+            />
           )}
 
           {selectedDataset ? (
