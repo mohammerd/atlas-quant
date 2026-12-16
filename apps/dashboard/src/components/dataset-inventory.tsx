@@ -1,8 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Database, FileCheck2, LockKeyhole, RefreshCw, Search, ShieldAlert } from "lucide-react";
 import { StatusChip } from "@/components/atlas-ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 
 type ValidationStatus = "valid" | "invalid" | "unreadable";
 type ManifestStatus = "verified" | "missing" | "invalid";
@@ -96,6 +100,93 @@ function ManifestLabel({ status }: { status: ManifestStatus }) {
     return <StatusChip tone="danger"><ShieldAlert size={12} /> Verification failed</StatusChip>;
   }
   return <StatusChip tone="warning">No manifest</StatusChip>;
+}
+
+function DatasetDetailDialog({
+  dataset,
+  onClose
+}: {
+  dataset: DatasetRecord;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="dataset-detail-dialog"
+      aria-labelledby="dataset-detail-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+    >
+      <div className="dataset-detail">
+        <div className="dataset-detail-heading">
+          <div>
+            <div className="dataset-section-kicker">Dataset record</div>
+            <h3 id="dataset-detail-title">{dataset.file_name}</h3>
+            <p>{dataset.relative_path} · {formatBytes(dataset.file_size_bytes)}</p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="small"
+            className="inventory-close"
+            onClick={() => dialogRef.current?.close()}
+          >
+            Close details
+          </Button>
+        </div>
+
+        <div className="dataset-detail-grid">
+          <div><span>SHA-256</span><code>{dataset.sha256 ?? "Unavailable"}</code></div>
+          <div><span>Provider</span><strong>{dataset.manifest_provider ?? "Not recorded"}</strong></div>
+          <div><span>Retrieved at</span><strong>{formatDate(dataset.manifest_retrieved_at)}</strong></div>
+          <div><span>Venue / timeframe</span><strong>{dataset.venues.join(", ") || "Unknown"} · {dataset.timeframes.join(", ") || "Unknown"}</strong></div>
+          <div><span>Source</span><strong>{dataset.sources.join(", ") || "Unknown"}</strong></div>
+          <div><span>Adjustment policy</span><strong>{dataset.adjustment_policies.join(", ") || "Unknown"}</strong></div>
+          <div><span>Corporate-action coverage</span><strong>{dataset.corporate_action_coverage}</strong></div>
+          <div><span>Manifest adjustment label</span><strong>{dataset.manifest_adjustment_policy ?? "Not verified"}</strong></div>
+          {dataset.dataset_format === "parquet" ? (
+            <>
+              <div><span>Embedded provider claim</span><strong>{dataset.embedded_source_provider_claim ?? "Not recorded"}</strong></div>
+              <div><span>Embedded manifest status claim</span><strong>{dataset.embedded_source_manifest_status_claim ?? "Not recorded"}</strong></div>
+              <div><span>Embedded data-rights claim</span><strong>{dataset.embedded_data_rights_status_claim ?? "Not recorded"}</strong></div>
+              <div><span>Source CSV SHA-256 claim</span><code>{dataset.embedded_source_csv_sha256_claim ?? "Not recorded"}</code></div>
+            </>
+          ) : null}
+        </div>
+
+        <div className="dataset-rights-note">
+          <ShieldAlert size={15} aria-hidden="true" />
+          Data rights status is a recorded metadata field, not a provider licence review or permission to redistribute the dataset. Parquet metadata claims are shown separately and are not independently authenticated.
+        </div>
+
+        {dataset.validation_issues.length > 0 ? (
+          <div className="dataset-issues">
+            <h4>Validation issues ({dataset.validation_issue_count})</h4>
+            {dataset.validation_issues.map((issue, index) => (
+              <div className="dataset-issue" key={issue.code + "-" + index}>
+                <strong>{issue.code}</strong>
+                <span>{issue.message}{issue.row_number ? " · row " + issue.row_number : ""}</span>
+              </div>
+            ))}
+            {dataset.validation_issue_count > dataset.validation_issues.length ? (
+              <p>Only the first {dataset.validation_issues.length} issues are shown.</p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="dataset-valid-note"><CheckCircle2 size={14} /> No validation issues were reported.</div>
+        )}
+      </div>
+    </dialog>
+  );
 }
 
 export function DatasetInventory({ localMode }: { localMode: boolean }) {
@@ -208,20 +299,34 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           {inventory ? (
             <span className="inventory-generated">Scanned {formatDate(inventory.generated_at)}</span>
           ) : null}
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="small"
             className="inventory-refresh"
             onClick={refreshInventory}
             disabled={response.status === "loading"}
           >
-            <RefreshCw size={14} />
-            Refresh
-          </button>
+            <RefreshCw size={14} aria-hidden="true" />
+            Refresh inventory
+          </Button>
         </div>
       </div>
 
       {response.status === "loading" ? (
-        <div className="inventory-state" role="status">Loading local dataset inventory…</div>
+        <div className="inventory-loading" role="status" aria-live="polite" aria-busy="true">
+          <span className="sr-only">Loading local dataset inventory…</span>
+          <div className="inventory-loading-grid">
+            {[0, 1, 2, 3].map((item) => (
+              <div className="inventory-loading-card" key={item}>
+                <Skeleton className="inventory-skeleton-label" />
+                <Skeleton className="inventory-skeleton-value" />
+                <Skeleton className="inventory-skeleton-caption" />
+              </div>
+            ))}
+          </div>
+          <Skeleton className="inventory-skeleton-table" />
+        </div>
       ) : null}
 
       {response.status === "not_generated" ? (
@@ -238,7 +343,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
         <div className="inventory-error" role="alert">
           <AlertTriangle size={16} />
           <span>{response.message ?? "The inventory report is unavailable."}</span>
-          <button type="button" onClick={refreshInventory}>Retry</button>
+          <Button type="button" variant="outline" size="small" onClick={refreshInventory}>Retry</Button>
         </div>
       ) : null}
 
@@ -277,7 +382,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           <div className="inventory-toolbar">
             <label className="inventory-search">
               <Search size={15} />
-              <input
+              <Input
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -287,29 +392,54 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
             </label>
             <label className="inventory-filter">
               <span>Validation</span>
-              <select value={validationFilter} onChange={(event) => setValidationFilter(event.target.value)}>
+              <Select value={validationFilter} onChange={(event) => setValidationFilter(event.target.value)}>
                 <option value="all">All</option>
                 <option value="valid">Valid</option>
                 <option value="invalid">Issues found</option>
                 <option value="unreadable">Unreadable</option>
-              </select>
+              </Select>
             </label>
             <label className="inventory-filter">
               <span>Manifest</span>
-              <select value={manifestFilter} onChange={(event) => setManifestFilter(event.target.value)}>
+              <Select value={manifestFilter} onChange={(event) => setManifestFilter(event.target.value)}>
                 <option value="all">All</option>
                 <option value="verified">Verified</option>
                 <option value="missing">Missing</option>
                 <option value="invalid">Verification failed</option>
-              </select>
+              </Select>
             </label>
           </div>
 
+          <div className="inventory-results-meta" role="status" aria-live="polite">
+            <span>Showing <strong>{filteredDatasets.length}</strong> of <strong>{inventory.datasets.length}</strong> datasets</span>
+            <span>{query || validationFilter !== "all" || manifestFilter !== "all" ? "Filters applied" : "All local inventory records"}</span>
+          </div>
+
           {filteredDatasets.length === 0 ? (
-            <div className="inventory-no-results">
-              {inventory.dataset_count === 0
-                ? "No canonical CSV files were found in this directory."
-                : "No datasets match the current search and filters."}
+            <div className="inventory-no-results" role="status">
+              <div className="inventory-no-results-copy">
+                <Search size={18} aria-hidden="true" />
+                <div>
+                  <strong>{inventory.dataset_count === 0 ? "No datasets discovered" : "No matching datasets"}</strong>
+                  <span>{inventory.dataset_count === 0
+                    ? "Generate the local inventory after adding canonical CSV or Parquet files."
+                    : "Try another search term or clear the selected filters."}</span>
+                </div>
+              </div>
+              {inventory.dataset_count > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setValidationFilter("all");
+                    setManifestFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
             </div>
           ) : (
             <div className="inventory-table-wrap">
@@ -333,7 +463,8 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
                           type="button"
                           className="inventory-dataset-link"
                           onClick={() => setSelectedId(selectedId === dataset.id ? null : dataset.id)}
-                          aria-expanded={selectedId === dataset.id}
+                          aria-haspopup="dialog"
+                          aria-label={"Open dataset details for " + dataset.file_name}
                         >
                           {dataset.file_name}
                         </button>
@@ -362,57 +493,7 @@ export function DatasetInventory({ localMode }: { localMode: boolean }) {
           )}
 
           {selectedDataset ? (
-            <div className="dataset-detail">
-              <div className="dataset-detail-heading">
-                <div>
-                  <div className="dataset-section-kicker">Dataset record</div>
-                  <h3>{selectedDataset.file_name}</h3>
-                  <p>{selectedDataset.relative_path} · {formatBytes(selectedDataset.file_size_bytes)}</p>
-                </div>
-                <button type="button" className="inventory-close" onClick={() => setSelectedId(null)}>Close details</button>
-              </div>
-
-              <div className="dataset-detail-grid">
-                <div><span>SHA-256</span><code>{selectedDataset.sha256 ?? "Unavailable"}</code></div>
-                <div><span>Provider</span><strong>{selectedDataset.manifest_provider ?? "Not recorded"}</strong></div>
-                <div><span>Retrieved at</span><strong>{formatDate(selectedDataset.manifest_retrieved_at)}</strong></div>
-                <div><span>Venue / timeframe</span><strong>{selectedDataset.venues.join(", ") || "Unknown"} · {selectedDataset.timeframes.join(", ") || "Unknown"}</strong></div>
-                <div><span>Source</span><strong>{selectedDataset.sources.join(", ") || "Unknown"}</strong></div>
-                <div><span>Adjustment policy</span><strong>{selectedDataset.adjustment_policies.join(", ") || "Unknown"}</strong></div>
-                <div><span>Corporate-action coverage</span><strong>{selectedDataset.corporate_action_coverage}</strong></div>
-                <div><span>Manifest adjustment label</span><strong>{selectedDataset.manifest_adjustment_policy ?? "Not verified"}</strong></div>
-                {selectedDataset.dataset_format === "parquet" ? (
-                  <>
-                    <div><span>Embedded provider claim</span><strong>{selectedDataset.embedded_source_provider_claim ?? "Not recorded"}</strong></div>
-                    <div><span>Embedded manifest status claim</span><strong>{selectedDataset.embedded_source_manifest_status_claim ?? "Not recorded"}</strong></div>
-                    <div><span>Embedded data-rights claim</span><strong>{selectedDataset.embedded_data_rights_status_claim ?? "Not recorded"}</strong></div>
-                    <div><span>Source CSV SHA-256 claim</span><code>{selectedDataset.embedded_source_csv_sha256_claim ?? "Not recorded"}</code></div>
-                  </>
-                ) : null}
-              </div>
-
-              <div className="dataset-rights-note">
-                <ShieldAlert size={15} />
-                Data rights status is a recorded metadata field, not a provider licence review or permission to redistribute the dataset. Parquet metadata claims are shown separately and are not independently authenticated.
-              </div>
-
-              {selectedDataset.validation_issues.length > 0 ? (
-                <div className="dataset-issues">
-                  <h4>Validation issues ({selectedDataset.validation_issue_count})</h4>
-                  {selectedDataset.validation_issues.map((issue, index) => (
-                    <div className="dataset-issue" key={issue.code + "-" + index}>
-                      <strong>{issue.code}</strong>
-                      <span>{issue.message}{issue.row_number ? " · row " + issue.row_number : ""}</span>
-                    </div>
-                  ))}
-                  {selectedDataset.validation_issue_count > selectedDataset.validation_issues.length ? (
-                    <p>Only the first {selectedDataset.validation_issues.length} issues are shown.</p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="dataset-valid-note"><CheckCircle2 size={14} /> No validation issues were reported.</div>
-              )}
-            </div>
+            <DatasetDetailDialog dataset={selectedDataset} onClose={() => setSelectedId(null)} />
           ) : null}
         </>
       ) : null}

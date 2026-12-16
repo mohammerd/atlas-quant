@@ -1,0 +1,1275 @@
+/* Atlas design system
+   shadcn/ui conventions + Radix primitives + Tailwind CSS v4 tokens.
+   Existing domain-specific layouts remain in globals.css. */
+
+:root {
+  color-scheme: light;
+  --canvas: #f3f6f4;
+  --surface: #ffffff;
+  --surface-subtle: #f7f9f8;
+  --surface-raised: #edf2ef;
+  --ink: #17272e;
+  --ink-soft: #344b51;
+  --muted: #5b7074;
+  --faint: #78898b;
+  --line: #e0e8e4;
+  --line-strong: #ccd8d2;
+  --nav: #11232b;
+  --nav-raised: #1b3038;
+  --nav-line: #2b4148;
+  --nav-text: #b2c1c2;
+  --nav-muted: #7d9294;
+  --accent: #176f66;
+  --accent-strong: #125b54;
+  --accent-soft: #e8f3ef;
+  --accent-border: #c9e0d8;
+  --info: #426784;
+  --info-soft: #edf3f7;
+  --warning: #946526;
+  --warning-soft: #fbf5e9;
+  --warning-border: #eadbbd;
+  --danger: #a94d53;
+  --danger-soft: #fbefef;
+  --success-soft: #e8f3ef;
+  --success-ink: #28665e;
+  --shadow-card: 0 1px 2px rgb(17 35 43 / 4%), 0 8px 24px rgb(17 35 43 / 4%);
+  --shadow-float: 0 14px 40px rgb(17 35 43 / 14%);
+  --radius-panel: 14px;
+  --radius-control: 9px;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #0d1518;
+  --surface: #121e22;
+  --surface-subtle: #17262a;
+  --surface-raised: #1d2d31;
+  --ink: #e9f0ed;
+  --ink-soft: #c7d4d0;
+  --muted: #9aada7;
+  --faint: #7f938d;
+  --line: #293a3d;
+  --line-strong: #3b4e50;
+  --nav: #091216;
+  --nav-raised: #112126;
+  --nav-line: #26373a;
+  --nav-text: #c3d0cc;
+  --nav-muted: #879b95;
+  --accent: #55b8a7;
+  --accent-strong: #77c8b8;
+  --accent-soft: #173a36;
+  --accent-border: #285b53;
+  --info: #91b9d5;
+  --info-soft: #1b303b;
+  --warning: #e3bd78;
+  --warning-soft: #372d1e;
+  --warning-border: #5b492e;
+  --danger: #e18b90;
+  --danger-soft: #382326;
+  --success-soft: #173a32;
+  --success-ink: #8bd0b6;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 18%), 0 10px 28px rgb(0 0 0 / 12%);
+  --shadow-float: 0 18px 50px rgb(0 0 0 / 42%);
+}
+
+html {
+  min-width: 320px;
+  background: var(--canvas);
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+:where(button, a, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 74%, white);
+  outline-offset: 3px;
+}
+
+.main-content {
+  max-width: 1680px;
+}
+
+.topbar {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--line);
+  box-shadow: 0 1px 0 rgb(17 35 43 / 2%);
+}
+
+.page-title {
+  color: var(--ink);
+  font-size: clamp(28px, 3vw, 34px);
+  font-weight: 720;
+  letter-spacing: -0.05em;
+}
+
+.page-description,
+.panel-subtitle {
+  color: var(--muted);
+}
+
+.panel,
+.info-card,
+.metric-card,
+.overview-status-card,
+.overview-metric,
+.dataset-inventory-panel,
+.experiment-selected-run {
+  border-radius: var(--radius-panel);
+  border-color: var(--line);
+  box-shadow: var(--shadow-card);
+}
+
+.panel-title,
+.info-card-title,
+.metric-value,
+.table-primary,
+.dataset-inventory-title,
+.experiment-workspace-heading h2 {
+  color: var(--ink);
+}
+
+.panel-subtitle,
+.info-card-copy,
+.metric-caption,
+.table-secondary {
+  color: var(--muted);
+}
+
+.status-chip {
+  min-height: 26px;
+  border-radius: 999px;
+  padding-inline: 10px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.status-chip.success {
+  background: var(--success-soft);
+  border-color: var(--accent-border);
+  color: var(--success-ink);
+}
+
+.status-chip.warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.button-primary,
+.button-secondary {
+  min-height: 40px;
+  border-radius: var(--radius-control);
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.button-primary {
+  box-shadow: 0 2px 5px rgb(23 111 102 / 16%);
+}
+
+.button-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgb(23 111 102 / 20%);
+}
+
+.button-secondary {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.button-secondary:hover {
+  background: var(--surface-subtle);
+  border-color: var(--accent-border);
+}
+
+.nav-link {
+  min-height: 43px;
+  border-radius: 9px;
+}
+
+.workspace-switcher {
+  border-radius: 11px;
+}
+
+.overview-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 82% 15%, rgb(79 143 126 / 22%), transparent 36%),
+    linear-gradient(135deg, #173039 0%, #142a31 58%, #12262d 100%);
+  box-shadow: 0 15px 40px rgb(10 34 36 / 14%);
+}
+
+.overview-hero::after {
+  position: absolute;
+  inset: auto -110px -210px auto;
+  width: 430px;
+  height: 430px;
+  border: 1px solid rgb(174 215 200 / 12%);
+  border-radius: 50%;
+  box-shadow: 0 0 0 42px rgb(174 215 200 / 4%), 0 0 0 84px rgb(174 215 200 / 3%);
+  content: "";
+  pointer-events: none;
+}
+
+.overview-hero-copy,
+.overview-environment {
+  position: relative;
+  z-index: 1;
+}
+
+.overview-metric {
+  border-radius: 12px;
+  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.overview-metric:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-float);
+}
+
+.panel {
+  overflow: clip;
+}
+
+.panel-header {
+  padding: 20px 21px 0;
+}
+
+.panel-body {
+  padding: 19px 21px 21px;
+}
+
+.metric-icon,
+.empty-icon,
+.source-mark,
+.governance-icon,
+.workflow-index {
+  border-radius: 10px;
+}
+
+.data-table,
+.inventory-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.data-table th,
+.inventory-table th {
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.data-table tbody tr:hover,
+.inventory-table tbody tr:hover {
+  background: var(--surface-subtle);
+}
+
+.theme-toggle {
+  display: inline-grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.theme-toggle:hover {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.theme-toggle:active {
+  transform: scale(0.96);
+}
+
+.theme-menu-content {
+  z-index: 100;
+  min-width: 238px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  animation: menu-enter 120ms ease-out;
+}
+
+.theme-menu-label {
+  padding: 7px 9px 6px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.theme-menu-item {
+  position: relative;
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  border-radius: 8px;
+  padding: 6px 34px 6px 9px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+.theme-menu-item[data-highlighted] {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.theme-menu-copy {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.theme-menu-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.theme-menu-description {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.theme-menu-indicator {
+  position: absolute;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.theme-menu-item svg:first-child {
+  color: var(--muted);
+}
+
+.ui-button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 0 13px;
+  font-size: 12px;
+  font-weight: 680;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.ui-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ui-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ui-button-primary {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 5px rgb(23 111 102 / 15%);
+}
+
+.ui-button-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.ui-button-secondary {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.ui-button-outline {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.ui-button-outline:hover:not(:disabled),
+.ui-button-secondary:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--accent-border);
+}
+
+.ui-button-ghost {
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+.ui-button-ghost:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.ui-button-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ui-button-md { min-height: 38px; }
+.ui-button-sm { min-height: 32px; padding-inline: 10px; font-size: 11px; }
+.ui-button-lg { min-height: 44px; padding-inline: 17px; }
+.ui-button-icon { width: 38px; min-height: 38px; padding: 0; }
+
+.dark body {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.dark .topbar {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border-color: var(--line);
+  box-shadow: 0 1px 0 rgb(0 0 0 / 16%);
+}
+
+.dark .mobile-menu-button,
+.dark .environment-label,
+.dark .theme-toggle {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.dark .breadcrumb {
+  color: var(--faint);
+}
+
+.dark .breadcrumb-current,
+.dark .page-title,
+.dark .panel-title,
+.dark .info-card-title,
+.dark .metric-value,
+.dark .table-primary,
+.dark .workflow-title,
+.dark .dataset-inventory-title,
+.dark .dataset-detail-heading h3,
+.dark .experiment-workspace-heading h2,
+.dark .experiment-summary-grid strong {
+  color: var(--ink);
+}
+
+.dark .eyebrow,
+.dark .page-description,
+.dark .panel-subtitle,
+.dark .info-card-copy,
+.dark .metric-caption,
+.dark .table-secondary,
+.dark .workflow-description,
+.dark .empty-copy,
+.dark .empty-title,
+.dark .dataset-inventory-subtitle,
+.dark .inventory-generated,
+.dark .dataset-detail-heading p,
+.dark .dataset-detail-grid span,
+.dark .experiment-workspace-heading p,
+.dark .experiment-selected-run p {
+  color: var(--muted);
+}
+
+.dark .panel,
+.dark .info-card,
+.dark .metric-card,
+.dark .overview-status-card,
+.dark .overview-metric,
+.dark .dataset-inventory-panel,
+.dark .experiment-selected-run,
+.dark .experiment-summary-grid > div,
+.dark .dataset-detail-grid > div {
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.dark .notice-banner,
+.dark .callout,
+.dark .inventory-toolbar,
+.dark .dataset-detail {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .notice-title,
+.dark .notice-copy,
+.dark .callout,
+.dark .policy-name,
+.dark .dataset-detail-grid code,
+.dark .inventory-command,
+.dark .inventory-hint,
+.dark .experiment-summary-grid small {
+  color: var(--ink-soft);
+}
+
+.dark .status-chip {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+
+.dark .status-chip.success {
+  border-color: #285b53;
+  background: #173a32;
+  color: #8bd0b6;
+}
+
+.dark .status-chip.warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .status-chip.danger {
+  border-color: #67383b;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dark .workflow-step,
+.dark .source-row,
+.dark .policy-row,
+.dark .inventory-summary-item,
+.dark .dataset-issue,
+.dark .experiment-run-row {
+  border-color: var(--line);
+}
+
+.dark .workflow-index,
+.dark .source-mark,
+.dark .metric-icon,
+.dark .empty-icon,
+.dark .governance-icon,
+.dark .dataset-valid-note,
+.dark .inventory-summary-item,
+.dark .theme-menu-item[data-highlighted] {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+
+.dark .data-table,
+.dark .inventory-table {
+  color: var(--ink-soft);
+}
+
+.dark .data-table th,
+.dark .inventory-table th {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
+.dark .data-table td,
+.dark .inventory-table td {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.dark .data-table tbody tr:hover,
+.dark .inventory-table tbody tr:hover,
+.dark .inventory-table tbody tr.selected {
+  background: var(--surface-raised);
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: var(--faint);
+}
+
+.dark code,
+.dark pre {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .button-secondary,
+.dark .inventory-secondary {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.dark .empty-icon,
+.dark .source-mark {
+  color: var(--accent);
+}
+
+@keyframes menu-enter {
+  from { opacity: 0; transform: translateY(-4px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 760px) {
+  .topbar-right { gap: 8px; }
+  .theme-toggle { width: 36px; height: 36px; }
+  .main-content { padding-bottom: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* Dark-theme coverage for dense dataset, experiment, governance and paper views. */
+.dark .notice-banner {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+}
+
+.dark .notice-icon,
+.dark .inventory-empty-icon,
+.dark .dataset-info-row > svg,
+.dark .experiment-integrity-checks svg {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .data-table th,
+.dark .inventory-table th,
+.dark .experiment-table th,
+.dark .experiment-metric-table th {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+
+.dark .data-table td,
+.dark .inventory-table td,
+.dark .experiment-table td,
+.dark .experiment-metric-table td {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-refresh,
+.dark .inventory-close,
+.dark .inventory-filter select,
+.dark .experiment-dismiss,
+.dark .inventory-search {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-search input {
+  background: transparent;
+  color: var(--ink);
+}
+
+.dark .inventory-search input::placeholder {
+  color: var(--faint);
+}
+
+.dark .inventory-empty,
+.dark .inventory-state,
+.dark .inventory-no-results,
+.dark .experiment-empty {
+  color: var(--muted);
+}
+
+.dark .inventory-empty h3,
+.dark .experiment-empty h3,
+.dark .dataset-info-row strong,
+.dark .dataset-issues h4,
+.dark .experiment-detail-heading h3,
+.dark .experiment-detail-section h4,
+.dark .experiment-methods-heading h2,
+.dark .experiment-analytics-heading h4 {
+  color: var(--ink);
+}
+
+.dark .inventory-empty p,
+.dark .dataset-issues > p,
+.dark .dataset-info-row p,
+.dark .dataset-refresh-copy,
+.dark .experiment-empty p,
+.dark .experiment-workspace-heading p,
+.dark .experiment-detail-heading p,
+.dark .experiment-analytics-heading p,
+.dark .experiment-chart-count,
+.dark .experiment-chart-note,
+.dark .experiment-chart-legend,
+.dark .experiment-local-note,
+.dark .experiment-integrity > div,
+.dark .experiment-config-grid dt,
+.dark .experiment-record-grid span,
+.dark .experiment-integrity code,
+.dark .experiment-methods-heading p {
+  color: var(--muted);
+}
+
+.dark .inventory-command,
+.dark .experiment-empty code,
+.dark .experiment-metric-table-wrap,
+.dark .experiment-analytics,
+.dark .experiment-metric-tile,
+.dark .experiment-chart-error,
+.dark .experiment-chart-empty,
+.dark .experiment-notice,
+.dark .experiment-boundary,
+.dark .dataset-detail {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-dataset-link,
+.dark .experiment-run-link,
+.dark .workflow-action,
+.dark .text-link {
+  color: var(--accent);
+}
+
+.dark .inventory-primary,
+.dark .dataset-detail-heading p,
+.dark .dataset-detail-grid strong,
+.dark .dataset-detail-grid code,
+.dark .experiment-table td strong,
+.dark .experiment-record-grid strong,
+.dark .experiment-config-grid dd,
+.dark .experiment-metric-tile strong {
+  color: var(--ink);
+}
+
+.dark .dataset-rights-note,
+.dark .inventory-error,
+.dark .inventory-truncated,
+.dark .experiment-list-warning,
+.dark .experiment-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .dataset-valid-note {
+  border-color: #285b53;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.dark .dataset-issue {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.dark .dataset-issue strong {
+  color: var(--danger);
+}
+
+.dark .experiment-summary-grid > div,
+.dark .experiment-record-grid > div {
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.dark .experiment-metric-tile span,
+.dark .experiment-summary-grid span,
+.dark .experiment-summary-grid small {
+  color: var(--muted);
+}
+
+.dark .experiment-notice,
+.dark .experiment-boundary {
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+}
+
+.dark .policy-detail,
+.dark .governance-description,
+.dark .release-gate-heading p,
+.dark .release-gate-list li,
+.dark .market-coverage-copy p,
+.dark .operating-rule-row p {
+  color: var(--muted);
+}
+
+.dark .policy-name,
+.dark .governance-label,
+.dark .release-gate-heading strong,
+.dark .market-coverage-heading strong,
+.dark .operating-rule-row strong {
+  color: var(--ink);
+}
+
+.dark .policy-row,
+.dark .governance-item,
+.dark .release-gate-heading,
+.dark .market-coverage-row {
+  border-color: var(--line);
+}
+
+.dark .market-coverage-mark,
+.dark .operating-rule-icon {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .page-footer,
+.dark .page-footer strong {
+  color: var(--muted);
+}
+
+.dark .status-chip.neutral {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+}
+
+.dark .status-chip.danger {
+  border-color: #67383b;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dark .ui-button-primary {
+  color: #071714;
+}
+
+.dark .ui-button-outline,
+.dark .ui-button-secondary,
+.dark .ui-button-ghost {
+  color: var(--ink-soft);
+}
+
+.dark .ui-button-outline:hover:not(:disabled),
+.dark .ui-button-secondary:hover:not(:disabled),
+.dark .ui-button-ghost:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+
+/* Complete dark surfaces for dataset detail, experiment analysis and governance views. */
+.dark .experiment-history-panel,
+.dark .experiment-analytics,
+.dark .experiment-metric-table-wrap,
+.dark .experiment-metric-tile,
+.dark .dataset-detail-grid > div {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.dark .experiment-history-panel,
+.dark .experiment-selected-run,
+.dark .experiment-analytics {
+  color: var(--ink-soft);
+}
+
+.dark .experiment-summary-grid > div,
+.dark .experiment-metric-tile {
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.dark .experiment-table tbody tr:hover,
+.dark .experiment-table tbody tr.selected,
+.dark .data-table tbody tr:hover,
+.dark .inventory-table tbody tr:hover {
+  background: var(--surface-raised);
+}
+
+.dark .experiment-chart-error,
+.dark .experiment-chart-empty,
+.dark .experiment-empty code,
+.dark .experiment-integrity code,
+.dark .dataset-detail-grid code,
+.dark .inventory-command {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .experiment-chart-attribution,
+.dark .experiment-chart-attribution a,
+.dark .experiment-run-id,
+.dark .inventory-path,
+.dark .inventory-secondary {
+  color: var(--faint);
+}
+
+.dark .experiment-chart-attribution a,
+.dark .experiment-run-link,
+.dark .inventory-dataset-link {
+  color: var(--accent);
+}
+
+.dark .experiment-detail-heading h3,
+.dark .experiment-detail-section h4,
+.dark .experiment-methods-heading h2,
+.dark .experiment-metric-tile strong,
+.dark .experiment-record-grid strong,
+.dark .experiment-config-grid dd,
+.dark .dataset-info-row strong,
+.dark .dataset-detail-heading h3,
+.dark .dataset-detail-grid strong {
+  color: var(--ink);
+}
+
+.dark .experiment-detail-heading p,
+.dark .experiment-detail-section p,
+.dark .experiment-integrity > div,
+.dark .experiment-config-grid dt,
+.dark .experiment-record-grid span,
+.dark .experiment-metric-tile span,
+.dark .experiment-methods-heading p,
+.dark .dataset-detail-heading p,
+.dark .dataset-detail-grid span,
+.dark .dataset-info-row p,
+.dark .dataset-refresh-copy {
+  color: var(--muted);
+}
+
+.dark .dataset-rights-note,
+.dark .inventory-error,
+.dark .inventory-truncated,
+.dark .experiment-list-warning,
+.dark .experiment-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .dataset-valid-note {
+  border-color: #285b53;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.dark .dataset-issue {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.dark .dataset-issue strong {
+  color: var(--danger);
+}
+
+.dark .policy-detail,
+.dark .governance-description,
+.dark .release-gate-heading p,
+.dark .release-gate-list li,
+.dark .market-coverage-copy p,
+.dark .operating-rule-row p {
+  color: var(--muted);
+}
+
+.dark .policy-name,
+.dark .governance-label,
+.dark .release-gate-heading strong,
+.dark .market-coverage-heading strong,
+.dark .operating-rule-row strong {
+  color: var(--ink);
+}
+
+.dark .policy-row,
+.dark .governance-item,
+.dark .release-gate-heading,
+.dark .market-coverage-row {
+  border-color: var(--line);
+}
+
+.dark .market-coverage-mark,
+.dark .operating-rule-icon {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .callout {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .page-footer,
+.dark .page-footer strong {
+  color: var(--muted);
+}
+
+
+/* Shared workflow primitives and data-heavy loading states. */
+.ui-badge {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 10px;
+  font-weight: 680;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.ui-badge-neutral { border-color: var(--line); background: var(--surface-raised); color: var(--ink-soft); }
+.ui-badge-success { border-color: var(--accent-border); background: var(--success-soft); color: var(--success-ink); }
+.ui-badge-warning { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
+.ui-badge-danger { border-color: color-mix(in srgb, var(--danger) 28%, transparent); background: var(--danger-soft); color: var(--danger); }
+.ui-badge-info { border-color: color-mix(in srgb, var(--info) 28%, transparent); background: var(--info-soft); color: var(--info); }
+.ui-badge-outline { border-color: var(--line-strong); background: transparent; color: var(--ink-soft); }
+
+.ui-input,
+.ui-select {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  padding: 0 11px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.ui-input::placeholder { color: var(--faint); }
+.ui-input:focus,
+.ui-select:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.ui-input:disabled,
+.ui-select:disabled { cursor: not-allowed; opacity: .55; }
+.inventory-search .ui-input {
+  min-height: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+.inventory-search .ui-input:focus { border: 0; box-shadow: none; }
+.inventory-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.inventory-filter .ui-select {
+  width: auto;
+  min-width: 130px;
+  min-height: 36px;
+  padding-inline: 9px;
+  font-size: 11px;
+}
+
+.ui-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+.ui-card-header { display: grid; gap: 4px; padding: 19px 20px 0; }
+.ui-card-title { margin: 0; color: var(--ink); font-size: 14px; font-weight: 720; letter-spacing: -.02em; }
+.ui-card-description { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.ui-card-content { padding: 18px 20px; }
+.ui-card-footer { display: flex; align-items: center; gap: 9px; padding: 0 20px 19px; }
+
+.ui-skeleton {
+  display: block;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--surface-raised), color-mix(in srgb, var(--surface-raised) 50%, var(--surface)), var(--surface-raised));
+  background-size: 200% 100%;
+  animation: atlas-skeleton 1.35s ease-in-out infinite;
+}
+.inventory-loading,
+.experiment-loading { padding: 18px 20px 22px; }
+.inventory-loading-grid,
+.experiment-loading-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.inventory-loading-card,
+.experiment-loading-card { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 14px; }
+.inventory-skeleton-label { width: 42%; height: 9px; }
+.inventory-skeleton-value { width: 30%; height: 22px; }
+.inventory-skeleton-caption { width: 70%; height: 8px; }
+.inventory-skeleton-table,
+.experiment-skeleton-table { width: 100%; height: 148px; margin-top: 13px; border-radius: 10px; }
+.inventory-results-meta,
+.experiment-results-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 17px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.inventory-results-meta strong,
+.experiment-results-meta strong { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 750; }
+.inventory-no-results {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 18px;
+  text-align: left;
+}
+.inventory-no-results-copy { display: flex; min-width: 0; align-items: flex-start; gap: 11px; }
+.inventory-no-results-copy > svg { flex: 0 0 auto; margin-top: 2px; color: var(--muted); }
+.inventory-no-results-copy > div { display: grid; gap: 3px; }
+.inventory-no-results-copy strong { color: var(--ink); font-size: 12px; font-weight: 700; }
+.inventory-no-results-copy span { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.experiment-no-results { border-top: 1px solid var(--line); }
+@keyframes atlas-skeleton {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.dark .ui-input,
+.dark .ui-select { border-color: var(--line-strong); background: var(--surface-subtle); color: var(--ink); }
+.dark .ui-card { border-color: var(--line); background: var(--surface); }
+.dark .ui-badge-neutral { border-color: var(--line); background: var(--surface-raised); color: var(--ink-soft); }
+
+@media (max-width: 760px) {
+  .inventory-loading,
+  .experiment-loading { padding: 14px 12px 18px; }
+  .inventory-loading-grid,
+  .experiment-loading-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-results-meta,
+  .experiment-results-meta { align-items: flex-start; flex-direction: column; gap: 3px; padding-inline: 13px; }
+  .inventory-no-results { align-items: flex-start; flex-direction: column; padding-inline: 14px; }
+  .inventory-no-results .ui-button { align-self: flex-start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton { animation: none; }
+}
+
+
+/* Native modal dialogs for deep dataset and experiment inspection. */
+.dataset-detail-dialog,
+.experiment-run-dialog {
+  width: min(980px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(88dvh, 900px);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 0;
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+.dataset-detail-dialog::backdrop,
+.experiment-run-dialog::backdrop {
+  background: rgb(7 16 20 / 58%);
+  backdrop-filter: blur(3px);
+}
+.dataset-detail-dialog .dataset-detail {
+  border: 0;
+  background: var(--surface);
+  padding: 23px;
+}
+.dataset-detail-dialog .dataset-detail-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.dataset-detail-dialog .dataset-detail-heading {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+.dataset-detail-dialog .dataset-rights-note {
+  margin-top: 18px;
+}
+.experiment-run-dialog {
+  width: min(1120px, calc(100vw - 32px));
+}
+.experiment-run-dialog .experiment-selected-run {
+  background: var(--surface);
+  color: var(--ink);
+  padding: 25px;
+}
+.experiment-run-dialog .experiment-detail-heading {
+  padding-right: 46px;
+}
+.experiment-run-dialog .experiment-dismiss {
+  position: absolute;
+  z-index: 2;
+  top: 17px;
+  right: 17px;
+  float: none;
+  margin: 0;
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+.dataset-detail-dialog:focus,
+.experiment-run-dialog:focus {
+  outline: none;
+}
+@media (max-width: 760px) {
+  .dataset-detail-dialog,
+  .experiment-run-dialog {
+    width: calc(100vw - 18px);
+    max-height: calc(100dvh - 18px);
+    border-radius: 13px;
+  }
+  .dataset-detail-dialog .dataset-detail,
+  .experiment-run-dialog .experiment-selected-run {
+    padding: 17px 15px;
+  }
+  .dataset-detail-dialog .dataset-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dataset-detail-dialog .dataset-detail-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+@media (max-width: 420px) {
+  .dataset-detail-dialog .dataset-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}

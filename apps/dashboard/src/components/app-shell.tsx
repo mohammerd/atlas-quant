@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   X
 } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const navigation = [
   {
@@ -47,7 +48,9 @@ function Sidebar({
   return (
     <aside className={"sidebar" + (open ? " open" : "")} aria-label="Main navigation">
       <Link href="/" className="brand" onClick={onNavigate}>
-        <span className="brand-mark"><ChartNoAxesCombined size={19} strokeWidth={1.9} /></span>
+        <span className="brand-mark">
+          <ChartNoAxesCombined size={19} strokeWidth={1.9} aria-hidden="true" />
+        </span>
         <span className="brand-lockup">
           <span className="brand-name">ATLAS</span>
           <span className="brand-subtitle">QUANTITATIVE RESEARCH</span>
@@ -58,7 +61,7 @@ function Sidebar({
         <span className="workspace-avatar">AQ</span>
         <span className="workspace-switcher-copy">
           <span className="workspace-switcher-name">Atlas Quant</span>
-          <span className="workspace-switcher-meta">Private research workspace</span>
+          <span className="workspace-switcher-meta">Local research workspace</span>
         </span>
       </div>
 
@@ -81,7 +84,7 @@ function Sidebar({
                     className={"nav-link" + (active ? " active" : "")}
                     aria-current={active ? "page" : undefined}
                   >
-                    <Icon size={17} strokeWidth={1.8} />
+                    <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
                     <span>{item.label}</span>
                   </Link>
                 );
@@ -94,7 +97,9 @@ function Sidebar({
       <div className="sidebar-spacer" />
 
       <section className="execution-card" aria-label="Execution boundary">
-        <div className="execution-title"><LockKeyhole size={14} /> Research-only access</div>
+        <div className="execution-title">
+          <LockKeyhole size={14} aria-hidden="true" /> Research-only access
+        </div>
         <p className="execution-copy">
           No broker connection, order routing or movement of funds is available in this workspace.
         </p>
@@ -141,14 +146,18 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-controls="atlas-primary-navigation"
               onClick={() => setMenuOpen((value) => !value)}
             >
-              {menuOpen ? <X size={18} /> : <Menu size={18} />}
+              {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
             </button>
             <span className="breadcrumb">Atlas Quant</span>
             <span className="topbar-divider" />
             <span className="breadcrumb-current">{currentPage}</span>
           </div>
           <div className="topbar-right">
-            <span className="environment-label"><span className="environment-dot" /> Local preview</span>
+            <span className="environment-label" role="status">
+              <span className="environment-dot" />
+              Local preview
+            </span>
+            <ThemeToggle />
           </div>
         </header>
         <main className="main-content">{children}</main>
