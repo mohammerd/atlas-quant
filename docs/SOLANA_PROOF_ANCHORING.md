@@ -35,10 +35,10 @@ Pinned versions: Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.95.0. The Rust pi
 ~~~bash
 cd onchain
 anchor build --ignore-keys
-SBF_OUT_DIR=target/deploy cargo test --features test-sbf
+SBF_OUT_DIR="$(pwd)/target/deploy" cargo test --features test-sbf
 ~~~
 
-The build skips the program-keypair check because the declared program ID is a local-build placeholder. Mollusk loads the compiled ELF from `target/deploy`. Before deployment, replace the placeholder with a dedicated program keypair and verify that the Rust source and `Anchor.toml` use the same ID.
+Cargo integration tests run from the program crate directory, so Mollusk needs an absolute `SBF_OUT_DIR` path. The build skips the program-keypair check because the declared program ID is a local-build placeholder. Before deployment, replace the placeholder with a dedicated program keypair and verify that the Rust source and `Anchor.toml` use the same ID.
 
 Mollusk tests exercise account creation, digest/submitter/timestamp persistence, zero-digest rejection and deterministic PDA derivation. GitHub Actions runs the same build and tests for on-chain changes.
 

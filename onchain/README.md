@@ -6,8 +6,10 @@ The workspace pins Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.95.0. The Rust 
 
 ~~~bash
 anchor build --ignore-keys
-SBF_OUT_DIR=target/deploy cargo test --features test-sbf
+SBF_OUT_DIR="$(pwd)/target/deploy" cargo test --features test-sbf
 ~~~
+
+The absolute output path is important because Cargo runs integration tests from the program crate directory. Mollusk resolves `SBF_OUT_DIR` relative to that process's working directory.
 
 The build skips the program-keypair check because the declared program ID is a placeholder for local builds. Do not deploy until a dedicated program keypair has been generated and the program ID updated consistently.
 
