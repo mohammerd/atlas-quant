@@ -25,17 +25,18 @@ The following work is already merged on `main`:
 - Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
 - A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
 - US equities V1 selected as daily USD common stocks primarily listed on Nasdaq and NYSE; no data provider is approved yet.
-- Typed stock-split, cash-dividend and unsupported corporate-action events, plus fail-closed US equity dataset-readiness checks for exact instrument identity, manifest provenance, data rights, market-calendar coverage and corporate-action history.
+- Typed stock-split, cash-dividend and unsupported corporate-action events; the paper ledger now applies splits and dividend accrual/settlement idempotently, while US equity dataset readiness checks exact identity, manifest provenance, rights, calendar coverage and action history.
 - Read-only Binance and CCXT spot adapters accept generic listed symbols/pairs (including BTC and ETH when available). Cash-funded crypto spot is enabled by default for the existing long-only paper strategy runner; individual review is optional by default and can be enforced with `require_crypto_spot_review=True`. Futures and other derivatives remain excluded; no curated or screened crypto universe exists.
-- Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. The latest PR #34 post-merge Python CI passed with 298 tests and Ruff lint.
+- Python unit tests/Ruff and dashboard typecheck/lint/production-build workflows. PR #36 merged with both Python CI and Dashboard CI passing on the post-merge main commit.
 
 Known V1 boundaries that must remain explicit:
 
 - The multi-asset portfolio command is a historical research benchmark, not multi-asset paper execution. The paper runner currently handles one instrument per run.
-- The paper runner replays historical bars. It is not a continuously running forward-observation service.
+- The paper runner replays historical bars. It is not a continuously running forward-observation service, and it does not yet load corporate-action snapshots automatically.
 - The new forward observer is a separate signal-shadow recorder. It does not evaluate Shariah/risk gates or integrate with the paper ledger, so it does not constitute a forward paper-ledger run.
 - Dataset inventory and experiment APIs are local-development-only, with no authentication or role-based authorization. Do not expose them remotely.
 - SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. The dashboard has no unified workspace-wide event timeline.
+- Corporate-action ledger methods are not yet wired into historical strategy replay; raw unadjusted data must not be used for equity replay until the caller applies validated events in the correct order.
 - No genuine forward-paper-observation record is committed in the repository. Automated fixtures prove repeatability and gate behaviour, but fixture approvals and synthetic data are not operational evidence.
 
 The code and automated test suite are substantially implemented. V1 operational sign-off still requires a properly licensed and appropriately adjusted equity dataset, genuine current instrument-specific qualified-adviser review evidence, and a supervised forward-observation record. Do not substitute a test fixture for any of those inputs.
@@ -183,7 +184,7 @@ V1 is complete only when all of these are true:
 1. **Reproducibility:** a clean install, documented data input and fixed configuration reproduce the same simulation output.
 2. **Data integrity:** invalid OHLCV, duplicate timestamps, stale data and manifest/checksum mismatches are detected and surfaced.
 3. **No leakage:** strategy signals obey the documented next-bar execution contract; chronological splits are purged and final holdout remains untouched.
-4. **Accounting:** cash, units, fills, costs and portfolio equity reconcile. No duplicate fill, negative cash or negative holdings is possible.
+4. **Accounting:** cash, units, fills, costs and portfolio equity reconcile. Splits preserve total basis/value; dividends accrue as non-spendable receivables and settle once; unsupported actions block; no duplicate fill or negative holdings is possible.
 5. **Risk:** every paper order passes independent limits; any breach pauses/rejects execution and records a reason.
 6. **Shariah governance:** equities require exact-instrument, current, approved review evidence. Cash-funded crypto spot is enabled by default, with optional per-instrument review enforcement. FX remains disabled; futures and other derivative structures remain blocked pending a separate qualified review and explicit policy change.
 7. **Auditability:** each run, proposed order, gate decision, simulated fill and ledger change has a timestamp, stable ID and traceable source.
@@ -252,14 +253,14 @@ The strategy proposes; it does not authorize. The governance and risk layers are
 
 ## 6. Pre-backend exit gate
 
-Do not start the multi-user backend until the data and accounting contracts are reliable. The next engineering phase is corporate-action-aware equity data readiness, not authentication or database scaffolding.
+Do not start the multi-user backend until the data and accounting contracts are reliable. The next engineering phase is wiring validated corporate-action snapshots into replay and enforcing the dataset-readiness gate, not authentication or backend scaffolding.
 
 The required order is:
 
 1. Choose the first exchange and confirm provider coverage and written rights for storage, analysis, derived results and any future external display.
-2. Freeze canonical raw-bar and corporate-action contracts. Implement split and cash-dividend events first; block unsupported rights issues, spin-offs, mergers, symbol changes and delistings rather than silently ignoring them.
-3. Preserve raw executable OHLC separately from split-adjusted and total-return views. Apply splits to units/cost basis and dividend entitlements to cash exactly once.
-4. Add a dataset readiness gate that consumes verified provenance, explicit rights review, corporate-action coverage, adjustment method, exchange calendar and unsupported-action status.
+2. Keep the typed raw-bar and corporate-action contracts versioned. The paper ledger now applies stock splits to units/prices/basis and accrues/settles cash dividends exactly once; unsupported rights issues, spin-offs, mergers, symbol changes and delistings remain blocked.
+3. Wire validated corporate-action snapshots into the historical paper runner. Apply splits and dividends before same-date price/fill processing, preserve raw executable OHLC separately from split-adjusted and total-return research views, and avoid double-adjusting provider-adjusted bars.
+4. Make the dataset-readiness gate a mandatory input to US equity research/paper promotion, consuming verified provenance, rights review, coverage, adjustment method, exchange calendar and unsupported-action status.
 5. Run the forward observer on entitled real data and separately reconcile a fresh Shariah/risk-gated paper-ledger run with genuine instrument-specific adviser evidence.
 6. Freeze the data, review, portfolio and audit domain contracts; only then design the API and persistent multi-user backend.
 

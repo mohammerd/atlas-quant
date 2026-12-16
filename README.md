@@ -130,9 +130,11 @@ Do not repeatedly tune parameters against the same walk-forward periods and then
 
 ## Run a Shariah-gated paper simulation
 
-Use real, licensed historical data with a reviewed corporate-action policy. The command uses the SQLite paper ledger and applies both the independent risk engine and the existing default-deny Shariah policy before a simulated order can be accepted.
+Use real, licensed historical data with a reviewed corporate-action policy. The command uses the SQLite paper ledger and applies independent risk and Shariah policy checks before a simulated order can be accepted. Equities require exact-instrument review evidence; cash-funded crypto spot is enabled by default without a mandatory per-token review; FX remains disabled and futures/derivatives remain blocked.
 
-Without a review file, all proposals remain blocked by the missing-review rule:
+For US equities, raw unadjusted data requires stock-split and cash-dividend events to be applied through the ledger before same-date fills or marks. The ledger exposes those accounting methods, but the historical strategy runner does not yet load corporate-action snapshots automatically. See [paper ledger accounting](docs/PAPER_LEDGER.md).
+
+Without a review file, equity proposals remain blocked by the missing-review rule. Crypto spot does not require a per-token review by default:
 
 ```bash
 atlas research paper-simulate \
