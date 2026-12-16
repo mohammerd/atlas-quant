@@ -369,6 +369,19 @@ class PaperLedger:
                         ON DELETE RESTRICT
                 );
 
+                CREATE TABLE IF NOT EXISTS cash_reservations (
+                    account_id TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    original_amount TEXT NOT NULL,
+                    remaining_amount TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (account_id, order_id),
+                    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+                        ON DELETE RESTRICT
+                );
+
                 CREATE TABLE IF NOT EXISTS positions (
                     account_id TEXT NOT NULL,
                     instrument_id TEXT NOT NULL,
@@ -683,6 +696,291 @@ class PaperLedger:
             )
         return True
 
+    def reserve_cash(
+        self,
+        account_id: str,
+        order_id: str,
+        *,
+        currency: str,
+        amount: Decimal,
+        reserved_at: datetime,
+    ) -> bool:
+        """Reserve settled quote cash for one buy order without moving the cash balance."""
+        _require_text(order_id, "order_id")
+        _require_currency(currency, "currency")
+        _require_amount(amount, "amount", allow_zero=False)
+        reserved = _utc(reserved_at, "reserved_at")
+
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            order_row = connection.execute(
+                "SELECT payload_json FROM orders WHERE account_id = ? AND order_id = ?",
+                (account_id, order_id),
+            ).fetchone()
+            if order_row is None:
+                raise LedgerError("cash can only be reserved for a recorded paper order")
+            order = _order_from_payload(order_row["payload_json"])
+            if order.intent.proposal.side is not Side.BUY:
+                raise LedgerError("cash reservations are only valid for buy orders")
+            if order.intent.quote_currency != currency:
+                raise LedgerIntegrityError("reservation currency does not match the order quote currency")
+            if order.status not in {
+                PaperOrderStatus.PENDING_REVIEW,
+                PaperOrderStatus.ACCEPTED,
+                PaperOrderStatus.PARTIALLY_FILLED,
+            }:
+                raise LedgerError("cash cannot be reserved for a terminal order")
+            gate_row = connection.execute(
+                "SELECT allowed FROM pretrade_decisions WHERE account_id = ? AND order_id = ?",
+                (account_id, order_id),
+            ).fetchone()
+            if gate_row is None or not bool(gate_row["allowed"]):
+                raise LedgerError("cash can only be reserved after an allowed pre-trade decision")
+            if reserved < order.submitted_at or reserved < order.updated_at:
+                raise LedgerError("cash reservation timestamp cannot precede the order")
+
+            existing = connection.execute(
+                """
+                SELECT currency, original_amount, remaining_amount, status
+                FROM cash_reservations WHERE account_id = ? AND order_id = ?
+                """,
+                (account_id, order_id),
+            ).fetchone()
+            if existing is not None:
+                if (
+                    existing["currency"] == currency
+                    and Decimal(existing["original_amount"]) == amount
+                    and existing["status"] == "active"
+                ):
+                    return False
+                raise LedgerIntegrityError("order already has a conflicting cash reservation")
+
+            cash_row = connection.execute(
+                """
+                SELECT settled_amount, reserved_amount FROM cash_balances
+                WHERE account_id = ? AND currency = ?
+                """,
+                (account_id, currency),
+            ).fetchone()
+            if cash_row is None:
+                raise InsufficientCashError(f"no {currency} cash balance exists for this paper account")
+            cash = CashBalance(
+                currency,
+                Decimal(cash_row["settled_amount"]),
+                Decimal(cash_row["reserved_amount"]),
+            )
+            if amount > cash.available_amount:
+                raise InsufficientCashError(
+                    f"available {currency} cash is insufficient for this order reservation"
+                )
+
+            connection.execute(
+                """
+                UPDATE cash_balances SET reserved_amount = ?
+                WHERE account_id = ? AND currency = ?
+                """,
+                (str(cash.reserved_amount + amount), account_id, currency),
+            )
+            connection.execute(
+                """
+                INSERT INTO cash_reservations(
+                    account_id, order_id, currency, original_amount,
+                    remaining_amount, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?)
+                """,
+                (account_id, order_id, currency, str(amount), str(amount), reserved.isoformat()),
+            )
+            self._append_event(
+                connection,
+                account_id,
+                AuditEvent(
+                    event_id=f"cash-reserved-{sha256(f'{account_id}:{order_id}'.encode()).hexdigest()[:20]}",
+                    aggregate_type="cash_reservation",
+                    aggregate_id=order_id,
+                    event_type="cash_reserved",
+                    occurred_at=reserved,
+                    actor="atlas-paper-ledger",
+                    source="paper-ledger",
+                    payload_json=_json_dumps({
+                        "order_id": order_id,
+                        "currency": currency,
+                        "amount": str(amount),
+                    }),
+                ),
+            )
+        return True
+
+    def release_cash_reservation(
+        self,
+        account_id: str,
+        order_id: str,
+        *,
+        released_at: datetime,
+    ) -> bool:
+        """Release any unconsumed reservation; repeated release is a no-op."""
+        _require_text(order_id, "order_id")
+        released = _utc(released_at, "released_at")
+        with self._transaction() as connection:
+            self._require_account(connection, account_id)
+            return self._release_cash_reservation(
+                connection, account_id, order_id, released_at=released,
+                event_suffix="released",
+            )
+
+    def _release_cash_reservation(
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        order_id: str,
+        *,
+        released_at: datetime,
+        event_suffix: str,
+    ) -> bool:
+        row = connection.execute(
+            """
+            SELECT currency, remaining_amount, status FROM cash_reservations
+            WHERE account_id = ? AND order_id = ?
+            """,
+            (account_id, order_id),
+        ).fetchone()
+        if row is None or row["status"] != "active":
+            return False
+        remaining = Decimal(row["remaining_amount"])
+        currency = row["currency"]
+        cash_row = connection.execute(
+            """
+            SELECT settled_amount, reserved_amount FROM cash_balances
+            WHERE account_id = ? AND currency = ?
+            """,
+            (account_id, currency),
+        ).fetchone()
+        if cash_row is None:
+            raise LedgerIntegrityError("reserved cash balance disappeared")
+        cash = CashBalance(
+            currency,
+            Decimal(cash_row["settled_amount"]),
+            Decimal(cash_row["reserved_amount"]),
+        )
+        if remaining > cash.reserved_amount:
+            raise LedgerIntegrityError("cash reservation exceeds the stored reserved balance")
+        connection.execute(
+            """
+            UPDATE cash_balances SET reserved_amount = ?
+            WHERE account_id = ? AND currency = ?
+            """,
+            (str(cash.reserved_amount - remaining), account_id, currency),
+        )
+        connection.execute(
+            """
+            UPDATE cash_reservations
+            SET remaining_amount = '0', status = ?
+            WHERE account_id = ? AND order_id = ?
+            """,
+            (event_suffix, account_id, order_id),
+        )
+        self._append_event(
+            connection,
+            account_id,
+            AuditEvent(
+                event_id=f"cash-{event_suffix}-{sha256(f'{account_id}:{order_id}:{event_suffix}'.encode()).hexdigest()[:20]}",
+                aggregate_type="cash_reservation",
+                aggregate_id=order_id,
+                event_type=f"cash_reservation_{event_suffix}",
+                occurred_at=released_at,
+                actor="atlas-paper-ledger",
+                source="paper-ledger",
+                payload_json=_json_dumps({
+                    "order_id": order_id,
+                    "currency": currency,
+                    "released_amount": str(remaining),
+                }),
+            ),
+        )
+        return True
+
+    def _consume_cash_reservation(
+        self,
+        connection: sqlite3.Connection,
+        account_id: str,
+        fill: PaperFill,
+        *,
+        order_complete: bool,
+    ) -> None:
+        row = connection.execute(
+            """
+            SELECT currency, remaining_amount, status FROM cash_reservations
+            WHERE account_id = ? AND order_id = ?
+            """,
+            (account_id, fill.order_id),
+        ).fetchone()
+        if row is None:
+            return
+        if row["status"] == "consumed":
+            return
+        if row["status"] != "active":
+            raise LedgerError("buy order cash reservation was released before the fill")
+        if row["currency"] != fill.quote_currency:
+            raise LedgerIntegrityError("cash reservation currency does not match the fill")
+        remaining = Decimal(row["remaining_amount"])
+        consumed = min(remaining, fill.total_cash_debit)
+        unneeded = remaining - consumed if order_complete else Decimal("0")
+        release_total = consumed + unneeded
+
+        cash_row = connection.execute(
+            """
+            SELECT settled_amount, reserved_amount FROM cash_balances
+            WHERE account_id = ? AND currency = ?
+            """,
+            (account_id, fill.quote_currency),
+        ).fetchone()
+        if cash_row is None:
+            raise LedgerIntegrityError("reserved cash balance disappeared before fill")
+        cash = CashBalance(
+            fill.quote_currency,
+            Decimal(cash_row["settled_amount"]),
+            Decimal(cash_row["reserved_amount"]),
+        )
+        if release_total > cash.reserved_amount:
+            raise LedgerIntegrityError("cash reservation exceeds the stored reserved balance")
+        if release_total:
+            connection.execute(
+                """
+                UPDATE cash_balances SET reserved_amount = ?
+                WHERE account_id = ? AND currency = ?
+                """,
+                (str(cash.reserved_amount - release_total), account_id, fill.quote_currency),
+            )
+
+        new_remaining = remaining - release_total
+        status = "consumed" if new_remaining == 0 else "active"
+        connection.execute(
+            """
+            UPDATE cash_reservations SET remaining_amount = ?, status = ?
+            WHERE account_id = ? AND order_id = ?
+            """,
+            (str(new_remaining), status, account_id, fill.order_id),
+        )
+        self._append_event(
+            connection,
+            account_id,
+            AuditEvent(
+                event_id=f"cash-consumed-{sha256(f'{account_id}:{fill.fill_id}'.encode()).hexdigest()[:20]}",
+                aggregate_type="cash_reservation",
+                aggregate_id=fill.order_id,
+                event_type="cash_reservation_consumed",
+                occurred_at=fill.filled_at,
+                actor="atlas-paper-ledger",
+                source="paper-ledger",
+                payload_json=_json_dumps({
+                    "order_id": fill.order_id,
+                    "fill_id": fill.fill_id,
+                    "currency": fill.quote_currency,
+                    "consumed_from_reserve": str(consumed),
+                    "released_unused": str(unneeded),
+                }),
+            ),
+        )
+
     def record_order(self, account_id: str, order: PaperOrder) -> bool:
         """Persist a submitted order or a permitted non-fill lifecycle transition."""
         if not isinstance(order, PaperOrder):
@@ -781,6 +1079,11 @@ class PaperLedger:
                     """,
                     (order.status.value, payload_json, account_id, order.order_id),
                 )
+                if order.status is PaperOrderStatus.CANCELLED:
+                    self._release_cash_reservation(
+                        connection, account_id, order.order_id,
+                        released_at=order.updated_at, event_suffix="released",
+                    )
                 event_type = {
                     PaperOrderStatus.ACCEPTED: "order_accepted",
                     PaperOrderStatus.REJECTED: "order_rejected",
@@ -1008,6 +1311,10 @@ class PaperLedger:
             )
 
             if fill.side is Side.BUY:
+                self._consume_cash_reservation(
+                    connection, account_id, fill,
+                    order_complete=new_status is PaperOrderStatus.FILLED,
+                )
                 self._apply_buy(connection, account_id, proposal.asset_class, fill)
             else:
                 self._apply_sell(connection, account_id, proposal.asset_class, fill)
