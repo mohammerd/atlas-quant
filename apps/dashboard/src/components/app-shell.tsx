@@ -215,7 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-frame">
-      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <a className="skip-link" href="#main-content" inert={menuOpen}>Skip to main content</a>
       <Sidebar
         pathname={pathname}
         open={menuOpen}
