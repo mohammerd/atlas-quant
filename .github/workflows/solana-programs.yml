@@ -51,5 +51,8 @@ jobs:
       - name: Build and test Solana program
         working-directory: onchain
         run: |
-          anchor build
-          cargo test --features test-sbf
+          # The checked-in program ID is intentionally a placeholder until devnet setup.
+          anchor build --ignore-keys
+          test -s target/deploy/atlas_research_commitments.so
+          # Mollusk searches SBF_OUT_DIR; Anchor writes the ELF into target/deploy.
+          SBF_OUT_DIR=target/deploy cargo test --features test-sbf

@@ -5,10 +5,12 @@ This is the Anchor workspace for optional research-proof anchoring. It is isolat
 The workspace pins Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.95.0. The Rust pin is required by the current Solana SBPF build dependencies.
 
 ~~~bash
-anchor build
-cargo test --features test-sbf
+anchor build --ignore-keys
+SBF_OUT_DIR=target/deploy cargo test --features test-sbf
 ~~~
 
-The program stores only a salted research commitment digest, submitter public key and timestamp. It has no token or trading functionality. The declared program ID is a placeholder for local builds; do not deploy until a dedicated program keypair has been generated and the program ID updated consistently.
+The build skips the program-keypair check because the declared program ID is a placeholder for local builds. Do not deploy until a dedicated program keypair has been generated and the program ID updated consistently.
+
+The program stores only a salted research commitment digest, submitter public key and timestamp. It has no token or trading functionality.
 
 See [the Solana proof anchoring design](../docs/SOLANA_PROOF_ANCHORING.md) for data format, security boundaries and deployment gates.
