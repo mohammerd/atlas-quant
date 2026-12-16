@@ -1356,7 +1356,7 @@ class PaperLedger:
                         """
                         UPDATE positions
                         SET quantity = ?, average_entry_price = ?, cost_basis = ?,
-                            mark_price = ?, marked_at = ?
+                            mark_price = ?
                         WHERE account_id = ? AND instrument_id = ?
                         """,
                         (
@@ -1364,7 +1364,6 @@ class PaperLedger:
                             str(new_average),
                             str(old_cost_basis),
                             str(new_mark),
-                            applied.isoformat(),
                             account_id,
                             event.instrument_id,
                         ),

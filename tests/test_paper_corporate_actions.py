@@ -64,12 +64,12 @@ def _review():
     )
 
 
-def _buy_position(ledger, *, quantity="2"):
+def _buy_position(ledger, *, quantity="2", asset_class=AssetClass.EQUITY):
     intent = OrderIntent(
         intent_id="corporate-actions-buy-intent",
         proposal=TradeProposal(
             instrument_id="ABC",
-            asset_class=AssetClass.EQUITY,
+            asset_class=asset_class,
             side=Side.BUY,
             transaction_kind=TransactionKind.SPOT,
             cash_funded=True,
@@ -303,7 +303,21 @@ def test_existing_ledger_positions_migrate_cost_basis(tmp_path):
     assert position.cost_basis == Decimal("200.2")
 
 
-def test_split_rejects_instrument_with_open_orders(tmp_path):    ledger = _ledger(tmp_path)
+def test_corporate_actions_reject_non_equity_positions(tmp_path):
+    ledger = _ledger(tmp_path)
+    _buy_position(ledger, asset_class=AssetClass.CRYPTO)
+    with pytest.raises(LedgerIntegrityError, match="only be applied to equity"):
+        ledger.apply_corporate_action(
+            "corporate-actions-account", _split(), applied_at=EX_DATE_START
+        )
+    with pytest.raises(LedgerIntegrityError, match="only be applied to equity"):
+        ledger.apply_corporate_action(
+            "corporate-actions-account", _dividend(), applied_at=EX_DATE_START
+        )
+
+
+def test_split_rejects_instrument_with_open_orders(tmp_path):
+    ledger = _ledger(tmp_path)
     _buy_position(ledger)
     # A later pending order must be resolved before a split can change units.
     intent = OrderIntent(
