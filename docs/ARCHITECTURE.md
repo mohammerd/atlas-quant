@@ -36,3 +36,10 @@ Equities require exact-instrument, current, qualified-adviser evidence and appro
 ## Technology
 
 Python 3.12+ and the standard library own the canonical contracts, CLI, Decimal accounting, policy and risk decisions. PyArrow and DuckDB are optional data dependencies; research and paper-simulation commands accept CSV or Atlas Parquet. SQLite is the local transactional paper ledger. LightGBM is an optional research extra; CCXT is an optional public-spot adapter. Polars is deferred until profiling demonstrates a measured need. LEAN and NautilusTrader remain evaluation candidates, not V1 dependencies. PyTorch is deferred until a well-defined dataset and baseline justify neural models.
+
+
+## Hosted API foundation
+
+The optional FastAPI application lives in `src/atlas_quant/api` and is started with `uvicorn atlas_quant.api.main:app`. The first slice provides liveness and database-readiness checks only. It does not yet expose user, dataset, experiment or paper-account routes and does not replace the dashboard's localhost-only development APIs.
+
+The API uses SQLAlchemy for database connectivity and requires PostgreSQL in production. Local tests may use SQLite. Authentication, workspaces, authorization, database models/migrations, private object storage and background research jobs are subsequent backend milestones; do not expose private data through the API until those controls are implemented and tested.

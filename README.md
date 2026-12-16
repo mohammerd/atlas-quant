@@ -203,6 +203,18 @@ PyArrow preserves OHLCV values as exact decimal columns and timestamps as UTC. D
 
 The historical research commands backtest, train-lightgbm, and walk-forward-lightgbm accept canonical CSV or Atlas Parquet. The US-equity paper path currently requires CSV because its checksum, rights review, and corporate-action evidence are bound to the CSV sidecar and readiness bundle.
 
+
+## Optional API foundation
+
+Install the API dependencies and run the local health-check service:
+
+```bash
+python -m pip install -e ".[api]"
+uvicorn atlas_quant.api.main:app --host 127.0.0.1 --port 8000
+```
+
+The initial API slice exposes `/api/v1/health/live` and `/api/v1/health/ready`. It is a service-foundation milestone, not a hosted multi-user backend: authentication, workspaces, protected data routes, migrations and research-job processing are not yet implemented. The existing dashboard file APIs remain local-development-only.
+
 ## Roadmap
 
 The current delivery plan and January 2027 private-beta scope are maintained in [docs/ROADMAP.md](docs/ROADMAP.md). Backend sequencing and remaining real-data evidence gates are documented in [docs/PRE_BACKEND_EXIT_CRITERIA.md](docs/PRE_BACKEND_EXIT_CRITERIA.md).
