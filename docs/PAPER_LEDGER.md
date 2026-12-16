@@ -45,12 +45,16 @@ unsupported actions fail closed.
   gross declared amounts; withholding taxes, fees, local tax treatment,
   purification and cash-in-lieu are outside this accounting contract.
 
-These are ledger primitives, not automatic corporate-action ingestion. The
-caller must validate provider coverage and event payloads, process actions in
-date order, apply split events before any same-date dividend events when both
-affect one instrument, and supply raw unadjusted price history. The historical
-strategy runner does not yet load corporate-action snapshots automatically.
-A dataset readiness pass remains separate and does not itself apply events.
+These are ledger primitives. The US-equity `paper-simulate` CLI now requires a
+passing readiness report and supplies its validated corporate-action snapshot
+to the runner. The runner applies events in date order, with splits before
+same-date dividends, using raw unadjusted share-volume bars. On a split date,
+an outstanding unfilled next-bar order is cancelled before units are adjusted;
+the strategy then sees pre-split history restated into current share units.
+Dividend receivables are paid on the first replay bar on or after their payment
+dates. The lower-level Python runner keeps the snapshot parameter optional for
+non-CLI/test integrations; callers omitting it are responsible for their own
+readiness and adjustment controls.
 
 ## Audit and persistence
 

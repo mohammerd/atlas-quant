@@ -244,6 +244,10 @@ def _build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--manual-halt", action="store_true")
     paper.add_argument("--manual-halt-reason")
     paper.add_argument("--shariah-reviews", help="JSON file with exact-instrument adviser review records")
+    paper.add_argument(
+        "--readiness-evidence",
+        help="Required for US equity paper replay: versioned data-rights, calendar and corporate-action evidence JSON",
+    )
     paper.add_argument("--run-dir", default=".atlas/runs")
 
     observe = research_commands.add_parser(
@@ -380,6 +384,86 @@ def _run_paper_simulation(args: argparse.Namespace) -> int:
     if not report.is_valid:
         raise ValueError(f"input data is invalid: {len(report.issues)} validation issue(s)")
     adjustment_notes = _adjustment_notes(bars)
+    equity_readiness_payload = None
+    corporate_actions = None
+
+    if bars[0].asset_class is AssetClass.EQUITY:
+        if Path(args.input).suffix.casefold() != ".csv":
+            print(json.dumps({
+                "ready_for_internal_research": False,
+                "blocking_reasons": [{
+                    "code": "us_equity_csv_required",
+                    "message": "US equity paper replay requires a canonical CSV with a verified manifest sidecar",
+                }],
+                "paper_simulation_started": False,
+            }, indent=2, allow_nan=False))
+            return 1
+        if args.readiness_evidence is None:
+            print(json.dumps({
+                "ready_for_internal_research": False,
+                "blocking_reasons": [{
+                    "code": "us_equity_readiness_evidence_missing",
+                    "message": "US equity paper replay requires --readiness-evidence with current instrument, data-rights, exchange-calendar and complete corporate-action evidence",
+                }],
+                "paper_simulation_started": False,
+            }, indent=2, allow_nan=False))
+            return 1
+        try:
+            manifest = verify_dataset_manifest(args.input)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({
+                "ready_for_internal_research": False,
+                "blocking_reasons": [{
+                    "code": "dataset_manifest_not_verified",
+                    "message": str(exc),
+                }],
+                "paper_simulation_started": False,
+            }, indent=2, allow_nan=False))
+            return 1
+        if manifest.sha256 != dataset_sha256:
+            print(json.dumps({
+                "ready_for_internal_research": False,
+                "blocking_reasons": [{
+                    "code": "dataset_manifest_snapshot_mismatch",
+                    "message": "loaded market bars do not match the verified manifest checksum",
+                }],
+                "paper_simulation_started": False,
+            }, indent=2, allow_nan=False))
+            return 1
+        evidence = read_us_equity_readiness_evidence(args.readiness_evidence)
+        evaluated_at = datetime.now(UTC)
+        readiness = evaluate_us_daily_equity_readiness(
+            bars,
+            manifest,
+            verified_manifest_sha256=manifest.sha256,
+            instrument_reference=evidence.instrument_reference,
+            calendar_coverage=evidence.calendar_coverage,
+            rights_approval=evidence.rights_approval,
+            corporate_actions=evidence.corporate_actions,
+            as_of=evaluated_at,
+        )
+        equity_readiness_payload = {
+            **asdict(readiness),
+            "evidence_file": Path(args.readiness_evidence).name,
+            "evaluated_at": evaluated_at.isoformat().replace("+00:00", "Z"),
+            "evidence_authenticated": False,
+        }
+        if not readiness.ready_for_internal_research:
+            print(json.dumps({
+                "ready_for_internal_research": False,
+                "blocking_reasons": _json_safe(readiness.blocking_reasons),
+                "dataset_sha256": dataset_sha256,
+                "corporate_action_sha256": readiness.corporate_action_sha256,
+                "paper_simulation_started": False,
+                "notice": (
+                    "A readiness pass is limited to internal research and is not a "
+                    "Shariah approval or live-execution authorization."
+                ),
+            }, indent=2, allow_nan=False))
+            return 1
+        corporate_actions = evidence.corporate_actions
+    elif args.readiness_evidence is not None:
+        raise ValueError("--readiness-evidence is only valid for US equity paper replay")
 
     if args.strategy == "moving-average":
         strategy = MovingAverageTrend(
@@ -420,6 +504,7 @@ def _run_paper_simulation(args: argparse.Namespace) -> int:
         account_id=args.account_id,
         reviews=_read_shariah_reviews(args.shariah_reviews),
         config=config,
+        corporate_actions=corporate_actions,
     )
     final_snapshot = simulation.snapshots[-1]
     payload = {
@@ -442,6 +527,12 @@ def _run_paper_simulation(args: argparse.Namespace) -> int:
         },
         "data_provenance": data_provenance,
         "data_adjustment_notes": adjustment_notes,
+        "us_equity_readiness": equity_readiness_payload,
+        "corporate_action_replay": {
+            "snapshot_sha256": simulation.corporate_action_snapshot_sha256,
+            "applied_event_ids": simulation.corporate_actions_applied,
+            "automatic_snapshot_application": corporate_actions is not None,
+        },
         "config": {
             "strategy": args.strategy,
             "strategy_version": config.strategy_version,

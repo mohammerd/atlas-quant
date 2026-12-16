@@ -15,6 +15,7 @@ def complete_evidence(**changes):
         "dataset_manifest_verified": True,
         "data_rights_reviewed": True,
         "corporate_action_reviewed": True,
+        "instrument_dataset_readiness_passed": True,
         "fee_slippage_stress_tested": True,
         "disjoint_test_windows": True,
         "benchmark_comparison_completed": True,
@@ -40,6 +41,7 @@ def test_missing_research_evidence_blocks_paper_promotion():
         dataset_manifest_verified=False,
         data_rights_reviewed=False,
         corporate_action_reviewed=False,
+        instrument_dataset_readiness_passed=False,
         fee_slippage_stress_tested=False,
         disjoint_test_windows=False,
         benchmark_comparison_completed=False,
@@ -50,6 +52,7 @@ def test_missing_research_evidence_blocks_paper_promotion():
     assert "insufficient_walk_forward_folds" in decision.blocking_reasons
     assert "final_holdout_not_locked" in decision.blocking_reasons
     assert "dataset_manifest_not_verified" in decision.blocking_reasons
+    assert "instrument_dataset_readiness_not_passed" in decision.blocking_reasons
     assert "fee_slippage_stress_test_missing" in decision.blocking_reasons
 
 

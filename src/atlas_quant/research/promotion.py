@@ -16,6 +16,7 @@ class ResearchPromotionPolicy:
     require_verified_manifest: bool = True
     require_data_rights_review: bool = True
     require_corporate_action_review: bool = True
+    require_instrument_dataset_readiness: bool = True
     require_fee_slippage_stress_test: bool = True
     require_disjoint_test_windows: bool = True
     require_benchmark_comparison: bool = True
@@ -39,6 +40,7 @@ class ResearchPromotionPolicy:
             "require_verified_manifest",
             "require_data_rights_review",
             "require_corporate_action_review",
+            "require_instrument_dataset_readiness",
             "require_fee_slippage_stress_test",
             "require_disjoint_test_windows",
             "require_benchmark_comparison",
@@ -56,6 +58,7 @@ class ResearchPromotionEvidence:
     dataset_manifest_verified: bool
     data_rights_reviewed: bool
     corporate_action_reviewed: bool
+    instrument_dataset_readiness_passed: bool
     fee_slippage_stress_tested: bool
     disjoint_test_windows: bool
     benchmark_comparison_completed: bool
@@ -73,6 +76,7 @@ class ResearchPromotionEvidence:
             "dataset_manifest_verified",
             "data_rights_reviewed",
             "corporate_action_reviewed",
+            "instrument_dataset_readiness_passed",
             "fee_slippage_stress_tested",
             "disjoint_test_windows",
             "benchmark_comparison_completed",
@@ -138,6 +142,11 @@ def evaluate_research_promotion(
             active_policy.require_corporate_action_review,
             evidence.corporate_action_reviewed,
             "corporate_action_coverage_not_reviewed",
+        ),
+        (
+            active_policy.require_instrument_dataset_readiness,
+            evidence.instrument_dataset_readiness_passed,
+            "instrument_dataset_readiness_not_passed",
         ),
         (
             active_policy.require_fee_slippage_stress_test,

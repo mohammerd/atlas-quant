@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -103,6 +104,206 @@ def test_strategy_runner_uses_historical_prefix_and_fills_next_bar(tmp_path):
     assert all(point.risk_limited_weight <= Decimal("0.20") for point in result.target_weights)
     assert all(point.requested_weight == Decimal("1.0") for point in result.target_weights)
     assert result.audit_chain_verified is True
+
+
+class BuyThenExitAfterAction:
+    name = "buy_then_exit_after_action"
+
+    def __init__(self):
+        self.seen_closes = []
+
+    def target_weight(self, history):
+        self.seen_closes.append(tuple(bar.close for bar in history))
+        return Decimal("1") if len(history) <= 2 else Decimal("0")
+
+
+def test_runner_applies_split_and_dividend_before_ex_date_fill_and_revalues_history(
+    tmp_path,
+):
+    from atlas_quant.data.corporate_actions import (
+        CashDividend,
+        CorporateActionCoverageStatus,
+        EquityCorporateActionSnapshot,
+        StockSplit,
+    )
+
+    bars = make_bars(prices=(100, 102, 50, 51, 52))
+    bars = [
+        MarketBar(
+            instrument_id=bar.instrument_id,
+            asset_class=bar.asset_class,
+            venue=bar.venue,
+            timestamp=bar.timestamp,
+            timeframe=bar.timeframe,
+            open=bar.open,
+            high=bar.high,
+            low=bar.low,
+            close=bar.close,
+            volume=bar.volume,
+            volume_unit=bar.volume_unit,
+            currency=bar.currency,
+            volume_type=bar.volume_type,
+            source=bar.source,
+            adjustment="unadjusted",
+        )
+        for bar in bars
+    ]
+    ex_date = bars[2].timestamp.date()
+    payment_date = bars[4].timestamp.date()
+    snapshot = EquityCorporateActionSnapshot(
+        instrument_id="ABC",
+        provider="test_corporate_actions",
+        coverage_start=bars[0].timestamp.date(),
+        coverage_end=bars[-1].timestamp.date(),
+        retrieved_at=NOW + timedelta(days=2),
+        coverage_status=CorporateActionCoverageStatus.COMPLETE,
+        events=(
+            CashDividend(
+                event_id="dividend-on-split-date",
+                instrument_id="ABC",
+                ex_date=ex_date,
+                payment_date=payment_date,
+                gross_amount_per_share=Decimal("0.50"),
+                currency="USD",
+                source="test_actions",
+                source_revision="v1",
+            ),
+            StockSplit(
+                event_id="two-for-one",
+                instrument_id="ABC",
+                ex_date=ex_date,
+                new_shares_per_old_share=Decimal("2"),
+                source="test_actions",
+                source_revision="v1",
+            ),
+        ),
+    )
+    strategy = BuyThenExitAfterAction()
+    ledger = PaperLedger(tmp_path / "corporate-action-runner.sqlite3")
+    result = run_paper_strategy(
+        bars,
+        strategy,
+        ledger,
+        account_id="paper-action-run",
+        reviews={"ABC": make_review()},
+        corporate_actions=snapshot,
+    )
+
+    # The same-day split cancels the previous-close open order and is applied
+    # before the dividend entitlement is calculated.
+    cancelled_orders = [
+        order for order in result.orders
+        if order.status is PaperOrderStatus.CANCELLED
+    ]
+    assert len(cancelled_orders) == 1
+    assert cancelled_orders[0].intent.proposal.side.value == "buy"
+    assert result.corporate_action_snapshot_sha256 == snapshot.sha256
+    assert result.corporate_actions_applied == (
+        "test_actions:two-for-one",
+        "test_actions:dividend-on-split-date",
+    )
+
+    # Past raw bars are restated into current share units only after the split
+    # becomes effective; no future adjustment is exposed before that date.
+    assert strategy.seen_closes[0] == (Decimal("100"),)
+    assert strategy.seen_closes[1] == (Decimal("100"), Decimal("102"))
+    assert strategy.seen_closes[2] == (
+        Decimal("50"), Decimal("51"), Decimal("50")
+    )
+
+    split_snapshot = result.snapshots[2]
+    prior_snapshot = result.snapshots[1]
+    assert split_snapshot.positions[0].quantity == Decimal("20")
+    assert split_snapshot.positions[0].cost_basis == prior_snapshot.positions[0].cost_basis
+    assert split_snapshot.dividend_receivables[0].amount == (
+        split_snapshot.positions[0].quantity * Decimal("0.50")
+    )
+    assert (
+        split_snapshot.cash_balances[0].settled_amount
+        == prior_snapshot.cash_balances[0].settled_amount
+    )
+
+    # The following sell does not cancel the ex-date entitlement; the payment
+    # is then transferred to cash once on the payment date.
+    assert len(result.fills) == 2
+    assert result.fills[0].quantity == Decimal("10")
+    assert result.fills[1].quantity == Decimal("20")
+    assert result.snapshots[-1].positions == ()
+    assert result.snapshots[-1].dividend_receivables == ()
+    assert result.snapshots[-1].cash_balances[0].settled_amount > (
+        split_snapshot.cash_balances[0].settled_amount
+        + split_snapshot.dividend_receivables[0].amount
+    )
+    assert result.audit_chain_verified is True
+
+
+def test_runner_rejects_corporate_action_ex_date_missing_from_bars(tmp_path):
+    from datetime import date
+    from atlas_quant.data.corporate_actions import (
+        CorporateActionCoverageStatus,
+        EquityCorporateActionSnapshot,
+        StockSplit,
+    )
+
+    bars = [
+        replace(bar, adjustment="unadjusted")
+        for bar in make_bars(prices=(100, 101, 102, 103))
+    ]
+    bars[2] = replace(bars[2], timestamp=NOW + timedelta(days=3))
+    bars[3] = replace(bars[3], timestamp=NOW + timedelta(days=4))
+    snapshot = EquityCorporateActionSnapshot(
+        instrument_id="ABC",
+        provider="test_corporate_actions",
+        coverage_start=NOW.date(),
+        coverage_end=(NOW + timedelta(days=4)).date(),
+        retrieved_at=NOW,
+        coverage_status=CorporateActionCoverageStatus.COMPLETE,
+        events=(
+            StockSplit(
+                event_id="missing-ex-date",
+                instrument_id="ABC",
+                ex_date=date(2026, 12, 18),
+                new_shares_per_old_share=Decimal("2"),
+                source="test_actions",
+                source_revision="v1",
+            ),
+        ),
+    )
+    ledger = PaperLedger(tmp_path / "missing-action-date.sqlite3")
+    with pytest.raises(ValueError, match="ex-date is missing from market bars"):
+        run_paper_strategy(
+            bars,
+            AlwaysLong(),
+            ledger,
+            account_id="paper-missing-action-date",
+            corporate_actions=snapshot,
+        )
+
+
+def test_runner_rejects_split_adjusted_bars_when_corporate_actions_are_supplied(tmp_path):
+    from atlas_quant.data.corporate_actions import (
+        CorporateActionCoverageStatus,
+        EquityCorporateActionSnapshot,
+    )
+
+    snapshot = EquityCorporateActionSnapshot(
+        instrument_id="ABC",
+        provider="test_corporate_actions",
+        coverage_start=NOW.date(),
+        coverage_end=(NOW + timedelta(days=3)).date(),
+        retrieved_at=NOW,
+        coverage_status=CorporateActionCoverageStatus.COMPLETE,
+        events=(),
+    )
+    ledger = PaperLedger(tmp_path / "adjusted-bars.sqlite3")
+    with pytest.raises(ValueError, match="raw unadjusted OHLCV"):
+        run_paper_strategy(
+            make_bars(),
+            AlwaysLong(),
+            ledger,
+            account_id="paper-adjusted-bars",
+            corporate_actions=snapshot,
+        )
 
 
 def test_crypto_spot_runs_through_the_existing_paper_strategy_runner(tmp_path):

@@ -8,14 +8,21 @@ This module has no live broker or exchange-private API.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from decimal import Decimal, ROUND_DOWN
 from collections.abc import Mapping, Sequence
 
 from atlas_quant.compliance.policy import ShariahPolicy, ShariahReview, Side, TradeProposal, TransactionKind
+from atlas_quant.data.corporate_actions import (
+    CorporateActionEvent,
+    EquityCorporateActionSnapshot,
+    StockSplit,
+    UnsupportedCorporateAction,
+    validate_corporate_action_snapshot,
+)
 from atlas_quant.data.validation import validate_bars
-from atlas_quant.models import MarketBar
+from atlas_quant.models import MarketBar, VolumeType
 from atlas_quant.paper.contracts import (
     OrderIntent,
     PaperFill,
@@ -121,6 +128,8 @@ class PaperSimulationResult:
     total_return: Decimal
     max_drawdown: Decimal
     audit_chain_verified: bool
+    corporate_action_snapshot_sha256: str | None = None
+    corporate_actions_applied: tuple[str, ...] = ()
 
     @property
     def accepted_order_count(self) -> int:
@@ -187,6 +196,99 @@ def _maximum_drawdown(snapshots: Sequence[PortfolioSnapshot], initial_cash: Deci
     return maximum
 
 
+def _corporate_action_date(event: CorporateActionEvent) -> date:
+    if isinstance(event, UnsupportedCorporateAction):
+        return event.effective_date
+    return event.ex_date
+
+
+def _validate_corporate_action_input(
+    bars: Sequence[MarketBar],
+    snapshot: EquityCorporateActionSnapshot | None,
+) -> tuple[CorporateActionEvent, ...]:
+    if snapshot is None:
+        return ()
+    if not isinstance(snapshot, EquityCorporateActionSnapshot):
+        raise TypeError("corporate_actions must be an EquityCorporateActionSnapshot or None")
+    if bars[0].asset_class.value != "equity":
+        raise ValueError("corporate-action snapshots are only supported for equity bars")
+    if snapshot.instrument_id != bars[0].instrument_id:
+        raise ValueError("corporate-action snapshot instrument does not match market bars")
+    report = validate_corporate_action_snapshot(snapshot)
+    if not report.is_valid:
+        codes = ", ".join(sorted({issue.code for issue in report.issues}))
+        raise ValueError(f"corporate-action snapshot failed validation: {codes}")
+    first_day = bars[0].timestamp.astimezone(UTC).date()
+    last_day = bars[-1].timestamp.astimezone(UTC).date()
+    if snapshot.coverage_start > first_day or snapshot.coverage_end < last_day:
+        raise ValueError("corporate-action snapshot must cover the full paper replay date range")
+    if any(bar.adjustment != "unadjusted" for bar in bars):
+        raise ValueError(
+            "corporate-action-aware replay requires raw unadjusted OHLCV bars"
+        )
+    if any(
+        bar.volume_type is not VolumeType.TRADED or bar.volume_unit != "shares"
+        for bar in bars
+    ):
+        raise ValueError(
+            "corporate-action-aware replay requires traded share volume"
+        )
+    observed_dates = {
+        bar.timestamp.astimezone(UTC).date() for bar in bars
+    }
+    missing_action_dates = sorted(
+        {
+            _corporate_action_date(event)
+            for event in snapshot.events
+            if first_day <= _corporate_action_date(event) <= last_day
+            and _corporate_action_date(event) not in observed_dates
+        }
+    )
+    if missing_action_dates:
+        raise ValueError(
+            "corporate-action ex-date is missing from market bars: "
+            + ", ".join(item.isoformat() for item in missing_action_dates)
+        )
+    return tuple(sorted(
+        snapshot.events,
+        key=lambda event: (
+            _corporate_action_date(event),
+            0 if isinstance(event, StockSplit) else 1,
+            event.source,
+            event.event_id,
+        ),
+    ))
+
+
+def _strategy_history_with_splits(
+    bars: Sequence[MarketBar],
+    through_index: int,
+    applied_splits: Sequence[StockSplit],
+) -> list[MarketBar]:
+    """Restate the visible prefix into current share units after known splits."""
+    current_day = bars[through_index].timestamp.astimezone(UTC).date()
+    history: list[MarketBar] = []
+    for bar in bars[: through_index + 1]:
+        bar_day = bar.timestamp.astimezone(UTC).date()
+        factor = Decimal("1")
+        for split in applied_splits:
+            if bar_day < split.ex_date <= current_day:
+                factor *= split.new_shares_per_old_share
+        if factor == 1:
+            history.append(bar)
+            continue
+        history.append(replace(
+            bar,
+            open=bar.open / factor,
+            high=bar.high / factor,
+            low=bar.low / factor,
+            close=bar.close / factor,
+            volume=bar.volume * factor,
+            adjustment="corporate_action_adjusted_for_strategy",
+        ))
+    return history
+
+
 def run_paper_strategy(
     bars: Sequence[MarketBar],
     strategy: LongOnlyStrategy,
@@ -195,6 +297,7 @@ def run_paper_strategy(
     account_id: str,
     reviews: Mapping[str, ShariahReview] | None = None,
     config: PaperSimulationConfig | None = None,
+    corporate_actions: EquityCorporateActionSnapshot | None = None,
 ) -> PaperSimulationResult:
     """Replay a strategy through Shariah/risk gates and the paper ledger.
 
@@ -204,6 +307,7 @@ def run_paper_strategy(
     No future bar is passed to the strategy.
     """
     _validate_bars(bars)
+    action_events = _validate_corporate_action_input(bars, corporate_actions)
     config = config if config is not None else PaperSimulationConfig()
     if not isinstance(ledger, PaperLedger):
         raise TypeError("ledger must be a PaperLedger")
@@ -243,6 +347,13 @@ def run_paper_strategy(
     session_start_equity = config.initial_cash
     session_key = first.timestamp.astimezone(UTC).date()
     strategy_id = strategy_name
+    actions_by_date: dict[date, list[CorporateActionEvent]] = {}
+    for event in action_events:
+        event_date = _corporate_action_date(event)
+        if bars[0].timestamp.astimezone(UTC).date() <= event_date <= bars[-1].timestamp.astimezone(UTC).date():
+            actions_by_date.setdefault(event_date, []).append(event)
+    applied_splits: list[StockSplit] = []
+    applied_action_ids: list[str] = []
 
     allocation_cap = min(
         risk_config.max_instrument_allocation_ratio,
@@ -250,6 +361,36 @@ def run_paper_strategy(
     )
 
     for index, bar in enumerate(bars):
+        # Apply validated ex-date events before same-day simulated fills/marks.
+        current_day = bar.timestamp.astimezone(UTC).date()
+        todays_actions = actions_by_date.get(current_day, [])
+        if any(isinstance(event, StockSplit) for event in todays_actions) and pending_order is not None:
+            cancelled = PaperOrder(
+                order_id=pending_order.order_id,
+                intent=pending_order.intent,
+                status=PaperOrderStatus.CANCELLED,
+                submitted_at=pending_order.submitted_at,
+                updated_at=bar.timestamp,
+                filled_quantity=pending_order.filled_quantity,
+                average_fill_price=pending_order.average_fill_price,
+            )
+            ledger.record_order(account, cancelled)
+            orders[pending_order.order_id] = cancelled
+            pending_order = None
+
+        for event in todays_actions:
+            if isinstance(event, UnsupportedCorporateAction):
+                raise LedgerError(
+                    f"unsupported corporate action cannot enter paper replay: {event.action_type}"
+                )
+            ledger.apply_corporate_action(account, event, applied_at=bar.timestamp)
+            applied_action_ids.append(f"{event.source}:{event.event_id}")
+            if isinstance(event, StockSplit):
+                applied_splits.append(event)
+
+        if corporate_actions is not None:
+            ledger.settle_due_dividends(account, as_of=bar.timestamp)
+
         # V1 defines a risk session as a UTC calendar date. At a date boundary,
         # the previous bar's closing equity becomes the next session's baseline.
         current_session_key = bar.timestamp.astimezone(UTC).date()
@@ -318,7 +459,7 @@ def run_paper_strategy(
         if index == len(bars) - 1:
             continue
 
-        history = bars[: index + 1]
+        history = _strategy_history_with_splits(bars, index, applied_splits)
         raw_weight = strategy.target_weight(history)
         try:
             requested_weight = Decimal(str(raw_weight))
@@ -451,4 +592,8 @@ def run_paper_strategy(
         total_return=total_return,
         max_drawdown=max_drawdown,
         audit_chain_verified=audit_verified,
+        corporate_action_snapshot_sha256=(
+            corporate_actions.sha256 if corporate_actions is not None else None
+        ),
+        corporate_actions_applied=tuple(applied_action_ids),
     )
