@@ -16,6 +16,11 @@ no-entrypoint = []
 no-log-ix-name = []
 idl-build = ["anchor-lang/idl-build"]
 test-sbf = []
+# Declared because Anchor's generated macros reference these feature gates.
+# They remain disabled unless explicitly selected by a build.
+anchor-debug = []
+custom-heap = []
+custom-panic = []
 
 [dependencies]
 anchor-lang = "1.2.2"
