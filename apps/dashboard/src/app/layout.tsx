@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     template: "%s | Atlas"
   },
   description:
-    "A Shariah-first quantitative research workspace for datasets, experiments and governance."
+    "A disciplined quantitative research workspace for market data, experiments and cash-funded paper portfolios."
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

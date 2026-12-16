@@ -27,9 +27,9 @@ const navigation = [
     ]
   },
   {
-    label: "Governance",
+    label: "Controls",
     items: [
-      { href: "/compliance", label: "Shariah review", icon: ShieldCheck },
+      { href: "/compliance", label: "Instrument review", icon: ShieldCheck },
       { href: "/audit", label: "Audit trail", icon: ScrollText }
     ]
   }
@@ -47,9 +47,7 @@ function Sidebar({
   return (
     <aside className={"sidebar" + (open ? " open" : "")} aria-label="Main navigation">
       <Link href="/" className="brand" onClick={onNavigate}>
-        <span className="brand-mark">
-          <ChartNoAxesCombined size={19} strokeWidth={1.9} />
-        </span>
+        <span className="brand-mark"><ChartNoAxesCombined size={19} strokeWidth={1.9} /></span>
         <span className="brand-lockup">
           <span className="brand-name">ATLAS</span>
           <span className="brand-subtitle">QUANTITATIVE RESEARCH</span>
@@ -96,10 +94,7 @@ function Sidebar({
       <div className="sidebar-spacer" />
 
       <section className="execution-card" aria-label="Execution boundary">
-        <div className="execution-title">
-          <LockKeyhole size={14} />
-          Research-only access
-        </div>
+        <div className="execution-title"><LockKeyhole size={14} /> Research-only access</div>
         <p className="execution-copy">
           No broker connection, order routing or movement of funds is available in this workspace.
         </p>
@@ -126,12 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-frame">
-      <Sidebar
-        pathname={pathname}
-        open={menuOpen}
-        onNavigate={() => setMenuOpen(false)}
-      />
-
+      <Sidebar pathname={pathname} open={menuOpen} onNavigate={() => setMenuOpen(false)} />
       <button
         type="button"
         className={"mobile-scrim" + (menuOpen ? " visible" : "")}
@@ -157,15 +147,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="topbar-divider" />
             <span className="breadcrumb-current">{currentPage}</span>
           </div>
-
           <div className="topbar-right">
-            <span className="environment-label">
-              <span className="environment-dot" />
-              Local preview
-            </span>
+            <span className="environment-label"><span className="environment-dot" /> Local preview</span>
           </div>
         </header>
-
         <main className="main-content">{children}</main>
       </div>
     </div>
