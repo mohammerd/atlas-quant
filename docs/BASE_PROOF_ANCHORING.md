@@ -30,8 +30,8 @@ The bundle contains the payload and salt so it can be verified later. Keep the b
 Create a bundle from a JSON object:
 
 ~~~bash
-atlas proof create \\
-  --input research-record.json \\
+atlas proof create \
+  --input research-record.json \
   --output .atlas/proofs/research-proof.json
 ~~~
 
