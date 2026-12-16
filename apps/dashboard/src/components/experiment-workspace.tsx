@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -710,6 +710,43 @@ function RunDetail({ run }: { run: RunRecord }) {
   );
 }
 
+function ExperimentRunDialog({ run, onClose }: { run: RunRecord; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="experiment-run-dialog"
+      aria-labelledby="experiment-run-dialog-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+    >
+      <span id="experiment-run-dialog-title" className="sr-only">Experiment run details</span>
+      <div className="experiment-selected-run">
+        <button
+          type="button"
+          className="experiment-dismiss"
+          onClick={() => dialogRef.current?.close()}
+          aria-label="Close run details"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+        <RunDetail run={run} />
+      </div>
+    </dialog>
+  );
+}
+
 export function ExperimentWorkspace({
   localMode,
   paperOnly = false
@@ -951,7 +988,13 @@ export function ExperimentWorkspace({
                       return (
                         <tr key={run.run_id} className={selectedRun?.run_id === run.run_id ? "selected" : ""}>
                           <td>
-                            <button type="button" className="experiment-run-link" onClick={() => void openRun(run.run_id)}>
+                            <button
+                              type="button"
+                              className="experiment-run-link"
+                              onClick={() => void openRun(run.run_id)}
+                              aria-haspopup="dialog"
+                              aria-label={"Open saved run details for " + run.experiment}
+                            >
                               {run.experiment}
                             </button>
                             <span className="experiment-run-id">{run.run_id}</span>
@@ -981,12 +1024,7 @@ export function ExperimentWorkspace({
         </div>
       ) : null}
       {selectedRun ? (
-        <div className="experiment-selected-run">
-          <button type="button" className="experiment-dismiss" onClick={() => setSelectedRun(null)} aria-label="Close run details">
-            <X size={16} />
-          </button>
-          <RunDetail run={selectedRun} />
-        </div>
+        <ExperimentRunDialog run={selectedRun} onClose={() => setSelectedRun(null)} />
       ) : null}
 
       <div className="experiment-local-note">

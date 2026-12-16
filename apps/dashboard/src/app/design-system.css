@@ -1185,3 +1185,90 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ui-skeleton { animation: none; }
 }
+
+
+/* Native modal dialogs for deep dataset and experiment inspection. */
+.dataset-detail-dialog,
+.experiment-run-dialog {
+  width: min(980px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(88dvh, 900px);
+  margin: auto;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: 0;
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+.dataset-detail-dialog::backdrop,
+.experiment-run-dialog::backdrop {
+  background: rgb(7 16 20 / 58%);
+  backdrop-filter: blur(3px);
+}
+.dataset-detail-dialog .dataset-detail {
+  border: 0;
+  background: var(--surface);
+  padding: 23px;
+}
+.dataset-detail-dialog .dataset-detail-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.dataset-detail-dialog .dataset-detail-heading {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+.dataset-detail-dialog .dataset-rights-note {
+  margin-top: 18px;
+}
+.experiment-run-dialog {
+  width: min(1120px, calc(100vw - 32px));
+}
+.experiment-run-dialog .experiment-selected-run {
+  background: var(--surface);
+  color: var(--ink);
+  padding: 25px;
+}
+.experiment-run-dialog .experiment-detail-heading {
+  padding-right: 46px;
+}
+.experiment-run-dialog .experiment-dismiss {
+  position: sticky;
+  z-index: 2;
+  top: 10px;
+  float: right;
+  margin: -7px -7px 0 12px;
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+.dataset-detail-dialog:focus,
+.experiment-run-dialog:focus {
+  outline: none;
+}
+@media (max-width: 760px) {
+  .dataset-detail-dialog,
+  .experiment-run-dialog {
+    width: calc(100vw - 18px);
+    max-height: calc(100dvh - 18px);
+    border-radius: 13px;
+  }
+  .dataset-detail-dialog .dataset-detail,
+  .experiment-run-dialog .experiment-selected-run {
+    padding: 17px 15px;
+  }
+  .dataset-detail-dialog .dataset-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dataset-detail-dialog .dataset-detail-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+@media (max-width: 420px) {
+  .dataset-detail-dialog .dataset-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
