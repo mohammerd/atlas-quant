@@ -30,7 +30,7 @@ The deployed program's upgrade authority can replace its code while it remains u
 
 ## Local build and tests
 
-Pinned versions: Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.89.0.
+Pinned versions: Anchor CLI 1.2.2, Solana CLI 4.1.2 and Rust 1.91.0.
 
 ~~~bash
 cd onchain
