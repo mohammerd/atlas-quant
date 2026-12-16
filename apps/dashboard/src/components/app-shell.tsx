@@ -166,7 +166,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        closeMenu();
+        setMenuOpen(false);
         return;
       }
 
@@ -191,7 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
     const desktopQuery = window.matchMedia("(min-width: 761px)");
     const closeOnDesktop = (event: MediaQueryListEvent) => {
-      if (event.matches) closeMenu();
+      if (event.matches) setMenuOpen(false);
     };
 
     window.addEventListener("keydown", handleKeyDown);

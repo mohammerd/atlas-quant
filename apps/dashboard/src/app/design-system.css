@@ -1371,3 +1371,12 @@ body {
     transition: none;
   }
 }
+
+
+@media (max-width: 760px) {
+  .sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}
