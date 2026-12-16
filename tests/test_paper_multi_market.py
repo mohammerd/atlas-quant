@@ -21,7 +21,7 @@ def make_bars(
     *,
     asset_class: AssetClass = AssetClass.EQUITY,
     currency: str = "USD",
-    prices: tuple[str, ...] = ("100", "101", "102"),
+    prices: tuple[str, ...] = ("100", "100", "102"),
 ):
     result = []
     for index, raw_price in enumerate(prices):
@@ -90,7 +90,7 @@ def test_multi_market_runner_shares_one_account_across_quote_currencies(tmp_path
         "AAPL": make_bars("AAPL", currency="USD"),
         "ETH/USDT": make_bars(
             "ETH/USDT", asset_class=AssetClass.CRYPTO, currency="USDT",
-            prices=("2000", "2020", "2040"),
+            prices=("2000", "2000", "2040"),
         ),
     }
     strategies = {key: BuyAndHold() for key in bars}
@@ -306,3 +306,31 @@ def test_stale_existing_position_blocks_new_market_orders(tmp_path):
         "market_data_stale" in decision.risk_decision.rejection_codes
         for decision in result.pretrade_decisions
     )
+
+
+
+def test_price_gap_cancels_order_and_releases_reserved_cash(tmp_path):
+    ledger = PaperLedger(tmp_path / "price-gap.sqlite3")
+    bars = make_bars("GAP", prices=("100", "120", "121"))
+    config = MultiMarketPaperSimulationConfig(
+        initial_cash_by_currency={"USD": Decimal("10000")},
+        base_currency="USD",
+        risk_config=make_risk(),
+    )
+
+    result = run_multi_market_paper(
+        {"GAP": bars},
+        {"GAP": BuyAndHold()},
+        ledger,
+        account_id="price-gap",
+        config=config,
+        reviews={"GAP": make_review("GAP")},
+    )
+
+    assert result.filled_order_count == 0
+    assert result.cancelled_order_count == 1
+    assert result.fills == ()
+    balance = ledger.get_cash_balances("price-gap")[0]
+    assert balance.settled_amount == Decimal("10000")
+    assert balance.reserved_amount == Decimal("0")
+    assert result.audit_chain_verified

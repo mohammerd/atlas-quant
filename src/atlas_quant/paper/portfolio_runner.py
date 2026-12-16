@@ -28,7 +28,7 @@ from atlas_quant.paper.contracts import (
     PaperOrderStatus,
     PortfolioSnapshot,
 )
-from atlas_quant.paper.ledger import LedgerError, PaperLedger
+from atlas_quant.paper.ledger import InsufficientCashError, LedgerError, PaperLedger
 from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
 from atlas_quant.paper.risk import MarketDataStatus, RiskConfig, RiskContext, RiskEngine
 from atlas_quant.research.strategies import LongOnlyStrategy
@@ -114,11 +114,11 @@ class MultiMarketPaperSimulationConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.initial_cash_by_currency, Mapping) or not self.initial_cash_by_currency:
             raise ValueError("initial_cash_by_currency must contain at least one balance")
-        if not isinstance(self.base_currency, str) or not re.fullmatch(r"[A-Z]{3}", self.base_currency):
-            raise ValueError("base_currency must be a three-letter uppercase code")
+        if not isinstance(self.base_currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", self.base_currency):
+            raise ValueError("base_currency must be an uppercase currency or asset code")
         normalized: dict[str, Decimal] = {}
         for currency, amount in self.initial_cash_by_currency.items():
-            if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+            if not isinstance(currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", currency):
                 raise ValueError("opening balance keys must be three-letter uppercase codes")
             _positive_decimal(amount, f"initial_cash_by_currency[{currency}]", allow_zero=True)
             normalized[currency] = amount
@@ -209,6 +209,10 @@ class MultiMarketPaperSimulationResult:
         return sum(order.status is PaperOrderStatus.REJECTED for order in self.orders)
 
     @property
+    def cancelled_order_count(self) -> int:
+        return sum(order.status is PaperOrderStatus.CANCELLED for order in self.orders)
+
+    @property
     def filled_order_count(self) -> int:
         return sum(order.status is PaperOrderStatus.FILLED for order in self.orders)
 
@@ -267,8 +271,8 @@ def run_multi_market_paper(
 
     rate_map: dict[str, Decimal] = {}
     for currency, rate in (fx_rates or {}).items():
-        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
-            raise ValueError("FX valuation currency keys must be three-letter uppercase codes")
+        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", currency):
+            raise ValueError("valuation currency keys must be uppercase currency or asset codes")
         _positive_decimal(rate, f"fx_rates[{currency}]")
         if currency == config.base_currency:
             raise ValueError("base_currency rate is implicit and must not be supplied")
@@ -354,6 +358,7 @@ def run_multi_market_paper(
             session_key = current_session
 
         # Fill first, then mark. Each instrument uses its own next bar.
+        cancelled_at_timestamp: set[str] = set()
         for instrument_id, index, bar in current_items:
             pending = pending_orders.get(instrument_id)
             if pending is not None:
@@ -379,7 +384,24 @@ def run_multi_market_paper(
                     slippage_bps=config.slippage_bps,
                     filled_at=timestamp,
                 )
-                ledger.apply_fill(account, fill)
+                try:
+                    ledger.apply_fill(account, fill)
+                except InsufficientCashError:
+                    # A next-bar price gap can make a previously affordable
+                    # intent exceed its reservation. Cancel and release it;
+                    # never silently borrow unreserved cash.
+                    cancelled = PaperOrder(
+                        order_id=pending.order_id,
+                        intent=intent,
+                        status=PaperOrderStatus.CANCELLED,
+                        submitted_at=pending.submitted_at,
+                        updated_at=timestamp,
+                    )
+                    ledger.record_order(account, cancelled)
+                    orders[pending.order_id] = cancelled
+                    pending_orders.pop(instrument_id)
+                    cancelled_at_timestamp.add(instrument_id)
+                    continue
                 latest = ledger.get_order(account, pending.order_id)
                 if latest is None:
                     raise LedgerError("filled paper order disappeared from the ledger")
@@ -412,6 +434,8 @@ def run_multi_market_paper(
 
         for instrument_id, index, bar in current_items:
             if index >= len(series_map[instrument_id]) - 1:
+                continue
+            if instrument_id in cancelled_at_timestamp:
                 continue
             if instrument_id in pending_orders:
                 continue
