@@ -1236,11 +1236,12 @@ body {
   padding-right: 46px;
 }
 .experiment-run-dialog .experiment-dismiss {
-  position: sticky;
+  position: absolute;
   z-index: 2;
-  top: 10px;
-  float: right;
-  margin: -7px -7px 0 12px;
+  top: 17px;
+  right: 17px;
+  float: none;
+  margin: 0;
   background: var(--surface-subtle);
   color: var(--ink-soft);
 }
