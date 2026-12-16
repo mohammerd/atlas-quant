@@ -716,9 +716,6 @@ function ExperimentRunDialog({ run, onClose }: { run: RunRecord; onClose: () => 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    return () => {
-      if (dialog?.open) dialog.close();
-    };
   }, []);
 
   return (
