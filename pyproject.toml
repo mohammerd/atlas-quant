@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "atlas-quant"
 version = "0.1.0"
-description = "Shariah-first quantitative research and paper-investment foundation"
+description = "Research-first quantitative investing and paper-simulation foundation"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "UNLICENSED - private project" }

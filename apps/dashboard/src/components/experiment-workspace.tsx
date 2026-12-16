@@ -417,7 +417,7 @@ function PaperSimulationDetail({ result }: { result: Record<string, unknown> }) 
         <h4>Pre-trade decisions</h4>
         <div className="experiment-metric-table-wrap">
           <table className="experiment-metric-table">
-            <thead><tr><th>Time</th><th>Instrument</th><th>Decision</th><th>Shariah result</th><th>Risk result</th><th>Reason</th></tr></thead>
+            <thead><tr><th>Time</th><th>Instrument</th><th>Decision</th><th>Eligibility result</th><th>Risk result</th><th>Reason</th></tr></thead>
             <tbody>
               {decisions.map((decision, index) => {
                 const compliance = asRecord(decision.compliance);
@@ -571,7 +571,7 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
       <ConfigurationList config={run.config} />
       <div className="experiment-boundary">
         <Activity size={14} />
-        This is a fixed-weight historical benchmark. It does not perform optimization, FX conversion, a Shariah review or live execution.
+        This is a fixed-weight historical benchmark. It does not perform optimization, FX conversion, an instrument eligibility review or live execution.
       </div>
     </section>
   );
@@ -700,7 +700,7 @@ function RunDetail({ run }: { run: RunRecord }) {
       <ConfigurationList config={run.config} />
       <div className="experiment-boundary">
         <Activity size={14} />
-        Historical research artefact only. It is not a live signal, investment recommendation, Shariah ruling or transaction instruction.
+        Historical research artefact only. It is not a live signal, investment recommendation, instrument approval or transaction instruction.
       </div>
     </section>
   );
@@ -812,7 +812,7 @@ export function ExperimentWorkspace({
             <div className="dataset-section-kicker">Research records</div>
             <h2>{paperOnly ? "Paper simulation history" : "Experiment history"}</h2>
             <p>{paperOnly
-              ? "Inspect saved paper portfolios, simulated fills and independent Shariah/risk decisions."
+              ? "Inspect saved paper portfolios, simulated fills and independent eligibility/risk decisions."
               : "Completed CLI runs saved with their dataset checksum, configuration and evaluation results."}</p>
           </div>
           <div className="experiment-history-actions">
