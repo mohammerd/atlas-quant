@@ -1380,3 +1380,100 @@ body {
     scrollbar-width: thin;
   }
 }
+
+
+/* Shared sortable and paginated data tables */
+.atlas-data-table-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.atlas-data-table-sort svg { flex: 0 0 auto; opacity: .62; }
+.atlas-data-table-sort:hover { color: var(--ink); }
+.atlas-data-table-sort:focus-visible,
+.atlas-data-table-pagination button:focus-visible,
+.atlas-data-table-page-size select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.atlas-data-table-footer {
+  display: flex;
+  min-height: 49px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 8px 13px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.atlas-data-table-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.atlas-data-table-page-size select {
+  min-width: 58px;
+  height: 29px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 7px;
+  font: inherit;
+}
+.atlas-data-table-range { font-variant-numeric: tabular-nums; }
+.atlas-data-table-pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.atlas-data-table-pagination span {
+  margin-right: 2px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-data-table-pagination button {
+  display: inline-grid;
+  width: 29px;
+  height: 29px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.atlas-data-table-pagination button:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.atlas-data-table-pagination button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.paper-simulation-scope { display: flex; align-items: center; min-height: 36px; }
+.experiment-empty-inline { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+@media (max-width: 760px) {
+  .atlas-data-table-footer { justify-content: flex-start; flex-wrap: wrap; }
+  .atlas-data-table-range { order: 3; flex-basis: 100%; }
+  .atlas-data-table-pagination { margin-left: auto; }
+}
+.dark .atlas-data-table-page-size select,
+.dark .atlas-data-table-pagination button {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}

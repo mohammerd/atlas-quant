@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 
 type MetricMap = Record<string, number | string | null>;
 
@@ -37,6 +38,9 @@ type RunSummary = {
   manifest_status: string;
   data_rights_status: string;
   summary: MetricMap;
+  base_currency?: string | null;
+  open_position_count?: number | null;
+  reserved_cash_currency_count?: number | null;
 };
 
 type RunListResponse =
@@ -332,6 +336,41 @@ function FoldTable({ folds }: { folds: unknown[] }) {
   );
 }
 
+function subtractDecimalAmounts(totalValue: unknown, reservedValue: unknown): string {
+  const parse = (value: unknown) => {
+    const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+    const match = /^(\d+)(?:\.(\d+))?$/.exec(raw);
+    return match ? { whole: match[1], fraction: match[2] ?? "" } : null;
+  };
+  const total = parse(totalValue);
+  const reserved = parse(reservedValue);
+  if (!total || !reserved) return "—";
+  const scale = Math.max(total.fraction.length, reserved.fraction.length);
+  const toDigits = (value: { whole: string; fraction: string }) =>
+    (value.whole + value.fraction.padEnd(scale, "0")).replace(/^0+(?=\d)/, "");
+  const left = toDigits(total);
+  const right = toDigits(reserved);
+  const length = Math.max(left.length, right.length);
+  const normalizedLeft = left.padStart(length, "0");
+  const normalizedRight = right.padStart(length, "0");
+  if (normalizedLeft < normalizedRight) return "—";
+
+  let borrow = 0;
+  const digits: string[] = [];
+  for (let index = length - 1; index >= 0; index -= 1) {
+    let digit = Number(normalizedLeft[index]) - Number(normalizedRight[index]) - borrow;
+    borrow = digit < 0 ? 1 : 0;
+    if (digit < 0) digit += 10;
+    digits.push(String(digit));
+  }
+  const result = digits.reverse().join("").replace(/^0+(?=\d)/, "") || "0";
+  if (scale === 0) return result;
+  const padded = result.padStart(scale + 1, "0");
+  const whole = padded.slice(0, -scale);
+  const fraction = padded.slice(-scale).replace(/0+$/, "");
+  return fraction ? whole + "." + fraction : whole;
+}
+
 function PaperSimulationDetail({ result }: { result: Record<string, unknown> }) {
   const portfolio = asRecord(result.portfolio);
   const finalSnapshot = asRecord(result.final_snapshot);
@@ -359,40 +398,61 @@ function PaperSimulationDetail({ result }: { result: Record<string, unknown> }) 
           <div><span>Unrealized P&L</span><strong>{formatMetric("unrealized_pnl", portfolio.unrealized_pnl)}</strong></div>
           <div><span>Gross exposure</span><strong>{formatMetric("gross_exposure", portfolio.gross_exposure)}</strong></div>
           <div><span>Simulated fills</span><strong>{String(portfolio.fill_count ?? 0)}</strong></div>
+          <div><span>Base currency</span><strong>{String(finalSnapshot.base_currency ?? "—")}</strong></div>
           <div><span>Audit chain</span><strong>{result.audit_chain_verified === true ? "Verified" : "Not verified"}</strong></div>
         </div>
       </section>
 
       <section className="experiment-detail-section">
-        <h4>Cash balances and open positions</h4>
-        <div className="experiment-metric-table-wrap">
-          <table className="experiment-metric-table">
-            <thead><tr><th>Type</th><th>Instrument / currency</th><th>Quantity</th><th>Average price</th><th>Mark / amount</th></tr></thead>
-            <tbody>
-              {cashBalances.map((cash, index) => (
-                <tr key={"cash-" + index}>
-                  <td>Cash</td>
-                  <td>{String(cash.currency ?? "Unknown")}</td>
-                  <td>—</td>
-                  <td>—</td>
-                  <td>{String(cash.settled_amount ?? "—")}</td>
-                </tr>
-              ))}
-              {positions.map((position, index) => (
-                <tr key={"position-" + index}>
-                  <td>Long position</td>
-                  <td>{String(position.instrument_id ?? "Unknown")}</td>
-                  <td>{String(position.quantity ?? "—")}</td>
-                  <td>{String(position.average_entry_price ?? "—")}</td>
-                  <td>{String(position.mark_price ?? "—")}</td>
-                </tr>
-              ))}
-              {cashBalances.length === 0 && positions.length === 0 ? (
-                <tr><td colSpan={5}>No open cash or position records in the saved snapshot.</td></tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+        <h4>Cash balances and reservations</h4>
+        <p className="experiment-local-note">
+          Available cash is calculated per currency as settled funds less amounts reserved for accepted paper orders. Currency balances are not combined.
+        </p>
+        {cashBalances.length > 0 ? (
+          <div className="experiment-metric-table-wrap">
+            <table className="experiment-metric-table">
+              <thead><tr><th>Currency</th><th>Settled</th><th>Reserved</th><th>Available</th></tr></thead>
+              <tbody>
+                {cashBalances.map((cash, index) => (
+                  <tr key={"cash-" + index}>
+                    <td><strong>{String(cash.currency ?? "Unknown")}</strong></td>
+                    <td>{String(cash.settled_amount ?? "—")}</td>
+                    <td>{String(cash.reserved_amount ?? "0")}</td>
+                    <td>{subtractDecimalAmounts(cash.settled_amount, cash.reserved_amount ?? "0")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="experiment-empty-inline">No cash balance records are present in this saved snapshot.</p>
+        )}
+      </section>
+
+      <section className="experiment-detail-section">
+        <h4>Open positions</h4>
+        {positions.length > 0 ? (
+          <div className="experiment-metric-table-wrap">
+            <table className="experiment-metric-table">
+              <thead><tr><th>Instrument</th><th>Asset class</th><th>Quantity</th><th>Average entry</th><th>Mark price</th><th>Quote currency</th><th>Marked at</th></tr></thead>
+              <tbody>
+                {positions.map((position, index) => (
+                  <tr key={"position-" + index}>
+                    <td><strong>{String(position.instrument_id ?? "Unknown")}</strong></td>
+                    <td>{String(position.asset_class ?? "Unknown")}</td>
+                    <td>{String(position.quantity ?? "—")}</td>
+                    <td>{String(position.average_entry_price ?? "—")}</td>
+                    <td>{String(position.mark_price ?? "—")}</td>
+                    <td>{String(position.quote_currency ?? "—")}</td>
+                    <td>{typeof position.marked_at === "string" ? formatDate(position.marked_at) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="experiment-empty-inline">No open positions are present in this saved snapshot.</p>
+        )}
       </section>
 
       <section className="experiment-detail-section">
@@ -823,13 +883,157 @@ export function ExperimentWorkspace({
   const portfolioRuns = runs.filter((run) => run.command === "portfolio-backtest").length;
   const paperRuns = runs.filter((run) => run.command === "paper-simulate").length;
 
+  const experimentColumns: DataTableColumn<RunSummary>[] = paperOnly
+    ? [
+        {
+          id: "simulation",
+          header: "Simulation",
+          sortValue: (run) => run.experiment,
+          cell: (run) => (
+            <>
+              <button
+                type="button"
+                className="experiment-run-link"
+                onClick={() => void openRun(run.run_id)}
+                aria-haspopup="dialog"
+                aria-label={"Open saved paper simulation details for " + run.experiment}
+              >
+                {run.experiment}
+              </button>
+              <span className="experiment-run-id">{run.run_id}</span>
+            </>
+          )
+        },
+        {
+          id: "assets",
+          header: "Assets",
+          sortValue: (run) => run.instrument_id,
+          cell: (run) => <><strong>{run.instrument_id}</strong><span>{run.asset_class}</span></>
+        },
+        {
+          id: "equity",
+          header: "Ending equity",
+          sortValue: (run) => typeof run.summary.ending_equity === "number" ? run.summary.ending_equity : null,
+          cell: (run) => (
+            <>
+              <strong>
+                {formatMetric("ending_equity", run.summary.ending_equity)}
+                {run.base_currency ? " " + run.base_currency : ""}
+              </strong>
+              <span>{run.base_currency ? "Saved base currency" : "Base currency not recorded"}</span>
+            </>
+          )
+        },
+        {
+          id: "positions",
+          header: "Positions / reserves",
+          sortValue: (run) => run.open_position_count ?? null,
+          cell: (run) => (
+            <>
+              <strong>{run.open_position_count ?? "—"}</strong>
+              <span>
+                {run.reserved_cash_currency_count === undefined || run.reserved_cash_currency_count === null
+                  ? "Reservation details unavailable"
+                  : run.reserved_cash_currency_count === 0
+                    ? "No reserved cash in final snapshot"
+                    : run.reserved_cash_currency_count + " currencies with reserved cash"}
+              </span>
+            </>
+          )
+        },
+        {
+          id: "fills",
+          header: "Simulated fills",
+          sortValue: (run) => typeof run.summary.fill_count === "number" ? run.summary.fill_count : null,
+          cell: (run) => <strong>{String(run.summary.fill_count ?? "—")}</strong>
+        },
+        {
+          id: "created",
+          header: "Created",
+          sortValue: (run) => run.created_at,
+          cell: (run) => <span className="experiment-date"><Clock3 size={12} />{formatDate(run.created_at)}</span>
+        },
+        {
+          id: "record",
+          header: "Record",
+          cell: () => <StatusChip tone="success"><CheckCircle2 size={12} /> Saved</StatusChip>
+        }
+      ]
+    : [
+        {
+          id: "experiment",
+          header: "Experiment",
+          sortValue: (run) => run.experiment,
+          cell: (run) => (
+            <>
+              <button
+                type="button"
+                className="experiment-run-link"
+                onClick={() => void openRun(run.run_id)}
+                aria-haspopup="dialog"
+                aria-label={"Open saved run details for " + run.experiment}
+              >
+                {run.experiment}
+              </button>
+              <span className="experiment-run-id">{run.run_id}</span>
+            </>
+          )
+        },
+        {
+          id: "instrument",
+          header: "Instrument",
+          sortValue: (run) => run.instrument_id,
+          cell: (run) => <><strong>{run.instrument_id}</strong><span>{run.asset_class}</span></>
+        },
+        {
+          id: "dataset",
+          header: "Dataset",
+          sortValue: (run) => run.dataset_file,
+          cell: (run) => <><strong>{run.dataset_file}</strong><span>{run.observation_count.toLocaleString()} observations</span></>
+        },
+        {
+          id: "method",
+          header: "Method",
+          sortValue: (run) => commandLabels[run.command],
+          cell: (run) => <StatusChip tone="neutral">{commandLabels[run.command]}</StatusChip>
+        },
+        {
+          id: "metric",
+          header: "Primary metric",
+          sortValue: (run) => {
+            const key = run.command === "backtest" || run.command === "paper-simulate" || run.command === "portfolio-backtest"
+              ? "total_return"
+              : "accuracy_at_0_5";
+            return typeof run.summary[key] === "number" ? Number(run.summary[key]) : null;
+          },
+          cell: (run) => {
+            const primary = primaryMetric(run);
+            return <><strong>{primary.value}</strong><span>{primary.label}</span></>;
+          }
+        },
+        {
+          id: "created",
+          header: "Created",
+          sortValue: (run) => run.created_at,
+          cell: (run) => <span className="experiment-date"><Clock3 size={12} />{formatDate(run.created_at)}</span>
+        },
+        {
+          id: "record",
+          header: "Status",
+          cell: () => <StatusChip tone="success"><CheckCircle2 size={12} /> Saved</StatusChip>
+        }
+      ];
+
+
   if (!localMode) {
     return (
       <section className="experiment-workspace">
         <div className="experiment-workspace-heading">
           <div>
-            <h2>Experiment history</h2>
-            <p>Private research artefacts are not served by production deployments.</p>
+            <h2>{paperOnly ? "Local paper workspace" : "Experiment history"}</h2>
+            <p>{paperOnly
+              ? "Saved paper-ledger snapshots are local research records, not a connected brokerage or exchange account."
+              : "Private research artefacts are not served by production deployments."}</p>
           </div>
           <StatusChip tone="neutral">Local development only</StatusChip>
         </div>
@@ -848,9 +1052,9 @@ export function ExperimentWorkspace({
         <div className="experiment-workspace-heading">
           <div>
             <div className="dataset-section-kicker">Research records</div>
-            <h2>{paperOnly ? "Paper simulation history" : "Experiment history"}</h2>
+            <h2>{paperOnly ? "Portfolio activity" : "Experiment history"}</h2>
             <p>{paperOnly
-              ? "Inspect saved paper portfolios, simulated fills and independent eligibility/risk decisions."
+              ? "Review isolated historical simulations, multi-currency cash, open positions, reservations and the decisions behind each proposed order."
               : "Completed CLI runs saved with their dataset checksum, configuration and evaluation results."}</p>
           </div>
           <div className="experiment-history-actions">
@@ -933,34 +1137,42 @@ export function ExperimentWorkspace({
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search runs, instruments or datasets"
-                  aria-label="Search experiments"
+                  placeholder={paperOnly ? "Search simulations or instruments" : "Search runs, instruments or datasets"}
+                  aria-label={paperOnly ? "Search paper simulations" : "Search experiments"}
                 />
               </label>
-              <label className="inventory-filter">
-                <span>Method</span>
-                <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)}>
-                  <option value="all">All methods</option>
-                  <option value="backtest">Backtest</option>
-                  <option value="train-lightgbm">LightGBM test</option>
-                  <option value="walk-forward-lightgbm">Walk-forward</option>
-                  <option value="paper-simulate">Paper simulation</option>
-                  <option value="portfolio-backtest">Portfolio backtest</option>
-                </Select>
-              </label>
+              {!paperOnly ? (
+                <label className="inventory-filter">
+                  <span>Method</span>
+                  <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)}>
+                    <option value="all">All methods</option>
+                    <option value="backtest">Backtest</option>
+                    <option value="train-lightgbm">LightGBM test</option>
+                    <option value="walk-forward-lightgbm">Walk-forward</option>
+                    <option value="paper-simulate">Paper simulation</option>
+                    <option value="portfolio-backtest">Portfolio backtest</option>
+                  </Select>
+                </label>
+              ) : (
+                <div className="paper-simulation-scope"><StatusChip tone="neutral">Paper simulations only</StatusChip></div>
+              )}
             </div>
             <div className="experiment-results-meta" role="status" aria-live="polite">
               <span>Showing <strong>{filteredRuns.length}</strong> of <strong>{runs.length}</strong> saved runs</span>
-              <span>{query || methodFilter !== "all" ? "Filters applied" : "Latest local records"}</span>
+              <span>{query || (!paperOnly && methodFilter !== "all")
+                ? "Filters applied"
+                : paperOnly ? "Saved paper simulations" : "Latest local records"}</span>
             </div>
             {filteredRuns.length === 0 ? (
               <div className="inventory-no-results experiment-no-results" role="status">
                 <div className="inventory-no-results-copy">
                   <Search size={18} aria-hidden="true" />
                   <div>
-                    <strong>{runs.length === 0 ? "No saved runs yet" : "No matching runs"}</strong>
+                    <strong>{runs.length === 0 ? (paperOnly ? "No paper simulations saved" : "No saved runs yet") : "No matching runs"}</strong>
                     <span>{runs.length === 0
-                      ? "Run a research workflow from the repository root to create a local result."
+                      ? paperOnly
+                        ? "Run the local paper simulator from the repository root to create a saved portfolio replay."
+                        : "Run a research workflow from the repository root to create a local result."
                       : "Try another search term or clear the method filter."}</span>
                   </div>
                 </div>
@@ -974,40 +1186,15 @@ export function ExperimentWorkspace({
                 ) : null}
               </div>
             ) : (
-              <div className="experiment-table-wrap">
-                <table className="experiment-table">
-                  <thead>
-                    <tr><th>Experiment</th><th>Instrument</th><th>Dataset</th><th>Method</th><th>Primary metric</th><th>Created</th><th>Status</th></tr>
-                  </thead>
-                  <tbody>
-                    {filteredRuns.map((run) => {
-                      const primary = primaryMetric(run);
-                      return (
-                        <tr key={run.run_id} className={selectedRun?.run_id === run.run_id ? "selected" : ""}>
-                          <td>
-                            <button
-                              type="button"
-                              className="experiment-run-link"
-                              onClick={() => void openRun(run.run_id)}
-                              aria-haspopup="dialog"
-                              aria-label={"Open saved run details for " + run.experiment}
-                            >
-                              {run.experiment}
-                            </button>
-                            <span className="experiment-run-id">{run.run_id}</span>
-                          </td>
-                          <td><strong>{run.instrument_id}</strong><span>{run.asset_class}</span></td>
-                          <td><strong>{run.dataset_file}</strong><span>{run.observation_count.toLocaleString()} observations</span></td>
-                          <td><StatusChip tone="neutral">{commandLabels[run.command]}</StatusChip></td>
-                          <td><strong>{primary.value}</strong><span>{primary.label}</span></td>
-                          <td><span className="experiment-date"><Clock3 size={12} />{formatDate(run.created_at)}</span></td>
-                          <td><StatusChip tone="success"><CheckCircle2 size={12} /> Saved</StatusChip></td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                rows={filteredRuns}
+                columns={experimentColumns}
+                getRowId={(run) => run.run_id}
+                rowClassName={(run) => selectedRun?.run_id === run.run_id ? "selected" : ""}
+                tableClassName="experiment-table"
+                wrapperClassName="experiment-table-wrap"
+                ariaLabel={paperOnly ? "Paper portfolio simulations" : "Saved experiment runs"}
+              />
             )}
           </>
         ) : null}

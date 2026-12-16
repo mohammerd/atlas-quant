@@ -11,7 +11,7 @@ export default function PaperPortfolioPage() {
         action={<StatusChip tone="neutral">Paper only · no live orders</StatusChip>}
       />
       <div className="callout" style={{ marginBottom: 16 }}>
-        All balances and fills shown here are simulated from historical bars. This workspace does not connect to a broker or exchange account, and software eligibility checks do not independently verify external review evidence.
+        All balances and fills are simulated from historical bars. Each saved row is a separate replay; runs are not combined into one current account. This workspace does not connect to a broker or exchange account, and software checks do not establish external approval.
       </div>
       <ExperimentWorkspace localMode={process.env.NODE_ENV === "development"} paperOnly />
     </>
