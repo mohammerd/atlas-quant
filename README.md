@@ -160,7 +160,7 @@ For equity replay, the readiness evidence file is required. Crypto spot does not
 
 The current FX connector supplies reference rates only. It does not show that one currency was debited, another currency was credited, or that the acquired balance became final and available to use. Atlas therefore keeps FX transaction simulation disabled with allow_fx=False.
 
-The current paper account is single-currency. A future FX paper module needs an explicit multi-currency ledger, exact matching debit and credit legs, settlement-finality evidence, duplicate-event protection, and independent review of the exact venue and contract before any activation. The proposed architecture is documented in [FX settlement and multi-currency ledger design](docs/MULTI_CURRENCY_SETTLEMENT_DESIGN.md). This document does not enable FX or add live connectivity.
+The current paper account is single-currency. Initial immutable FX proposal and settlement-evidence contracts are available in `atlas_quant.paper.settlement`, but they only validate structure; they do not authenticate evidence or write to the ledger. A future FX paper module needs an explicit multi-currency ledger, exact matching debit and credit legs, settlement-finality evidence, duplicate-event protection, and independent review of the exact venue and contract before any activation. The proposed architecture is documented in [FX settlement and multi-currency ledger design](docs/MULTI_CURRENCY_SETTLEMENT_DESIGN.md). This document does not enable FX or add live connectivity.
 
 ## Optional data connectors and Parquet
 
