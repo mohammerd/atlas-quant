@@ -260,3 +260,8 @@ The dashboard is currently a local preview. It does not connect to live market f
 Atlas is a local research and paper-simulation foundation, not a production financial service. Before any external or multi-user deployment, the project still needs licensed and correctly adjusted operational data, independently verified provider and instrument evidence, supervised forward observation, secure authentication and authorization, durable shared storage, backup and recovery, and access-controlled audit infrastructure.
 
 Never commit credentials or private datasets. Never treat historical performance, model output, or a software policy pass as proof of future results.
+
+
+## Backend progress
+
+The optional FastAPI service and its current scope are documented in [API backend foundation](docs/API_BACKEND.md). The API currently exposes health checks only; identity and workspace schema foundations are being validated separately before private routes are added.

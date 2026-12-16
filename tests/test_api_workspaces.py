@@ -185,3 +185,35 @@ def test_external_identity_subject_is_unique_per_provider(session):
 
     with pytest.raises(IntegrityError):
         session.flush()
+
+
+def test_alembic_initial_migration_upgrades_and_downgrades_sqlite(tmp_path, monkeypatch):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
+    database_path = tmp_path / "migration-test.sqlite3"
+    database_url = f"sqlite+pysqlite:///{database_path.as_posix()}"
+    monkeypatch.setenv("ATLAS_DATABASE_URL", database_url)
+    config = Config("alembic.ini")
+
+    command.upgrade(config, "head")
+    engine = create_engine(database_url)
+    try:
+        table_names = set(inspect(engine).get_table_names())
+        assert {
+            "users",
+            "user_identities",
+            "workspaces",
+            "workspace_memberships",
+            "alembic_version",
+        }.issubset(table_names)
+    finally:
+        engine.dispose()
+
+    command.downgrade(config, "base")
+    engine = create_engine(database_url)
+    try:
+        assert set(inspect(engine).get_table_names()) == {"alembic_version"}
+    finally:
+        engine.dispose()
