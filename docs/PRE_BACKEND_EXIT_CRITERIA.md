@@ -1,119 +1,141 @@
-# Pre-backend exit criteria: data, accounting and V1 evidence
+# Backend start gate: data, accounting and private-beta scope
 
-**Status:** US equities selected; provider qualification and corporate-action accounting remain open  
-**Reviewed:** 15 December 2026  
-**Baseline before this PR:** `main` at `9ffd55d48efa442acf30d46a16da0b59a834e82e`
+**Reviewed:** 16 December 2026  
+**Private-beta target:** 9 January 2027  
+**Decision:** The platform backend foundation may start in parallel with provider qualification. Market-specific equity and other evidence-dependent workflows remain fail-closed until their own evidence gates pass.
 
-## Decision
+## Why the gate has changed
 
-Do not begin the multi-user backend yet. US-listed common stocks on Nasdaq and NYSE are now the first market, with daily USD data as the V1 target. Finish the local-first market-data, reference-data, calendar, rights and corporate-action gates first. Atlas has research/backtesting, a historical single-instrument paper simulator and a read-only forward shadow observer, but it does not yet have a provider-approved, corporate-action-qualified US equity dataset or a completed real-data forward paper-ledger record.
+The earlier instruction to delay all backend work until every US-equity data and operational evidence milestone was complete was too broad for the January private-beta plan. It remains correct that Atlas must not encode unverified market-data, calendar, rights or corporate-action assumptions into production workflows.
 
-The next milestone is therefore **equity data qualification and corporate-action accounting**. It is a dependency of trustworthy research results, paper-ledger reconciliation and any backend schema.
+It is now acceptable to build the generic platform foundation: authentication, workspace isolation, dataset identities, job lifecycle, private artefact storage, experiment metadata and audit-event infrastructure. Keep these contracts provider-neutral and derived from the existing Python domain types.
 
-## What exists today
+Do not use backend progress to imply that an equity provider has been approved or that a specific dataset is suitable for customer-facing performance research.
 
-- Canonical Decimal OHLCV bars and CSV/Parquet import, validation and provenance checks.
-- Read-only public data adapters for Alpha Vantage, Binance spot and optional CCXT spot.
-- An Alpha Vantage daily equity adapter, but its OHLCV is explicitly marked `unadjusted` and does not yet map to the canonical US exchange-qualified instrument identity.
-- Typed, versioned stock-split, cash-dividend and unsupported-action records with snapshot hashing and fail-closed event validation (`src/atlas_quant/data/corporate_actions.py`).
-- An initial US daily-equity readiness evaluator covering raw USD bars, common-stock reference identity, manifest checksum binding, explicit internal-use rights, exchange-session coverage and corporate-action history (`src/atlas_quant/data/readiness.py`). It is not yet wired into the CLI or research-promotion gate; external evidence remains manually supplied and unauthenticated by the evaluator.
-- A dataset manifest and a research-promotion evidence gate with separate manifest, data-rights and corporate-action review booleans.
-- A historical one-instrument paper runner, SQLite ledger, Shariah/risk pre-trade gates and audit-chain verification.
-- A foreground Alpha Vantage daily-equity observer that records a baseline, provisional/confirmed bars and shadow strategy weights. It does not touch the paper ledger or evaluate the Shariah/risk gates.
+## Current implementation status
 
-Corporate actions are now typed as data inputs, but they are not yet applied to paper positions or the ledger. The accounting layer still needs split unit/cost-basis handling, dividend entitlement and cash-credit handling, idempotency, revision conflict handling and reconciliation tests. Bonus/rights issues and other unsupported actions continue to block readiness.
+### Implemented in the repository
 
-## Provider research and selection
+- Canonical Decimal OHLCV market-bar contract and CSV/Parquet import, validation, checksums and manifests.
+- Read-only public Binance and CCXT spot adapters plus an Alpha Vantage daily-equity/FX adapter.
+- Typed US-listed common-stock, exchange-calendar, data-rights and corporate-action readiness evidence contracts.
+- Fail-closed US daily-equity readiness evaluation and CLI wiring. Equity paper simulation verifies the manifest against the exact CSV snapshot, evaluates the readiness evidence, and passes the corporate-action snapshot to the paper runner only when the readiness check passes.
+- Typed stock-split, cash-dividend and unsupported-action events.
+- Paper-ledger corporate-action application with split unit/price/cost-basis handling, dividend entitlement/payment handling, duplicate protection and audit events, covered by regression tests.
+- Research-promotion checks for locked holdout, walk-forward evidence, manifest, rights, corporate actions, dataset readiness, cost sensitivity, benchmark comparison and reproducibility.
+- Historical single-instrument and multi-market paper runners with independent pre-trade controls, cash reservations and local audit-chain verification.
+- Local-only dataset/experiment dashboard APIs and saved paper-run views. They remain unavailable in production until protected API replacements exist.
+- A read-only forward equity observer that records snapshots and shadow strategy weights. It is separate from the paper ledger and does not create paper orders or fills.
+- Base proof commitment format and Solidity registry source with Python/Foundry tests. No wallet/RPC adapter or Base deployment exists yet.
 
-US equities were selected as the first market on 15 December 2026. The first data scope is daily USD common stocks primarily listed on Nasdaq and NYSE.
+The implementation is substantially broader than the previous version of this document described. Existing code and automated tests are not, on their own, proof that a provider's external claims or a dataset's real-world completeness have been independently authenticated.
 
-The current provider shortlist and provider-specific coverage, pricing and licensing questions are maintained in [US equities V1 scope and provider evaluation](US_EQUITIES_V1_SCOPE.md). Tiingo is the first candidate to request a written startup quote and matched raw-bars/corporate-actions sample from; Massive is the commercial comparison candidate; the existing Alpha Vantage adapter remains a technical/internal adapter only. **No provider is approved or selected yet.**
+## Remaining external/data evidence
 
-Do not buy a subscription or build a production adapter until the provider confirms in writing the rights for private storage, internal research, derived analytics, dashboard display and any future customer access. A low-cost personal plan must not be assumed to cover business or redistribution use. Keep raw samples and API credentials out of Git.
+### Milestone A — provider and usage rights
 
-## Required data contract before an adapter is promoted
+Status: **open**.
 
-Atlas must preserve the difference between market observations and corporate-action accounting:
+- Confirm the provider's identity, coverage, exchange/instrument identifiers, historical depth, correction policy and corporate-action coverage.
+- Obtain written rights for private storage, internal analysis, derived analytics, dashboard display, customer access and redistribution. Treat each use independently.
+- Select a provider only after its contract terms match the intended hosted product. Do not infer business use or redistribution from a personal/free plan.
+- Preserve raw data separately from adjusted research views and keep immutable checksums for each snapshot.
 
-1. **Raw market bars:** provider-native open, high, low, close and volume, including source, exchange, instrument identifier, trading currency, timezone/calendar, frequency, retrieval time and raw snapshot checksum.
-2. **Split/bonus events:** event identifier, instrument, announcement/ex-date/effective date where supplied, ratio (new shares per old share), source and provider revision/version. Application to the paper ledger must adjust units and per-share cost basis without creating cash profit or loss.
-3. **Cash dividends:** event identifier, instrument, ex-date, payment date, gross amount per share, currency, withholding/tax fields if provided, source and revision. For a paper position, dividend entitlement and cash credit must follow the chosen accounting convention and event dates; it must not be double-counted in a dividend-adjusted price series.
-4. **Other actions:** rights issues, spin-offs, mergers, delistings and symbol changes must either have explicit supported accounting behaviour or fail closed with a visible unsupported-action blocker. Do not silently discard them.
-5. **Adjustment views:** raw prices, split-adjusted series and total-return/dividend-adjusted series must be distinguishable. Total-return adjusted bars are useful for some research comparisons but are not historical executable fill prices. The selected series and adjustment methodology must be explicit in every run.
-6. **Revisions:** provider corrections or revised adjustment factors create a new immutable dataset snapshot with a new checksum and retrieval timestamp. Existing research runs keep their original dataset identity.
+**Exit evidence:** documented provider decision, retained rights review and one real matched sample containing raw daily bars plus its related corporate-action history. No provider is currently approved.
 
-Typed split and cash-dividend event contracts are implemented. End-to-end accounting remains incomplete: splits and dividends must be applied exactly once and reconciled through cash, units, cost basis, equity and immutable audit events. Unsupported events must block research promotion and paper-ledger sign-off until implemented and independently tested.
+### Milestone B — reference and calendar evidence
 
-## Work to finish before backend
+Status: **partially implemented; external qualification open**.
 
-### Milestone 1 — choose the first market and obtain data rights
+- The readiness evaluator checks an exact XNAS/XNYS common-stock identity, USD daily raw bars, manifest alignment, a versioned exchange calendar, usage-rights claims and corporate-action coverage.
+- The contracts and validators are implemented, but external reference-master and calendar claims still require independent source/revision review.
+- The evaluator does not authenticate the provider, rights reviewer, instrument reference or calendar source.
 
-- US-listed common stocks on Nasdaq and NYSE are selected as the first equity universe. The market selection is closed; the data-provider selection remains open.
-- Request a representative sample from the provider, including raw daily OHLCV and the related split/dividend/corporate-action history for the same instruments and dates.
-- Obtain written terms for internal storage, research, derived analytics, dashboard display, customer access, retention and redistribution. Record which uses are permitted and which are prohibited.
-- Confirm the exact symbols, exchange codes, quote currencies, trading timezone/calendar, history depth, missing-day conventions and provider correction policy.
-- Do not put an API key, paid dataset or licensed raw sample in Git.
+**Exit evidence:** versioned reference and exchange-calendar records from selected sources, with documented correction/revision handling and independent review.
 
-**Exit evidence:** a documented provider decision, usage-rights record and one real sample whose origin and retrieval details can be verified.
+### Milestone C — accounting and readiness
 
-### Milestone 2 — model and test corporate-action accounting
+Status: **core implementation and automated tests exist; real-provider validation open**.
 
-- Add typed, versioned event contracts for splits and cash dividends.
-- Add an adapter boundary that returns raw bars and corporate-action events independently.
-- Add deterministic split application to paper positions, unit precision and cost basis.
-- Add dividend entitlement/credit handling with explicit ex-date/payment-date semantics and ledger audit events.
-- Make the paper ledger idempotent against duplicate provider event IDs and fail closed on conflicting event revisions.
-- Add tests proving that splits do not create artificial P&L, dividends are credited once, duplicate events are harmless, and unsupported actions block the run.
-- Preserve raw bars for simulated fills; never feed dividend-adjusted OHLC into the fill price path.
+- Split and cash-dividend contracts and paper-ledger accounting are implemented and tested.
+- Raw bars remain the fill-price input; adjusted views must be identified separately.
+- Unsupported actions must block rather than be silently ignored.
+- US-equity paper simulation requires a verified manifest and passing versioned readiness bundle. Research promotion has a separate evidence gate.
+- A software readiness pass is limited to internal research; it does not authenticate external evidence or expand data rights.
 
-**Exit evidence:** accounting reconciliation tests pass from raw bars plus corporate actions to cash, quantity, cost basis, equity and immutable audit events.
+**Exit evidence:** compare the implemented accounting against a real provider's split/dividend event history, then reconcile quantities, cost basis, cash, equity and audit events across a real historical sample.
 
-### Milestone 3 — data readiness and promotion
+### Milestone D — operational observation and paper reconciliation
 
-- An initial US-specific readiness evaluator is implemented. It blocks missing or mismatched provenance, checksum verification, provider rights, common-stock identity, exchange calendar/session coverage, raw adjustment mode and corporate-action evidence. See [US equity dataset readiness](US_EQUITY_DATA_READINESS.md).
-- Still required: generate calendar evidence from a versioned and independently reviewed Nasdaq/NYSE schedule; connect a point-in-time reference master with listing-history coverage; load real provider data and action snapshots; and integrate the report into the CLI and research-promotion gate.
-- Keep legal/data-rights review and qualified Shariah review as distinct human-evidence requirements. An adapter or schema validator cannot authenticate either one.
-- Make research promotion consume validated dataset-readiness evidence rather than accepting an unrelated boolean claim that corporate actions were reviewed.
-- Ensure an unadjusted equity dataset cannot be labelled corporate-action-ready for long-horizon return research.
-- Retain the current default-deny Shariah rules for missing, expired, disputed, conditional or mismatched instrument reviews.
+Status: **not evidenced with genuine operational inputs**.
 
-**Exit evidence:** tests demonstrate that a raw/unadjusted or unlicensed dataset cannot pass the relevant promotion gate by changing a display label.
+- Run the observer using entitled real data and require new forward bars, not repeated baseline snapshots.
+- Reconcile provider corrections and corporate-action revisions.
+- Run a fresh paper account on a dataset whose provider, rights, calendar, instrument and corporate-action evidence has passed the readiness gate.
+- Verify the paper ledger, fills, cash, positions, costs and hash chain.
+- Keep all licensed raw data, credentials and private review documents out of Git.
 
-### Milestone 4 — real-data operational validation
+The existing observer is read-only shadow capture. It does not connect to the ledger or produce fills. A forward observer run alone does not satisfy a forward paper-ledger validation.
 
-- Run the new forward observer against the selected, entitled equity source. Preserve the provider snapshots and verify the JSONL hash chain.
-- Require actual new provider bars, not just repeated baseline snapshots.
-- Reconcile the event feed against the provider's historical corrections and corporate-action records.
-- Obtain genuine, current, exact-instrument qualified-adviser review evidence before any gated paper proposal can pass.
-- Run a fresh, isolated paper account using raw bars plus supported corporate-action events and both existing pre-trade gates. Reconcile ledger cash, units, dividends, fees, fills and audit chain.
-- Retain provider, review and run evidence privately and never commit secrets or unlicensed data.
+**Exit evidence:** independently repeatable real-data path from source snapshot through validation, research, paper simulation, ledger reconciliation and audit verification.
 
-**Exit evidence:** an independently repeatable data → validation → research → forward observation → Shariah/risk-gated paper ledger trace using real inputs. This still does not authorize live execution.
+## Backend foundation — authorized scope
 
-## Backend start gate
+The first backend release should be one modular FastAPI application. It may proceed while Milestones A–D continue, provided it does not expose unqualified equity data or bypass the existing domain gates.
 
-Start backend architecture only after Milestones 1–3 are complete and Milestone 4 has enough real evidence to freeze the domain contracts. The backend should not be used to hide unresolved market-data or accounting semantics.
+### Stable platform domains
 
-When those gates pass, the proposed minimal backend is:
+- Users, workspace memberships and roles.
+- Dataset metadata and immutable dataset-version identity.
+- Research jobs and their lifecycle.
+- Experiment configuration, provenance and result metadata.
+- Paper-account identity and references to ledger snapshots/events.
+- Audit-event metadata and private artefact references.
 
-- **FastAPI** as the API boundary, keeping the Python research and accounting package as the engine.
-- **PostgreSQL** for users, permissions, instrument metadata, dataset versions, experiment metadata, review references, paper-account state and audit event metadata.
-- **SQLAlchemy 2.x + Alembic** for typed persistence and reviewed schema migrations.
-- **Pydantic** for request/response contracts and strict validation.
-- **Private object storage** for licensed Parquet snapshots and run artefacts; large market files should not be stored as database rows.
-- **Next.js dashboard** as the API client. It must not make governance, risk or ledger decisions in the browser.
-- A narrow role model (owner/admin, researcher, reviewer, read-only viewer) with two-person or independent review for high-impact governance changes.
-- Append-only, access-controlled audit events; backup/restore tests; secret management; retention and data-entitlement enforcement.
+### Proposed stack
 
-Do not add Redis, message queues, microservices or broker connectors until measured requirements justify them. V1 backend remains research and paper-only. No live-order, custody, funding or exchange-private endpoints are in this scope.
+- FastAPI and Pydantic for typed API boundaries.
+- Existing atlas_quant Python package as the source of truth for validation, research, ledger, risk and policy calculations.
+- PostgreSQL for structured shared state.
+- SQLAlchemy 2.x and Alembic for persistence and versioned migrations.
+- Private object storage for licensed datasets and run artefacts; do not store large file contents as database rows.
+- A separate Python worker for long-running jobs. Start with a simple database-backed job lifecycle; add Redis/message broker only after throughput or operational evidence requires it.
+- Next.js dashboard as a client of the authenticated API.
 
-## First engineering sequence
+### Backend security requirements
 
-1. Provider and licensing decision.
-2. Corporate-action domain contracts and split/dividend ledger accounting.
-3. Dataset readiness gate and provider adapter.
-4. Real-data forward observation and paper-ledger reconciliation.
-5. V1 sign-off review.
-6. Backend domain/API design and implementation.
+- Authenticate every private request and authorize it against the workspace/object being accessed.
+- Enforce tenant/workspace filtering in service/repository methods, not only in the UI.
+- Test cross-user and cross-workspace reads, writes and object-storage access.
+- Use signed, short-lived object access where required; do not expose filesystem paths.
+- Store immutable source checksums and run identities.
+- Keep audit events append-only from the application role; privileged database administration remains a separate trust boundary.
+- Test backup restoration and worker/API restart recovery.
+- Do not expose current localhost-only dashboard routes.
+- No broker/exchange-private API, wallet signing key, order route, custody or funds-transfer service.
 
-This sequence prevents us from persisting the wrong price semantics or embedding unlicensed data in a multi-user product.
+### Backend start sequence
+
+1. Freeze API contracts around existing Python types and dataset/run identities.
+2. Add authentication, users, workspaces and authorization tests.
+3. Add PostgreSQL migrations and repositories for datasets, jobs and experiments.
+4. Add private object storage and immutable artifact references.
+5. Add a separate worker that invokes the existing Python research engine.
+6. Persist paper account snapshots, orders, fills and audit-event references only after the persistence semantics are tested against the existing ledger.
+7. Connect the dashboard to the API and remove its dependence on local filesystem endpoints for hosted use.
+
+The hosted beta may exclude US-equity workflows whose provider or real-data readiness evidence remains open. Do not loosen the current fail-closed checks to make a demo appear complete.
+
+## How this affects the January 9 private beta
+
+The backend can be implemented in parallel with real-data qualification. The beta must still pass authentication, workspace isolation, persistence, research-job, paper-account, audit and backup gates.
+
+The following do not have to be complete for a private research/paper beta, provided they remain clearly disabled or scoped out:
+
+- Base Sepolia deployment and user wallet integration.
+- Agent catalogue beyond scoped read-only research assistance.
+- A selected commercial US-equity data provider where rights have not been agreed.
+- FX transaction simulation, derivatives and all live execution.
+- Public APIs or marketplace access.
+
+If the data or operational gates remain open on 9 January, narrow the supported beta instruments and workflows. Do not expose an unverified data feed, claim external evidence has been authenticated, or treat a test fixture as operational sign-off.

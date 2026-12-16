@@ -1,6 +1,4 @@
-# Frontend completion roadmap
-
-**Status:** Design-system foundation and mobile navigation complete; reusable table sorting and pagination added; paper portfolio workspace hardening in progress  
+**Status:** Design foundation, mobile navigation/accessibility, reusable tables and paper-workspace improvements are merged; final workflow QA and authenticated API integration remain.  
 **Scope:** Next.js dashboard in `apps/dashboard`  
 **Product boundary:** Research, historical simulation and portfolio analysis only. This roadmap does not authorize live trading or money movement.
 
