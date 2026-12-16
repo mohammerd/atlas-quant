@@ -30,7 +30,7 @@ export default function AuditPage() {
           <EmptyState
             icon={FileSearch}
             title="Read-only forward observer available"
-            description="The CLI can capture supervised daily equity snapshots and shadow strategy weights under .atlas/observations. Verify a record with atlas research verify-observation. This observer does not run Shariah/risk gates or create paper orders and fills."
+            description="The CLI can capture supervised daily equity snapshots and shadow strategy weights under .atlas/observations. Verify a record with atlas research verify-observation. This observer does not run instrument-eligibility or risk gates and does not create paper orders or fills."
           />
         </Panel>
 

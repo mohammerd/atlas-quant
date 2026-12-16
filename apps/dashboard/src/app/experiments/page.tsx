@@ -34,7 +34,7 @@ const workflows = [
   },
   {
     name: "Gated paper simulation",
-    description: "Run a long-only strategy through the independent risk and Shariah gates, then inspect next-bar simulated fills and the saved portfolio ledger.",
+    description: "Run a long-only strategy through the independent risk and instrument-eligibility gates, then inspect next-bar simulated fills and the saved portfolio ledger.",
     command: "atlas research paper-simulate --input datasets/your-instrument.csv --account-id paper-demo-001",
     icon: Wallet,
     tag: "Paper only · no live orders"
@@ -53,7 +53,7 @@ export default function ExperimentsPage() {
 
       <div className="callout" style={{ marginBottom: 16 }}>
         <ShieldAlert size={16} />
-        Historical experiments do not produce live signals, investment recommendations, Shariah rulings or transaction instructions. Metrics describe only the data and evaluation procedure recorded for each run.
+        Historical experiments do not produce live signals, investment recommendations, instrument approvals or transaction instructions. Metrics describe only the data and evaluation procedure recorded for each run.
       </div>
 
       <ExperimentWorkspace localMode={process.env.NODE_ENV === "development"} />

@@ -2810,3 +2810,171 @@ a:focus-visible {
     height: 155px;
   }
 }
+
+
+/* Research desk refresh: quieter surfaces, clearer hierarchy and responsive overview. */
+:root {
+  --canvas: #f3f6f4;
+  --surface: #ffffff;
+  --surface-subtle: #f7f9f8;
+  --surface-raised: #edf2ef;
+  --ink: #17272e;
+  --ink-soft: #344b51;
+  --muted: #5b7074;
+  --faint: #78898b;
+  --line: #e0e8e4;
+  --line-strong: #ccd8d2;
+  --nav: #11232b;
+  --nav-raised: #1b3038;
+  --nav-line: #2b4148;
+  --nav-text: #b2c1c2;
+  --nav-muted: #7d9294;
+  --accent: #176f66;
+  --accent-strong: #125b54;
+  --accent-soft: #e8f3ef;
+  --accent-border: #c9e0d8;
+  --shadow-card: 0 1px 2px rgb(16 35 40 / 3%), 0 8px 24px rgb(16 35 40 / 3%);
+}
+
+.sidebar { width: 264px; padding: 24px 16px 17px; }
+.main-column { margin-left: 264px; }
+.topbar { min-height: 64px; padding-inline: 40px; background: rgb(255 255 255 / 96%); }
+.main-content { max-width: 1540px; padding: 38px 42px 54px; }
+.page-heading { margin-bottom: 25px; }
+.page-title { font-size: clamp(29px, 3vw, 36px); font-weight: 710; letter-spacing: -0.05em; }
+.page-description { max-width: 760px; color: #586d70; font-size: 14px; line-height: 1.65; }
+.panel { border-radius: 12px; box-shadow: 0 1px 2px rgb(16 35 40 / 3%); }
+.panel-header { padding: 20px 21px 0; }
+.panel-body { padding: 18px 21px 21px; }
+
+.overview-hero {
+  display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.75fr);
+  gap: 28px; align-items: stretch; margin-bottom: 16px; overflow: hidden;
+  border: 1px solid #203a41; border-radius: 16px; background: #142a31;
+  padding: 29px 30px; color: #f4f8f6;
+}
+.overview-hero-copy { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; }
+.overview-hero-eyebrow, .overview-environment-kicker {
+  margin: 0; color: #9db9b1; font-size: 10px; font-weight: 760;
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+.overview-hero h2 {
+  max-width: 620px; margin: 15px 0 0; color: #f5f8f5;
+  font-size: clamp(27px, 3.2vw, 39px); font-weight: 690;
+  letter-spacing: -0.052em; line-height: 1.12;
+}
+.overview-hero-description { max-width: 630px; margin: 12px 0 0; color: #c1d0cb; font-size: 14px; line-height: 1.7; }
+.overview-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 17px; margin-top: 21px; }
+.overview-hero .button-primary {
+  min-height: 41px; border-color: #dcebe5; border-radius: 8px;
+  background: #e8f1ec; padding-inline: 14px; color: #17372f; font-size: 12px; font-weight: 720;
+}
+.overview-hero .button-primary:hover { background: #fff; }
+.hero-secondary-link { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; color: #d1dfd9; font-size: 12px; font-weight: 650; }
+.hero-secondary-link:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+.overview-hero-principles { display: flex; flex-wrap: wrap; gap: 9px 17px; margin-top: auto; padding-top: 25px; }
+.overview-hero-principles span { display: inline-flex; align-items: center; gap: 6px; color: #b5c9c1; font-size: 11px; font-weight: 620; }
+.overview-hero-principles svg { color: #8ec2ad; }
+
+.overview-environment { align-self: stretch; border: 1px solid #355059; border-radius: 11px; background: #1a333b; padding: 17px 17px 14px; }
+.overview-environment-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 15px; }
+.overview-environment-heading > div { display: grid; gap: 5px; }
+.overview-environment-heading strong { color: #f2f7f4; font-size: 13px; font-weight: 680; }
+.overview-environment .status-chip { border-color: #3f5b60; background: #243f46; color: #c3d5cf; }
+.overview-environment-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #314a51; padding: 11px 0; }
+.overview-environment-row span { color: #a8bfba; font-size: 11px; }
+.overview-environment-row strong { display: inline-flex; align-items: center; gap: 5px; color: #e6efeb; font-size: 11px; font-weight: 650; text-align: right; }
+.overview-environment-row .environment-disabled { color: #d7c9a9; }
+.overview-environment-note { margin: 8px 0 0; color: #9cb2ad; font-size: 10px; line-height: 1.55; }
+
+.overview-metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.overview-metric { min-width: 0; border: 1px solid var(--line); border-radius: 11px; background: #fff; padding: 15px 16px 14px; box-shadow: var(--shadow-card); }
+.overview-metric-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #64787a; font-size: 11px; font-weight: 650; }
+.overview-metric-top svg { color: #68847e; }
+.overview-metric-value { margin-top: 8px; color: #21383a; font-size: 25px; font-weight: 720; letter-spacing: -0.055em; font-variant-numeric: tabular-nums; }
+.overview-metric p { min-height: 31px; margin: 4px 0 0; color: #657779; font-size: 10px; line-height: 1.5; }
+
+.overview-content-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(330px, 0.85fr); align-items: start; gap: 16px; }
+.overview-main-column, .overview-aside-column { display: grid; min-width: 0; gap: 16px; }
+.overview-main-column .panel:first-child .panel-body { padding-top: 14px; }
+.overview-content-grid .workflow-step { grid-template-columns: 40px minmax(0, 1fr); gap: 13px; padding-block: 16px; }
+.overview-content-grid .workflow-index { width: 36px; height: 36px; border-radius: 9px; background: #eef4f1; color: #42665d; }
+.overview-content-grid .workflow-title { font-size: 13px; }
+.overview-content-grid .workflow-description { max-width: 630px; font-size: 12px; line-height: 1.6; }
+.overview-content-grid .workflow-action { margin-top: 9px; }
+
+.market-coverage-list { display: grid; }
+.market-coverage-row { display: flex; align-items: flex-start; gap: 11px; border-bottom: 1px solid #e9efec; padding: 13px 0; }
+.market-coverage-row:first-child { padding-top: 0; }
+.market-coverage-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.market-coverage-mark { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid #dce7e1; border-radius: 9px; background: #f2f7f4; color: #47685f; font-size: 10px; font-weight: 760; letter-spacing: 0.02em; }
+.market-coverage-copy { min-width: 0; flex: 1; }
+.market-coverage-heading { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+.market-coverage-heading strong { color: #30494a; font-size: 12px; font-weight: 700; }
+.market-coverage-copy p { margin: 5px 0 0; color: #647778; font-size: 10px; line-height: 1.55; }
+
+.operating-rule-list { display: grid; gap: 13px; }
+.operating-rule-row { display: flex; align-items: flex-start; gap: 10px; }
+.operating-rule-icon { display: grid; width: 27px; height: 27px; flex: 0 0 auto; place-items: center; border-radius: 8px; background: #edf5f1; color: #4d786b; }
+.operating-rule-row > div { min-width: 0; }
+.operating-rule-row strong { color: #344c4d; font-size: 11px; font-weight: 710; }
+.operating-rule-row p { margin: 3px 0 0; color: #657779; font-size: 10px; line-height: 1.45; }
+
+.overview-release-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr); align-items: stretch; gap: 16px; margin-top: 16px; }
+.release-gate-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; border-bottom: 1px solid #e8efeb; padding-bottom: 13px; }
+.release-gate-heading > div { min-width: 0; }
+.release-gate-heading strong { color: #344b4b; font-size: 12px; font-weight: 710; }
+.release-gate-heading p { max-width: 570px; margin: 4px 0 0; color: #667a79; font-size: 10px; line-height: 1.55; }
+.release-gate-list { display: grid; gap: 12px; margin: 14px 0 2px; padding: 0; list-style: none; }
+.release-gate-list li { display: flex; align-items: flex-start; gap: 9px; color: #536c6b; font-size: 11px; line-height: 1.5; }
+.release-gate-list svg { flex: 0 0 auto; color: #78978a; }
+.overview-release-grid .empty-state { min-height: 176px; }
+.overview-release-grid .empty-icon { border-radius: 10px; }
+
+.status-chip { border-radius: 999px; padding-inline: 9px; font-size: 10px; }
+.notice-banner { border-radius: 11px; }
+.data-table th { font-size: 10px; }
+.data-table td { font-size: 12px; }
+.page-footer { padding-top: 15px; font-size: 10px; }
+
+@media (max-width: 1180px) {
+  .main-content { padding-inline: 28px; }
+  .overview-hero { grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr); gap: 20px; }
+  .overview-content-grid { grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr); }
+}
+@media (max-width: 980px) {
+  .overview-hero { grid-template-columns: 1fr; }
+  .overview-environment { max-width: none; }
+  .overview-content-grid, .overview-release-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .sidebar { width: min(300px, calc(100vw - 52px)); }
+  .main-column { margin-left: 0; }
+  .topbar { min-height: 58px; padding-inline: 16px; }
+  .main-content { padding: 25px 16px 38px; }
+  .page-heading { align-items: flex-start; flex-direction: column; gap: 11px; margin-bottom: 19px; }
+  .page-title { font-size: 29px; }
+  .page-description { font-size: 13px; }
+  .overview-hero { gap: 20px; border-radius: 13px; padding: 22px 19px; }
+  .overview-hero h2 { font-size: 30px; }
+  .overview-hero-principles { padding-top: 18px; }
+  .overview-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .overview-metric { padding: 13px; }
+  .overview-metric p { min-height: 0; }
+  .overview-content-grid, .overview-release-grid { gap: 12px; }
+  .overview-main-column, .overview-aside-column { gap: 12px; }
+  .overview-release-grid { margin-top: 12px; }
+  .panel-header { padding: 17px 16px 0; }
+  .panel-body { padding: 15px 16px 17px; }
+  .market-coverage-heading { align-items: flex-start; flex-direction: column; gap: 5px; }
+  .release-gate-heading { flex-direction: column; }
+  .notice-banner { align-items: flex-start; flex-direction: column; }
+  .notice-side { justify-content: flex-start; }
+  .page-footer { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 420px) {
+  .overview-metrics-grid { grid-template-columns: 1fr 1fr; }
+  .overview-hero-actions { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .overview-environment-row { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .overview-content-grid .workflow-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
+}

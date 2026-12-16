@@ -1,37 +1,37 @@
-# Project Atlas — atlas-quant
+# Atlas Quant
 
-**A Shariah-first quantitative research and paper-investment platform.**
+**Research-first quantitative investing, built around cash-funded and long-only portfolios.**
 
-Atlas compares equity, FX and cryptocurrency market data while applying a fail-closed Shariah governance policy before a transaction can be considered.
+Atlas is a local-first quantitative research and paper-portfolio platform. It helps researchers prepare market data, test strategies, evaluate models, inspect portfolio assumptions, and retain an auditable record of simulated decisions.
 
-> Research/demo software only. Atlas does not place orders, connect to brokers, provide investment advice, or issue religious rulings. A software policy check is not proof that an asset or transaction is halal. Unknown, disputed, conditional, expired or unauthenticated reviews are blocked by default.
->
-> See [the V1 release checklist](docs/V1_RELEASE_CHECKLIST.md) for the supported operating boundary, reproducible commands, evidence and remaining operational sign-off gate.
->
-> Atlas V1 starts with daily US-listed common stocks on Nasdaq and NYSE. See [US equities V1 scope and provider evaluation](docs/US_EQUITIES_V1_SCOPE.md) for the market boundary and provider licensing gates.
-> The [US equity dataset readiness gate](docs/US_EQUITY_DATA_READINESS.md) defines the evidence required before a dataset can be admitted to internal research.\n>\n> Before adding remote APIs or multi-user persistence, follow the [pre-backend exit criteria](docs/PRE_BACKEND_EXIT_CRITERIA.md) for provider licensing, corporate-action accounting and real-data validation.
+The product is designed for disciplined research rather than casino-style trading mechanics: no borrowing, margin, leverage, short selling, or derivatives. It separates research from execution and keeps missing or uncertain evidence visible instead of silently treating it as verified.
 
-## Phase 1, Research v0.4 and Data v0.5 scope
+> **Research software only.** Atlas does not connect to broker accounts, place live orders, move funds, provide personalised investment advice, or guarantee results. All portfolio fills are simulated. Software eligibility checks are limited to the evidence and rules configured in the project; they are not a blanket approval of an asset, token, exchange, venue, or contract.
 
-- Compare equities, spot FX and crypto research data through one canonical daily-bar schema.
-- Build point-in-time features and next-period labels with separate label-end timestamps.
-- Train an optional LightGBM classifier with chronological validation/test partitions and boundary purging.
-- Evaluate it with expanding-window walk-forward validation and consecutive, disjoint out-of-sample periods.
-- Import local CSVs and fetch read-only public/market-data endpoints.
-- Export validated market bars to versioned Parquet snapshots and profile them with DuckDB.
-- Preserve provider provenance and distinguish traded volume from FX volume unavailability.
-- Validate timestamps, duplicates, OHLC ranges and non-negative volume.
-- Provide a long-only/cash baseline backtester with a one-bar execution delay.
-- Add a separate fixed-weight, long-only multi-asset portfolio benchmark with exact shared-timestamp alignment and explicit cash residuals.
-- Charge configurable fees and slippage; compare a moving-average trend baseline with buy-and-hold.
-- Enable cash-funded crypto spot for the long-only paper strategy runner (`allow_crypto=True`). A per-instrument review is optional by default and can be enforced with `require_crypto_spot_review=True`; futures and other derivatives remain excluded. FX stays disabled.
-- No live execution, broker credentials or LLM/foundation-model fine-tuning in this milestone.
+## Product principles
+
+- **Cash-funded and long-only:** the paper portfolio does not borrow, use margin, or create short positions.
+- **Spot markets only:** futures, forwards, options, perpetuals, CFDs, spread bets, and other derivatives are outside the supported transaction scope.
+- **Evidence before conclusions:** stale, missing, mismatched, unauthenticated, or incomplete inputs are reported or blocked by the relevant gate.
+- **Reproducible research:** runs preserve dataset identity, checksums, configuration, evaluation windows, and code revision when available.
+- **No live execution:** the project uses public read-only market-data access and a local paper ledger. There are no private exchange or broker order APIs.
+
+## Current market coverage
+
+| Market | Current capability | Important boundary |
+| --- | --- | --- |
+| US equities | Historical research and gated paper replay for supported common stocks | The CLI paper path requires a verified CSV manifest, instrument-specific review evidence, and a complete readiness bundle for internal research. |
+| Crypto spot | Public spot OHLCV data and a cash-funded, long-only paper path | Spot is enabled by default. There is no curated token universe or blanket approval of every asset or venue. |
+| FX | Reference-rate data for research | FX transaction simulation remains disabled (allow_fx=False). The current ledger has no multi-currency settlement workflow. |
+| Derivatives | Not supported | No margin, leverage, short selling, futures, forwards, options, perpetuals, CFDs, or spread betting. |
+
+Data availability does not establish trading suitability, ownership, settlement, or permission to redistribute provider data.
 
 ## Quick start
 
-Requires Python 3.12+.
+Requires Python 3.12 or newer.
 
-```bash
+~~~bash
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev,research,crypto,data]"
@@ -39,26 +39,31 @@ pytest
 atlas demo
 atlas data validate --input examples/sample_bars.csv
 atlas data report --input examples/sample_bars.csv
-```
+~~~
 
-## Run the research baseline
+Generate deterministic synthetic data for a CLI demonstration:
 
-Generate deterministic synthetic data (for CLI demonstration only):
-
-```bash
+~~~bash
 python scripts/generate_synthetic_dataset.py --rows 260 --seed 7
-atlas research backtest --input datasets/synthetic_equity.csv --fast-window 20 --slow-window 50 --fee-bps 5 --slippage-bps 5
-```
+atlas research backtest \
+  --input datasets/synthetic_equity.csv \
+  --fast-window 20 \
+  --slow-window 50 \
+  --fee-bps 5 \
+  --slippage-bps 5
+~~~
 
-Synthetic data is not historical data and must not be used to claim a strategy has an edge. For actual research, use licensed historical data from a provider and retain the adjustment policy, source, retrieval timestamp and entitlement notes.
+Synthetic data is for demonstrations and software tests. It is not historical market data and cannot be used as evidence that a strategy has an edge.
 
-The backtester computes each signal using only the history available at that close and applies it at the next bar close. It defaults to 252 annualization periods for equity/FX and 365 for crypto daily bars; override this when your bar calendar requires it. It supports long/cash positions only. Costs are configurable estimates, not executable quotes. Metrics include total/annualized return, annualized volatility, a zero-hurdle Sharpe-like ratio, maximum drawdown, turnover, average exposure and transaction costs. See docs/RESEARCH_PROTOCOL.md for limitations and required validation.
+The baseline backtester calculates a signal using information available at the decision close and applies it at the next bar close. It supports long/cash positions, configurable estimated costs, and reports return, volatility, drawdown, turnover, exposure, and transaction costs. These figures are historical simulation outputs, not executable quotes or forecasts.
 
-## Run a multi-asset portfolio baseline
+## Research workflows
 
-The portfolio command replays a predeclared long-only allocation across multiple instruments. Supply one canonical CSV or Atlas Parquet file per instrument; the identifier before `=` must match the identifier stored in the dataset:
+### Multi-asset portfolio baseline
 
-```bash
+Replay a fixed, long-only allocation across instruments with the same quote currency and timeframe:
+
+~~~bash
 atlas research portfolio-backtest \
   --input SPY=datasets/spy.parquet \
   --input QQQ=datasets/qqq.csv \
@@ -67,76 +72,79 @@ atlas research portfolio-backtest \
   --fee-bps 5 \
   --slippage-bps 5 \
   --periods-per-year 252
-```
+~~~
 
-Without `--weight`, Atlas uses equal weights. Explicit weights must cover every instrument and sum to 1.0 or less; the remainder stays in zero-yield cash. Atlas requires the same quote currency and bar timeframe and uses only exact shared UTC timestamps. Missing prices are not forward-filled. The portfolio is rebalanced at each shared close, with estimated fees and slippage charged on traded weight. The engine does not optimize weights, convert currencies, model corporate actions, or create orders. See [docs/PORTFOLIO_RESEARCH.md](docs/PORTFOLIO_RESEARCH.md) for the execution contract and limitations.
+Weights must cover every instrument and sum to 1.0 or less; any remainder stays in cash. The command uses exact shared UTC timestamps and does not forward-fill missing prices. It does not optimise weights, convert currencies, create orders, or perform multi-asset paper execution. See [portfolio research](docs/PORTFOLIO_RESEARCH.md).
 
-## Supervised forward equity observation
+### Predictive research
 
-Atlas includes a foreground, read-only daily equity observer. It records a baseline, newly confirmed daily bars and shadow strategy target weights in a hash-chained JSONL record. It does not create paper orders, evaluate Shariah/risk gates or write to the paper ledger. Alpha Vantage daily equity data is unadjusted and its usage rights remain subject to provider terms.
+Install the optional LightGBM dependency:
 
-See [docs/FORWARD_PAPER_OBSERVATION.md](docs/FORWARD_PAPER_OBSERVATION.md) for setup, command options and evidence limitations.
-
-## US equity dataset readiness
-
-Before admitting a Nasdaq or NYSE common-stock dataset to internal research, validate its data, manifest and external evidence bundle:
-
-```bash
-atlas data check-us-equity-readiness \
-  --input datasets/aapl.csv \
-  --evidence datasets/aapl-readiness.json
-```
-
-The command fails closed on missing or mismatched manifest provenance, instrument reference, data rights, exchange sessions or corporate actions. It requires a real evidence bundle; it does not create approvals or establish Shariah compliance. See [US equity dataset readiness](docs/US_EQUITY_DATA_READINESS.md).
-
-## Cryptocurrency spot data
-
-The Binance and CCXT adapters are generic public spot-data adapters, not a fixed coin list. They can fetch BTC, ETH and other pairs when the selected exchange lists the pair and supports the required native OHLCV timeframe. For example, Binance symbols include `BTCUSDT` and `ETHUSDT`; CCXT unified symbols include `BTC/USDT` and `ETH/USDT` when listed.
-
-These records use the `crypto` asset class and remain separate from US equities. Cash-funded crypto spot is enabled by default in `ShariahPolicy` (`allow_crypto=True`) and can run through the existing long-only paper strategy runner without a separate per-token adviser record. Set `require_crypto_spot_review=True` to require current, approved review evidence for the exact instrument and `spot` scope. Atlas has no curated or screened crypto universe, so this software setting is not a blanket religious ruling for every token or venue. Cash funding, no borrowing or leverage, no interest/swap charge, and ownership/possession before selling remain enforced. Futures, forwards, options, perpetuals, CFDs, spread betting and short selling remain blocked. Data availability is not permission to trade.
-
-## Run the predictive research experiment
-
-Install the optional LightGBM research dependency:
-
-```bash
+~~~bash
 python -m pip install -e ".[dev,research]"
-```
+~~~
 
-Then run the next-period direction experiment on one instrument's canonical OHLC CSV or Atlas Parquet dataset:
+Run a chronological next-period direction experiment:
 
-```bash
+~~~bash
 atlas research train-lightgbm \
   --input datasets/your-instrument.csv \
   --lookback 20 \
   --horizon 1 \
   --train-ratio 0.60 \
   --validation-ratio 0.20
-```
-
-The model predicts whether the next bar closes above the decision bar's close. The pipeline computes features through the decision bar only, keeps labels separate, purges boundary-overlapping labels, chooses model iterations on validation data and reports metrics once on the final chronological test partition. It compares with a majority-class baseline. This is not a trading signal, expected return or evidence of profitability. Use real, properly licensed and correctly adjusted data; synthetic fixtures are for software tests only. See docs/RESEARCH_PROTOCOL.md.
-
-## Run expanding-window walk-forward evaluation
-
-Run the classifier over multiple consecutive out-of-sample periods:
-
-~~~bash
-atlas research walk-forward-lightgbm --input datasets/your-instrument.csv --lookback 20 --horizon 1 --initial-train-ratio 0.50 --validation-ratio 0.15 --test-ratio 0.10
 ~~~
 
-Each fold expands the historical training window, chooses the boosting iteration using only that fold's validation data, and evaluates on a new test window. Test windows do not overlap; labels that reach a later test window are purged at the boundary. The report includes pooled out-of-sample metrics, per-fold metrics, fold-to-fold dispersion, and a training-period positive-rate baseline. Use enough historical data to produce at least two folds.
+Run expanding-window evaluation:
 
-Do not repeatedly tune parameters against the same walk-forward periods and then treat those periods as independent confirmation. Preserve a separate final locked holdout for the final model assessment. This command is a classification research tool, not a strategy backtest, expected-return model, transaction instruction, or evidence of profitability.
+~~~bash
+atlas research walk-forward-lightgbm \
+  --input datasets/your-instrument.csv \
+  --lookback 20 \
+  --horizon 1 \
+  --initial-train-ratio 0.50 \
+  --validation-ratio 0.15 \
+  --test-ratio 0.10
+~~~
 
-## Run a Shariah-gated paper simulation
+The pipeline uses chronological partitions, purges overlapping label boundaries, selects model iterations on validation data, and reports held-out metrics against a baseline. It is a research experiment, not a trading signal or expected-return model. Preserve a separate final holdout and avoid repeatedly tuning against the same test windows.
 
-Use real, licensed historical data with a reviewed corporate-action policy. The command uses the SQLite paper ledger and applies independent risk and Shariah policy checks before a simulated order can be accepted. Equities require exact-instrument review evidence; cash-funded crypto spot is enabled by default without a mandatory per-token review; FX remains disabled and futures/derivatives remain blocked.
+## Data quality and US-equity readiness
 
-For US equities, `paper-simulate` requires `--readiness-evidence` in addition to a verified CSV manifest. This versioned bundle covers exact instrument identity, raw unadjusted USD share bars, exchange sessions, permitted internal data use and complete corporate-action history. The runner applies the supplied split/dividend events before same-date processing, restates earlier strategy bars into current share units, and settles dividend receivables on or after payment dates. A passing report is limited to internal research; it does not authenticate provider or reviewer claims. See [US-equity readiness](docs/US_EQUITY_DATA_READINESS.md) and [paper ledger accounting](docs/PAPER_LEDGER.md).
+Atlas validates timestamps, duplicate observations, OHLC ranges, volume semantics, dataset checksums, and supported corporate-action coverage. Provider manifests record source and retrieval metadata but do not grant commercial use or redistribution rights.
 
-Without a review file, equity proposals remain blocked by the missing-review rule. Crypto spot does not require a per-token review by default:
+For a US-listed common-stock dataset, run the readiness check before internal paper replay:
 
-```bash
+~~~bash
+atlas data check-us-equity-readiness \
+  --input datasets/aapl.csv \
+  --evidence datasets/aapl-readiness.json
+~~~
+
+The paper simulator requires a canonical CSV, its verified manifest sidecar, and a versioned readiness evidence bundle covering the exact instrument, raw unadjusted USD share bars, exchange sessions, permitted internal data use, and complete corporate-action history. The runner applies supplied stock splits and cash dividends in event order and restates earlier strategy bars into current share units.
+
+A passing readiness report is scoped to internal research. Provider and reviewer statements remain unauthenticated claims unless independently verified outside the software. See [US-equity data readiness](docs/US_EQUITY_DATA_READINESS.md), [dataset manifests](docs/DATASET_MANIFESTS.md), and [paper ledger accounting](docs/PAPER_LEDGER.md).
+
+## Cash-funded spot paper simulation
+
+Cash-funded crypto spot is available by default for the long-only paper runner. The Binance and optional CCXT adapters can fetch BTC, ETH, and other pairs when the selected venue lists them and provides native OHLCV support. Exact market availability and venue terms still require independent assessment; Atlas has no curated token-screening list.
+
+Example public spot data retrieval:
+
+~~~bash
+atlas data fetch-binance \
+  --symbol BTCUSDT \
+  --quote USDT \
+  --interval 1d \
+  --limit 100 \
+  --output datasets/raw/btcusdt.csv
+~~~
+
+The generic spot adapters use public market data only. They do not accept exchange credentials or call private account, order, margin, futures, or withdrawal methods.
+
+To run a historical paper simulation, use real, appropriately licensed data and the evidence required for that instrument:
+
+~~~bash
 atlas research paper-simulate \
   --input datasets/your-reviewed-instrument.csv \
   --account-id paper-demo-001 \
@@ -144,53 +152,46 @@ atlas research paper-simulate \
   --fast-window 20 \
   --slow-window 50 \
   --readiness-evidence datasets/your-instrument-readiness.json
-```
+~~~
 
-To provide current exact-instrument review evidence, pass a JSON file keyed by the canonical instrument identifier:
+For equity replay, the readiness evidence file is required. Crypto spot does not require a per-token review by default; set require_crypto_spot_review=True to require a current, exact-instrument review. Paper fills occur at the configured next-bar simulation point and include estimated fees and slippage. The runner handles one instrument per run; the multi-asset portfolio command is a separate historical benchmark.
 
-```json
-{
-  "YOUR-EXACT-INSTRUMENT-ID": {
-    "status": "approved",
-    "reviewer": "Qualified reviewer name",
-    "methodology": "Reviewed screening methodology and version",
-    "decision_reference": "Adviser decision reference",
-    "reviewed_at": "2026-12-01T00:00:00Z",
-    "expires_at": "2027-01-01T00:00:00Z",
-    "transaction_scope": "spot"
-  }
-}
-```
+## FX is not enabled for transactions
 
-The example values are placeholders, not approval evidence. Only genuine, current, qualified-adviser review records should be used. The command requires a new account ID for every replay; it writes the SQLite ledger under `.atlas/paper-ledger.sqlite3` and an immutable experiment result under `.atlas/runs`. Override those locations with `--ledger` and `--run-dir`. FX remains blocked by the default policy. Crypto spot is enabled under the cash-funded spot-only policy and independent risk checks. Exact-instrument review is optional by default and can be required with `require_crypto_spot_review=True`. Paper fills are simulated at the next bar close and include configured fees and slippage; they are not broker fills or a profitability claim.
+The current FX connector supplies reference rates only. It does not show that one currency was debited, another currency was credited, or that the acquired balance became final and available to use. Atlas therefore keeps FX transaction simulation disabled with allow_fx=False.
 
-The local development dashboard exposes saved simulation records at the Paper portfolio workspace. It is read-only and remains disabled outside local development mode.
+The current paper account is single-currency. A future FX paper module needs an explicit multi-currency ledger, exact matching debit and credit legs, settlement-finality evidence, duplicate-event protection, and independent review of the exact venue and contract before any activation. The proposed architecture is documented in [FX settlement and multi-currency ledger design](docs/MULTI_CURRENCY_SETTLEMENT_DESIGN.md). This document does not enable FX or add live connectivity.
 
-## Optional read-only data connectors
+## Optional data connectors and Parquet
 
-```bash
-atlas data fetch-binance --symbol BTCUSDT --quote USDT --interval 1d --limit 100 --output datasets/raw/btcusdt.csv
+Install optional dependencies as needed:
 
-# Optional: use CCXT for other supported spot exchanges.
-python -m pip install -e ".[crypto]"
-atlas data fetch-ccxt --exchange kraken --symbol BTC/USD --timeframe 1d --limit 100 --output datasets/raw/btcusd-kraken.csv
+~~~bash
+python -m pip install -e ".[crypto,data]"
+~~~
 
+CCXT example:
+
+~~~bash
+atlas data fetch-ccxt \
+  --exchange kraken \
+  --symbol BTC/USD \
+  --timeframe 1d \
+  --limit 100 \
+  --output datasets/raw/btcusd-kraken.csv
+~~~
+
+Alpha Vantage requires an API key:
+
+~~~bash
 export ALPHAVANTAGE_API_KEY="your-key"
 atlas data fetch-av-equity --symbol SPY --currency USD --output datasets/raw/spy.csv
 atlas data fetch-av-fx --base EUR --quote USD --output datasets/raw/eurusd.csv
-```
-
-Binance uses public spot klines only. CCXT is an optional MIT-licensed dependency for public spot OHLCV across supported exchanges; Atlas requires native OHLCV support and rejects derivative markets and emulated candles. The adapter accepts no credentials and does not call private account or order methods. Exchange-specific market availability, quotas, incomplete latest candles, data rights and commercial-use terms still require review. Alpha Vantage requires an API key. Its equity adapter uses raw/unadjusted daily data, unsuitable for total-return backtests without corporate-action adjustments. FX volume is marked unavailable, not fabricated.
-
-## Optional Parquet storage and DuckDB profiling
-
-Install the optional data tools:
-
-~~~bash
-python -m pip install -e ".[data]"
 ~~~
 
-Convert a validated canonical CSV dataset into a versioned Parquet snapshot:
+The equity adapter returns raw, unadjusted daily data. Verify provider quotas, entitlements, regional access, data terms, and corporate-action coverage before using a feed for a research conclusion.
+
+Convert a validated CSV snapshot into Parquet and profile it locally:
 
 ~~~bash
 atlas data export-parquet --input datasets/raw/spy.csv --output datasets/processed/spy.parquet
@@ -198,69 +199,37 @@ atlas data validate-parquet --input datasets/processed/spy.parquet
 atlas data profile-parquet --input datasets/processed/spy.parquet
 ~~~
 
-Atlas uses PyArrow to preserve OHLCV values as exact decimal columns and timestamps as UTC. The exporter stores the source CSV SHA-256 and, when present, the verified source-manifest checksum and its current review status in Parquet metadata. DuckDB profiles row counts and date coverage by instrument/venue/timeframe without first materialising the complete dataset in Python. Existing Parquet files are not overwritten unless you pass the --overwrite option.
+PyArrow preserves OHLCV values as exact decimal columns and timestamps as UTC. DuckDB profiles row counts and date coverage by instrument, venue, and timeframe. Existing files are not overwritten unless --overwrite is passed.
 
-A verified source manifest does not mean data rights are verified: provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The historical research commands `atlas research backtest`, `train-lightgbm` and `walk-forward-lightgbm` accept canonical CSV or Atlas Parquet input. `paper-simulate` accepts Parquet for non-equity spot research such as crypto; the US-equity paper path requires a canonical CSV because its exact checksum, rights approval and corporate-action evidence are bound to the CSV sidecar and readiness bundle. Each research run records the exact input-file SHA-256 and its format. Parquet files are schema/OHLCV validated, and embedded source-manifest details remain unauthenticated metadata claims rather than independently verified provenance. The SQLite paper ledger remains separate from Parquet analytics.
-
-Use the same workflow commands with a Parquet input:
-
-~~~bash
-python -m pip install -e ".[dev,research,data]"
-
-atlas research backtest --input datasets/processed/spy.parquet
-atlas research train-lightgbm --input datasets/processed/spy.parquet
-atlas research walk-forward-lightgbm --input datasets/processed/spy.parquet
-~~~
-
-The historical paper simulator also accepts Parquet. Without an exact-instrument review record, the default-deny Shariah gate blocks proposals:
-
-~~~bash
-atlas research paper-simulate \
-  --input datasets/processed/spy.parquet \
-  --account-id paper-parquet-demo
-~~~
-
-
+The historical research commands backtest, train-lightgbm, and walk-forward-lightgbm accept canonical CSV or Atlas Parquet. The US-equity paper path currently requires CSV because its checksum, rights review, and corporate-action evidence are bound to the CSV sidecar and readiness bundle.
 
 ## Atlas research dashboard
 
-The responsive research interface is under `apps/dashboard`. It uses Next.js App Router, React, TypeScript, Tailwind CSS, shadcn/ui-compatible local components, Lucide icons and TradingView Lightweight Charts.
+The responsive analyst dashboard is in apps/dashboard. It uses Next.js App Router, React, TypeScript, Tailwind CSS, repository-owned UI components, Lucide icons, and local-only API routes for development data.
 
-Run it locally:
+Requires Node.js 22.3 or newer:
 
-```bash
+~~~bash
 cd apps/dashboard
 npm install
 npm run dev
-```
+~~~
 
-This is an interface preview only. Its chart is labelled synthetic; no live feed, Python API, authentication, broker account or order execution is connected. The dashboard reports current CLI capabilities and governance boundaries without inventing live metrics. See [docs/DASHBOARD_ARCHITECTURE.md](docs/DASHBOARD_ARCHITECTURE.md).
+The dashboard is currently a local preview. It does not connect to live market feeds, a Python service, broker accounts, private exchange APIs, or order execution. Dataset and experiment APIs are disabled outside local development and have no production authentication or role-based access control. Do not expose them remotely.
 
-## Dataset provenance and corporate actions
+## Project structure
 
-Provider download commands also create a `.csv.manifest.json` sidecar with a SHA-256 checksum, retrieval metadata, non-secret request parameters, adjustment label and corporate-action coverage. Verify the snapshot before research:
+- src/atlas_quant/models.py — canonical market-data types.
+- src/atlas_quant/data/ — CSV/Parquet handling, validation, manifests, corporate actions, and public data adapters.
+- src/atlas_quant/compliance/policy.py — configured instrument and transaction eligibility rules.
+- src/atlas_quant/research/ — baseline strategies, portfolio research, and model evaluation.
+- src/atlas_quant/paper/ — paper contracts, local ledger, pre-trade checks, and historical strategy runner.
+- apps/dashboard/ — responsive research interface.
+- docs/ — architecture, research protocol, data contracts, paper-ledger rules, and release gates.
+- tests/ — unit and integration tests.
 
-```bash
-atlas data verify-manifest --input datasets/your-instrument.csv
-```
+## Current limitations
 
-For an existing local CSV, use `atlas data create-manifest`; omit `--retrieved-at` when the time is unknown rather than inventing one. Manifests default data rights to `unverified` and do not authenticate the provider or grant redistribution rights. Research output warns when a manifest is missing and stops if an existing manifest checksum no longer matches. The Alpha Vantage equity adapter currently fetches raw, unadjusted OHLCV; it does not include split/dividend adjustments. See docs/DATASET_MANIFESTS.md before drawing conclusions from real historical data.
+Atlas is a local research and paper-simulation foundation, not a production financial service. Before any external or multi-user deployment, the project still needs licensed and correctly adjusted operational data, independently verified provider and instrument evidence, supervised forward observation, secure authentication and authorization, durable shared storage, backup and recovery, and access-controlled audit infrastructure.
 
-## Structure
-
-- src/atlas_quant/models.py — canonical market data types
-- src/atlas_quant/data/ — CSV/Parquet storage, DuckDB profiling, Binance/Alpha Vantage/CCXT adapters, validation, inventory and provenance
-- src/atlas_quant/compliance/ — default-deny Shariah policy prototype
-- src/atlas_quant/research/ — baseline strategies and leakage-aware backtester
-- docs/ — architecture, data contract, research protocol, dependency inventory and draft Shariah charter
-- examples/ — illustrative-only sample dataset
-- scripts/ — synthetic demo data generator
-- tests/ — unit tests
-- .github/workflows/ci.yml — CI
-
-Never commit credentials or private datasets. Do not treat model output as a fatwa. The Shariah charter remains an engineering draft pending qualified adviser review.
-
-
-## Research run records
-
-Completed CLI backtests and model evaluations are saved as local run artefacts. See [Experiment run records](docs/EXPERIMENT_RUNS.md) for the schema, provenance fields and local dashboard boundary.
+Never commit credentials or private datasets. Never treat historical performance, model output, or a software policy pass as proof of future results.
