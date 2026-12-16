@@ -34,6 +34,7 @@ The strategy receives only `bars[:index + 1]`. It cannot read future bars, the l
 - Buy fills include upward slippage; sell fills include downward slippage. Fees are charged in the quote currency.
 - No signal from the final bar is submitted because no later bar exists for its fill.
 - Every order passes through the combined Shariah/risk gate and is recorded in the SQLite ledger before acceptance or rejection.
+- US-equity CLI replay now requires a verified CSV manifest plus a passing versioned readiness bundle for instrument identity, trading-calendar coverage, data rights and complete corporate-action history. The replay applies split/dividend events on their ex-dates, restates pre-split strategy history into current share units, cancels an unfilled next-bar order when a split changes share units, and settles dividends on/after payment dates. It requires raw unadjusted traded-share bars. Direct low-level Python calls can still omit the optional snapshot and therefore do not receive this CLI readiness protection.
 - Missing, unknown, conditional, disputed, expired or mismatched review evidence blocks any instrument for which a review is required, and any invalid review that is supplied. FX remains disabled. Cash-funded crypto spot is enabled by default without a per-token review; set `require_crypto_spot_review=True` to require one. Futures and other derivatives remain blocked.
 - The runner creates a new account. Reusing an existing account is rejected to avoid mixing a new experiment with prior portfolio state.
 - A fresh, single-currency local account is used; multi-currency portfolios and FX conversions are not part of this single-instrument runner.
@@ -84,6 +85,10 @@ A historical result does not automatically become a paper strategy. The separate
 - A locked final holdout.
 - A verified dataset manifest and reviewed data rights.
 - Corporate-action coverage reviewed for the dataset.
+- A passing instrument-specific dataset-readiness evaluation. For US equities,
+  the caller should use the verified manifest and readiness evidence bundle;
+  the promotion evidence boolean records that evaluated result and does not
+  authenticate the underlying provider or reviewer claims.
 - Fee and slippage stress tests.
 - A benchmark comparison.
 - A reproducible run.

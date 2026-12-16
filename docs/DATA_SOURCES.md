@@ -26,7 +26,9 @@ Data availability does not imply permission to trade or Shariah compliance.
 - Adapter: src/atlas_quant/data/alpha_vantage.py
 - Requires ALPHAVANTAGE_API_KEY from the environment.
 - TIME_SERIES_DAILY returns raw/unadjusted daily OHLCV in this adapter.
-- FX_DAILY returns rates; volume is marked not_available.
+- FX_DAILY returns reference rates; volume is marked not_available. It does not expose bank-account currency balances, settlement, delivery, ownership or constructive possession.
+- Atlas keeps FX trading disabled (`allow_fx=False`). A price feed is not a deliverable currency exchange and cannot itself satisfy the sarf checks. Even if FX is separately enabled, every proposal needs an exact spot sarf review, same-session settlement and verified possession; leverage, borrowing, swaps, CFDs, forwards and futures remain excluded.
+- A future FX module would need a multi-currency ledger that records an actual debit of the sold currency and credit of the purchased currency, with evidence that the acquired balance is final and available to use. The current `same_session_settlement` and `fx_sarf_review_confirmed` fields are caller-supplied booleans, not authenticated bank or broker evidence. They are not enough to operate an FX bot. The current single-currency paper account does not implement that workflow.
 - Verify quotas, entitlements, regional access, terms and commercial-use rights.
 - Reference: https://www.alphavantage.co/documentation/
 

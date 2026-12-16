@@ -57,6 +57,66 @@ def test_perpetual_is_blocked():
     item = proposal(transaction_kind=TransactionKind.PERPETUAL)
     assert evaluate_trade(item, None, now=NOW).code == "prohibited_transaction_structure"
 
+def test_fx_remains_disabled_even_when_sarf_evidence_is_supplied():
+    item = TradeProposal(
+        "EUR/USD",
+        AssetClass.FX,
+        Side.BUY,
+        TransactionKind.SPOT,
+        True,
+        possession_confirmed=True,
+        same_session_settlement=True,
+        fx_sarf_review_confirmed=True,
+    )
+    fx_review = replace(review(), instrument_id="EUR/USD")
+    assert ShariahPolicy().allow_fx is False
+    assert evaluate_trade(item, fx_review, now=NOW).code == "asset_class_disabled"
+
+
+def test_fx_requires_explicit_sarf_review_flag_after_separate_enablement():
+    item = TradeProposal(
+        "EUR/USD",
+        AssetClass.FX,
+        Side.BUY,
+        TransactionKind.SPOT,
+        True,
+        possession_confirmed=True,
+        same_session_settlement=True,
+    )
+    fx_review = replace(review(), instrument_id="EUR/USD")
+    decision = evaluate_trade(
+        item, fx_review, ShariahPolicy(allow_fx=True), now=NOW
+    )
+    assert decision.code == "fx_sarf_conditions_unverified"
+
+
+def test_fx_requires_same_session_settlement_and_constructive_possession():
+    fx_review = replace(review(), instrument_id="EUR/USD")
+    policy = ShariahPolicy(allow_fx=True)
+
+    no_settlement = TradeProposal(
+        "EUR/USD",
+        AssetClass.FX,
+        Side.BUY,
+        TransactionKind.SPOT,
+        True,
+        possession_confirmed=True,
+        fx_sarf_review_confirmed=True,
+    )
+    no_possession = replace(
+        no_settlement,
+        same_session_settlement=True,
+        possession_confirmed=False,
+    )
+
+    assert evaluate_trade(
+        no_settlement, fx_review, policy, now=NOW
+    ).code == "fx_settlement_not_verified"
+    assert evaluate_trade(
+        no_possession, fx_review, policy, now=NOW
+    ).code == "fx_settlement_not_verified"
+
+
 def test_leverage_is_blocked():
     item = proposal(leverage=True)
     assert evaluate_trade(item, review(), now=NOW).code == "financing_not_permitted"

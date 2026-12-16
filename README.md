@@ -132,7 +132,7 @@ Do not repeatedly tune parameters against the same walk-forward periods and then
 
 Use real, licensed historical data with a reviewed corporate-action policy. The command uses the SQLite paper ledger and applies independent risk and Shariah policy checks before a simulated order can be accepted. Equities require exact-instrument review evidence; cash-funded crypto spot is enabled by default without a mandatory per-token review; FX remains disabled and futures/derivatives remain blocked.
 
-For US equities, raw unadjusted data requires stock-split and cash-dividend events to be applied through the ledger before same-date fills or marks. The ledger exposes those accounting methods, but the historical strategy runner does not yet load corporate-action snapshots automatically. See [paper ledger accounting](docs/PAPER_LEDGER.md).
+For US equities, `paper-simulate` requires `--readiness-evidence` in addition to a verified CSV manifest. This versioned bundle covers exact instrument identity, raw unadjusted USD share bars, exchange sessions, permitted internal data use and complete corporate-action history. The runner applies the supplied split/dividend events before same-date processing, restates earlier strategy bars into current share units, and settles dividend receivables on or after payment dates. A passing report is limited to internal research; it does not authenticate provider or reviewer claims. See [US-equity readiness](docs/US_EQUITY_DATA_READINESS.md) and [paper ledger accounting](docs/PAPER_LEDGER.md).
 
 Without a review file, equity proposals remain blocked by the missing-review rule. Crypto spot does not require a per-token review by default:
 
@@ -142,7 +142,8 @@ atlas research paper-simulate \
   --account-id paper-demo-001 \
   --strategy moving-average \
   --fast-window 20 \
-  --slow-window 50
+  --slow-window 50 \
+  --readiness-evidence datasets/your-instrument-readiness.json
 ```
 
 To provide current exact-instrument review evidence, pass a JSON file keyed by the canonical instrument identifier:
@@ -199,7 +200,7 @@ atlas data profile-parquet --input datasets/processed/spy.parquet
 
 Atlas uses PyArrow to preserve OHLCV values as exact decimal columns and timestamps as UTC. The exporter stores the source CSV SHA-256 and, when present, the verified source-manifest checksum and its current review status in Parquet metadata. DuckDB profiles row counts and date coverage by instrument/venue/timeframe without first materialising the complete dataset in Python. Existing Parquet files are not overwritten unless you pass the --overwrite option.
 
-A verified source manifest does not mean data rights are verified: the current provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The research commands `atlas research backtest`, `train-lightgbm`, `walk-forward-lightgbm` and `paper-simulate` now accept either canonical CSV or Atlas Parquet input. Each run records the exact input-file SHA-256 and its format. CSV sidecars are checksum-verified before use. Parquet files are schema/OHLCV validated, and embedded source-manifest details remain explicitly labelled as unauthenticated metadata claims rather than independently verified provenance. The SQLite paper ledger remains separate from Parquet analytics.
+A verified source manifest does not mean data rights are verified: provider manifests default rights to unverified. Parquet checksums do not authenticate a provider, validate corporate actions or establish Shariah permissibility. The historical research commands `atlas research backtest`, `train-lightgbm` and `walk-forward-lightgbm` accept canonical CSV or Atlas Parquet input. `paper-simulate` accepts Parquet for non-equity spot research such as crypto; the US-equity paper path requires a canonical CSV because its exact checksum, rights approval and corporate-action evidence are bound to the CSV sidecar and readiness bundle. Each research run records the exact input-file SHA-256 and its format. Parquet files are schema/OHLCV validated, and embedded source-manifest details remain unauthenticated metadata claims rather than independently verified provenance. The SQLite paper ledger remains separate from Parquet analytics.
 
 Use the same workflow commands with a Parquet input:
 
