@@ -12,16 +12,17 @@ from atlas_quant.data.research_input import load_research_input
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 
 
-def _bars() -> list[MarketBar]:
+def _bars(*, asset_class: AssetClass = AssetClass.EQUITY) -> list[MarketBar]:
     prices = (100, 102, 101, 105, 103, 108, 110, 109)
     start = datetime(2025, 1, 1, tzinfo=UTC)
+    is_equity = asset_class is AssetClass.EQUITY
     result: list[MarketBar] = []
     for index, price in enumerate(prices):
         close = Decimal(price)
         result.append(MarketBar(
-            instrument_id="PARQUET-RESEARCH-TEST",
-            asset_class=AssetClass.EQUITY,
-            venue="TEST_EXCHANGE",
+            instrument_id="PARQUET-RESEARCH-TEST" if is_equity else "BTC/USD",
+            asset_class=asset_class,
+            venue="TEST_EXCHANGE" if is_equity else "TEST_SPOT",
             timestamp=start + timedelta(days=index),
             timeframe="1d",
             open=close,
@@ -29,7 +30,7 @@ def _bars() -> list[MarketBar]:
             low=close - Decimal("1"),
             close=close,
             volume=Decimal("1000"),
-            volume_unit="shares",
+            volume_unit="shares" if is_equity else "BTC",
             currency="USD",
             volume_type=VolumeType.TRADED,
             source="test_fixture_only",
@@ -143,23 +144,45 @@ def test_research_backtest_accepts_parquet_and_matches_csv_metrics(
     )
 
 
-def test_paper_simulation_accepts_parquet_and_keeps_missing_review_default_deny(
+def test_us_equity_paper_simulation_blocks_parquet_without_readiness_binding(
     tmp_path,
     monkeypatch,
     capsys,
 ):
-    bars = _bars()
     parquet_path = tmp_path / "bars.parquet"
-    write_bars_parquet(parquet_path, bars)
-    ledger_path = tmp_path / "paper.sqlite3"
-    run_dir = tmp_path / "paper-runs"
+    write_bars_parquet(parquet_path, _bars())
 
     monkeypatch.setattr(
         "sys.argv",
         [
             "atlas", "research", "paper-simulate",
             "--input", str(parquet_path),
-            "--account-id", "parquet-paper-test",
+            "--account-id", "equity-parquet-paper-test",
+        ],
+    )
+
+    assert main() == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["paper_simulation_started"] is False
+    assert result["blocking_reasons"][0]["code"] == "us_equity_csv_required"
+
+
+def test_paper_simulation_accepts_parquet_for_cash_funded_crypto_spot_without_review(
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    parquet_path = tmp_path / "btc.parquet"
+    write_bars_parquet(parquet_path, _bars(asset_class=AssetClass.CRYPTO))
+    ledger_path = tmp_path / "crypto-paper.sqlite3"
+    run_dir = tmp_path / "crypto-paper-runs"
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "atlas", "research", "paper-simulate",
+            "--input", str(parquet_path),
+            "--account-id", "parquet-crypto-paper-test",
             "--strategy", "buy-and-hold",
             "--ledger", str(ledger_path),
             "--run-dir", str(run_dir),
@@ -170,13 +193,14 @@ def test_paper_simulation_accepts_parquet_and_keeps_missing_review_default_deny(
     result = json.loads(capsys.readouterr().out)
     assert result["paper_only"] is True
     assert result["audit_chain_verified"] is True
-    assert result["portfolio"]["rejected_order_count"] > 0
-    assert result["portfolio"]["accepted_order_count"] == 0
+    assert result["portfolio"]["filled_order_count"] > 0
+    assert result["portfolio"]["accepted_order_count"] > 0
 
     run_files = list(run_dir.glob("*.json"))
     assert len(run_files) == 1
     record = json.loads(run_files[0].read_text(encoding="utf-8"))
     assert record["dataset"]["format"] == "parquet"
+    assert record["result"]["data"]["asset_class"] == "crypto"
     assert record["result"]["data_provenance"]["status"] == "missing"
 
 
