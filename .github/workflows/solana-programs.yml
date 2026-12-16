@@ -35,17 +35,18 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - name: Install Anchor CLI
         run: |
-          # AVM installs the pinned Anchor CLI binary instead of compiling the full CLI from source.
+          mkdir -p "$HOME/.cargo/bin"
+          curl --fail --silent --show-error --location \
+            "https://github.com/otter-sec/anchor/releases/download/v1.2.2/anchor-1.2.2-x86_64-unknown-linux-gnu" \
+            --output "$HOME/.cargo/bin/anchor"
+          echo "e2c35a973bcfe476f3a89b120e99820f917229faf33d3e71f6625bd94199e741  $HOME/.cargo/bin/anchor" \
+            | sha256sum --check
+          chmod +x "$HOME/.cargo/bin/anchor"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          cargo install --git https://github.com/otter-sec/anchor --tag v1.2.2 avm --locked --force
-          avm install 1.2.2
-          avm use 1.2.2
       - name: Verify toolchain
         run: |
           rustc --version
           solana --version
-          avm --version
           anchor --version
       - name: Build and test Solana program
         working-directory: onchain
