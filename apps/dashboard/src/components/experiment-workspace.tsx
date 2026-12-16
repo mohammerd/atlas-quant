@@ -748,7 +748,7 @@ export function ExperimentWorkspace({
     return () => controller.abort();
   }, [localMode, fetchRuns]);
 
-  const runs = response.status === "available" ? response.runs : [];
+  const runs = useMemo(() => (response.status === "available" ? response.runs : []), [response]);
   const filteredRuns = useMemo(() => {
     const term = query.trim().toLowerCase();
     return runs.filter((run) => {

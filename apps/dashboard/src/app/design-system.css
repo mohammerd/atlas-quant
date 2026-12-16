@@ -886,3 +886,151 @@ body {
 .dark .ui-button-ghost:hover:not(:disabled) {
   color: var(--ink);
 }
+
+
+/* Complete dark surfaces for dataset detail, experiment analysis and governance views. */
+.dark .experiment-history-panel,
+.dark .experiment-analytics,
+.dark .experiment-metric-table-wrap,
+.dark .experiment-metric-tile,
+.dark .dataset-detail-grid > div {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.dark .experiment-history-panel,
+.dark .experiment-selected-run,
+.dark .experiment-analytics {
+  color: var(--ink-soft);
+}
+
+.dark .experiment-summary-grid > div,
+.dark .experiment-metric-tile {
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.dark .experiment-table tbody tr:hover,
+.dark .experiment-table tbody tr.selected,
+.dark .data-table tbody tr:hover,
+.dark .inventory-table tbody tr:hover {
+  background: var(--surface-raised);
+}
+
+.dark .experiment-chart-error,
+.dark .experiment-chart-empty,
+.dark .experiment-empty code,
+.dark .experiment-integrity code,
+.dark .dataset-detail-grid code,
+.dark .inventory-command {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .experiment-chart-attribution,
+.dark .experiment-chart-attribution a,
+.dark .experiment-run-id,
+.dark .inventory-path,
+.dark .inventory-secondary {
+  color: var(--faint);
+}
+
+.dark .experiment-chart-attribution a,
+.dark .experiment-run-link,
+.dark .inventory-dataset-link {
+  color: var(--accent);
+}
+
+.dark .experiment-detail-heading h3,
+.dark .experiment-detail-section h4,
+.dark .experiment-methods-heading h2,
+.dark .experiment-metric-tile strong,
+.dark .experiment-record-grid strong,
+.dark .experiment-config-grid dd,
+.dark .dataset-info-row strong,
+.dark .dataset-detail-heading h3,
+.dark .dataset-detail-grid strong {
+  color: var(--ink);
+}
+
+.dark .experiment-detail-heading p,
+.dark .experiment-detail-section p,
+.dark .experiment-integrity > div,
+.dark .experiment-config-grid dt,
+.dark .experiment-record-grid span,
+.dark .experiment-metric-tile span,
+.dark .experiment-methods-heading p,
+.dark .dataset-detail-heading p,
+.dark .dataset-detail-grid span,
+.dark .dataset-info-row p,
+.dark .dataset-refresh-copy {
+  color: var(--muted);
+}
+
+.dark .dataset-rights-note,
+.dark .inventory-error,
+.dark .inventory-truncated,
+.dark .experiment-list-warning,
+.dark .experiment-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .dataset-valid-note {
+  border-color: #285b53;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.dark .dataset-issue {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.dark .dataset-issue strong {
+  color: var(--danger);
+}
+
+.dark .policy-detail,
+.dark .governance-description,
+.dark .release-gate-heading p,
+.dark .release-gate-list li,
+.dark .market-coverage-copy p,
+.dark .operating-rule-row p {
+  color: var(--muted);
+}
+
+.dark .policy-name,
+.dark .governance-label,
+.dark .release-gate-heading strong,
+.dark .market-coverage-heading strong,
+.dark .operating-rule-row strong {
+  color: var(--ink);
+}
+
+.dark .policy-row,
+.dark .governance-item,
+.dark .release-gate-heading,
+.dark .market-coverage-row {
+  border-color: var(--line);
+}
+
+.dark .market-coverage-mark,
+.dark .operating-rule-icon {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .callout {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .page-footer,
+.dark .page-footer strong {
+  color: var(--muted);
+}

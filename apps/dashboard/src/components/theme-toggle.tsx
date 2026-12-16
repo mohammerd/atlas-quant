@@ -3,9 +3,13 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 type ThemeChoice = "light" | "dark" | "system";
+
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 const themeOptions: Array<{
   value: ThemeChoice;
@@ -20,11 +24,7 @@ const themeOptions: Array<{
 
 export function ThemeToggle() {
   const { setTheme, theme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
 
   const currentTheme = mounted ? (theme ?? "system") : "system";
   const CurrentIcon = currentTheme === "dark" ? Moon : currentTheme === "light" ? Sun : Monitor;
