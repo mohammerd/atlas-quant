@@ -203,6 +203,17 @@ PyArrow preserves OHLCV values as exact decimal columns and timestamps as UTC. D
 
 The historical research commands backtest, train-lightgbm, and walk-forward-lightgbm accept canonical CSV or Atlas Parquet. The US-equity paper path currently requires CSV because its checksum, rights review, and corporate-action evidence are bound to the CSV sidecar and readiness bundle.
 
+## Base research proof commitments
+
+Atlas includes an experimental commitment format and a minimal Solidity registry for a future Base Sepolia proof-anchor workflow. The Python CLI creates and verifies a local, salted commitment bundle; it does not submit a blockchain transaction. The contract stores only a 32-byte digest, submitter address and timestamp. The payload and salt remain private and must be backed up securely.
+
+~~~bash
+atlas proof create --input research-record.json --output .atlas/proofs/research-proof.json
+atlas proof verify --input .atlas/proofs/research-proof.json
+~~~
+
+See [Base proof anchoring](docs/BASE_PROOF_ANCHORING.md) for the contract, threat model and testnet boundary. This prototype does not connect a wallet, move funds, or authorize live trading.
+
 ## Atlas research dashboard
 
 The responsive analyst dashboard is in apps/dashboard. It uses Next.js App Router, React, TypeScript, Tailwind CSS, repository-owned UI components, Lucide icons, and local-only API routes for development data.

@@ -13,6 +13,10 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 
+from atlas_quant.base.commitments import (
+    build_research_commitment,
+    verify_research_commitment,
+)
 from atlas_quant.data.alpha_vantage import (
     BASE_URL as ALPHA_VANTAGE_BASE_URL,
     fetch_alpha_vantage_equity_daily,
@@ -70,6 +74,21 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atlas", description="Project Atlas research CLI")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="Run local research-only compliance demo")
+
+    proof = sub.add_parser(
+        "proof",
+        help="Create and verify private proof bundles for future on-chain anchoring",
+    )
+    proof_commands = proof.add_subparsers(dest="proof_command", required=True)
+    proof_create = proof_commands.add_parser(
+        "create", help="Create a salted commitment from a local JSON research record"
+    )
+    proof_create.add_argument("--input", required=True, help="JSON object to commit to")
+    proof_create.add_argument("--output", required=True, help="Private proof bundle output path")
+    proof_verify = proof_commands.add_parser(
+        "verify", help="Verify a local proof bundle against its payload and salt"
+    )
+    proof_verify.add_argument("--input", required=True, help="Private proof bundle JSON")
 
     data = sub.add_parser("data", help="Market-data utilities")
     commands = data.add_subparsers(dest="data_command", required=True)
@@ -302,6 +321,53 @@ def _build_parser() -> argparse.ArgumentParser:
     portfolio.add_argument("--run-dir", default=".atlas/runs")
 
     return parser
+
+
+
+def _run_create_research_proof(args: argparse.Namespace) -> int:
+    """Create a local salted commitment bundle without contacting a blockchain."""
+    source = Path(args.input)
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("--input must contain a JSON object")
+
+    bundle = build_research_commitment(payload)
+    destination = Path(args.output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False))
+        handle.write("\n")
+
+    print(json.dumps({
+        "output": destination.as_posix(),
+        "commitment": bundle["commitment"],
+        "hash_algorithm": bundle["hash_algorithm"],
+        "proof_bundle_is_private": True,
+        "on_chain_anchor_created": False,
+        "notice": (
+            "The proof bundle contains the original payload and its private salt. "
+            "Store it securely; this command does not submit a transaction to Base."
+        ),
+    }, indent=2, allow_nan=False))
+    return 0
+
+
+def _run_verify_research_proof(args: argparse.Namespace) -> int:
+    """Verify a local research commitment bundle."""
+    source = Path(args.input)
+    bundle = json.loads(source.read_text(encoding="utf-8"))
+    valid = verify_research_commitment(bundle)
+    print(json.dumps({
+        "input": source.name,
+        "valid": valid,
+        "commitment": bundle.get("commitment") if isinstance(bundle, dict) else None,
+        "notice": (
+            "The payload and salt reproduce the stored commitment."
+            if valid
+            else "The payload or salt does not match the stored commitment."
+        ),
+    }, indent=2, allow_nan=False))
+    return 0 if valid else 1
 
 
 def _json_safe(value: object) -> object:
@@ -1253,6 +1319,10 @@ def main() -> int:
         print(run_demo())
         return 0
     try:
+        if args.command == "proof":
+            if args.proof_command == "create":
+                return _run_create_research_proof(args)
+            return _run_verify_research_proof(args)
         if args.command == "research":
             if args.research_command == "backtest":
                 return _run_research_backtest(args)
