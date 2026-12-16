@@ -13,7 +13,7 @@ The V1 paper ledger is a local SQLite component. It applies simulated fills, mai
 - Realised P&L on a sell is net sale proceeds less the portion of stored aggregate cost basis allocated to the units sold.
 - Partial fills update the weighted average execution price; the order cannot be overfilled.
 - A fill ID is idempotent. Replaying an identical fill returns without changing balances; reusing the ID with different content is an integrity error.
-- Cash reserved for other orders is excluded from available cash when processing buys. V1 does not yet reserve cash automatically when an order is accepted.
+- Cash reserved for other orders is excluded from available cash when processing buys. Multi-market runner buy orders reserve estimated quote cash after an allowed pre-trade decision is persisted.
 - Position marks update valuation only; they do not create fills or change cash.
 
 
