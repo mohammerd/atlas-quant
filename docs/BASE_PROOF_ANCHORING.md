@@ -1,5 +1,7 @@
 # Base research proof anchoring
 
+**Status:** Local proof-bundle and registry prototype merged to main; no wallet/RPC adapter or Base Sepolia deployment has been performed.
+
 ## Purpose
 
 Atlas can prepare a privacy-preserving commitment to a research record and, in a later step, anchor that opaque digest on Base. The first implementation is deliberately split into two independently testable parts:
