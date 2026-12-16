@@ -7,6 +7,7 @@ interface Vm {
     function warp(uint256 timestamp) external;
     function prank(address caller) external;
     function expectRevert(bytes4 revertData) external;
+    function expectRevert(bytes calldata revertData) external;
 }
 
 contract AtlasResearchCommitmentsTest {
@@ -41,7 +42,10 @@ contract AtlasResearchCommitmentsTest {
         bytes32 digest = keccak256("duplicate");
         registry.anchor(digest);
 
-        vm.expectRevert(AtlasResearchCommitments.CommitmentAlreadyAnchored.selector);
+        vm.expectRevert(abi.encodeWithSelector(
+            AtlasResearchCommitments.CommitmentAlreadyAnchored.selector,
+            digest
+        ));
         registry.anchor(digest);
     }
 
