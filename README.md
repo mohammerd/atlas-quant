@@ -74,7 +74,7 @@ atlas research portfolio-backtest \
   --periods-per-year 252
 ~~~
 
-Weights must cover every instrument and sum to 1.0 or less; any remainder stays in cash. The command uses exact shared UTC timestamps and does not forward-fill missing prices. It does not optimise weights, convert currencies, create orders, or perform multi-asset paper execution. See [portfolio research](docs/PORTFOLIO_RESEARCH.md).
+Weights must cover every instrument and sum to 1.0 or less; any remainder stays in cash. The command uses exact shared UTC timestamps and does not forward-fill missing prices. It does not optimise weights, convert currencies, or create orders. A separate multi-market paper API is documented in [multi-market paper portfolio](docs/MULTI_MARKET_PAPER_PORTFOLIO.md). See [portfolio research](docs/PORTFOLIO_RESEARCH.md).
 
 ### Predictive research
 
@@ -154,13 +154,13 @@ atlas research paper-simulate \
   --readiness-evidence datasets/your-instrument-readiness.json
 ~~~
 
-For equity replay, the readiness evidence file is required. Crypto spot does not require a per-token review by default; set require_crypto_spot_review=True to require a current, exact-instrument review. Paper fills occur at the configured next-bar simulation point and include estimated fees and slippage. The runner handles one instrument per run; the multi-asset portfolio command is a separate historical benchmark.
+For equity replay, the readiness evidence file is required. Crypto spot does not require a per-token review by default; set require_crypto_spot_review=True to require a current, exact-instrument review. Paper fills occur at the configured next-bar simulation point and include estimated fees and slippage. The existing CLI runner handles one instrument per run. The Python API `run_multi_market_paper` supports multiple instrument series in one shared account; it is a separate deterministic historical replay, not a live or intraday execution engine.
 
 ## FX is not enabled for transactions
 
 The current FX connector supplies reference rates only. It does not show that one currency was debited, another currency was credited, or that the acquired balance became final and available to use. Atlas therefore keeps FX transaction simulation disabled with allow_fx=False.
 
-The current paper account is single-currency. Initial immutable FX proposal and settlement-evidence contracts are available in `atlas_quant.paper.settlement`, but they only validate structure; they do not authenticate evidence or write to the ledger. A future FX paper module needs an explicit multi-currency ledger, exact matching debit and credit legs, settlement-finality evidence, duplicate-event protection, and independent review of the exact venue and contract before any activation. The proposed architecture is documented in [FX settlement and multi-currency ledger design](docs/MULTI_CURRENCY_SETTLEMENT_DESIGN.md). This document does not enable FX or add live connectivity.
+The paper ledger stores separate cash balances by quote currency, and a new multi-market paper API can replay multiple instruments and strategies in one account. Non-base currency values require explicit caller-supplied valuation rates. This is portfolio valuation, not currency exchange: Atlas does not implement a two-leg FX settlement journal, pending transfer balances, or authenticated settlement posting. The immutable FX proposal and settlement-evidence contracts in `atlas_quant.paper.settlement` validate structure only; they do not authenticate evidence or post balances. FX remains disabled. See [multi-market paper portfolio](docs/MULTI_MARKET_PAPER_PORTFOLIO.md) and [FX settlement design](docs/MULTI_CURRENCY_SETTLEMENT_DESIGN.md).
 
 ## Optional data connectors and Parquet
 
@@ -223,7 +223,7 @@ The dashboard is currently a local preview. It does not connect to live market f
 - src/atlas_quant/data/ — CSV/Parquet handling, validation, manifests, corporate actions, and public data adapters.
 - src/atlas_quant/compliance/policy.py — configured instrument and transaction eligibility rules.
 - src/atlas_quant/research/ — baseline strategies, portfolio research, and model evaluation.
-- src/atlas_quant/paper/ — paper contracts, local ledger, pre-trade checks, and historical strategy runner.
+- src/atlas_quant/paper/ — paper contracts, local ledger, order-level cash reservations, pre-trade checks, and single-/multi-market historical paper runners.
 - apps/dashboard/ — responsive research interface.
 - docs/ — architecture, research protocol, data contracts, paper-ledger rules, and release gates.
 - tests/ — unit and integration tests.

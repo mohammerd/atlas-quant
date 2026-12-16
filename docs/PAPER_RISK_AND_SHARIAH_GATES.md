@@ -19,6 +19,7 @@ The first V1 defaults are deliberately conservative and configurable:
 |---|---:|
 | Maximum order notional | 1,000 base-currency units |
 | Maximum single-instrument allocation | 20% of portfolio equity |
+| Maximum asset-class allocation | 100% of portfolio equity |
 | Maximum gross exposure | 100% of portfolio equity |
 | Maximum daily loss | 2% of session-start equity |
 | Maximum drawdown | 10% from supplied peak equity |

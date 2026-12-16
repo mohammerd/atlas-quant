@@ -1,6 +1,6 @@
 # FX settlement and multi-currency ledger design
 
-**Status:** Phase A contracts implemented; multi-currency ledger not implemented  
+**Status:** Multi-currency portfolio accounting implemented; FX settlement and posting not implemented  
 **Current runtime state:** FX transaction simulation remains disabled (allow_fx=False).
 
 ## 1. Purpose
@@ -14,7 +14,7 @@ This document does not enable FX, connect to a broker or bank, approve a venue, 
 The current implementation has four material limitations:
 
 1. The Alpha Vantage FX adapter returns reference rates. It does not show that the sold currency was debited or the purchased currency was credited.
-2. The main paper ledger is single-currency and cannot maintain independently reconciled balances for two currencies.
+2. The paper ledger can maintain separate cash balances by quote currency, but it does not settle a genuine exchange or maintain pending incoming/outgoing transfer balances.
 3. The existing FX review and settlement inputs are caller-supplied booleans. They are not authenticated settlement records.
 4. There is no production evidence source proving that the purchased currency is final, credited, and available to use.
 
@@ -75,13 +75,7 @@ A mechanically consistent result is not an independently authenticated settlemen
 
 ### Multi-currency balance
 
-The main ledger continues to maintain its existing single-base-currency account. A later implementation must separately track, for each account/currency pair:
-
-- Settled and available balance.
-- Reserved amount.
-- Pending incoming amount.
-- Pending outgoing amount.
-- Currency precision and ledger version.
+The ledger now maintains settled and reserved cash separately for each account/currency pair. Available cash is derived as settled less reserved. The multi-market paper runner preserves each quote currency and requires explicit valuation rates for non-base currency balances and positions. It does not yet track pending incoming/outgoing settlement amounts, currency precision registries, or a posted two-currency exchange.
 
 The ledger must not convert every balance into one base currency and treat the conversion as if the second currency were actually received. Any base-currency valuation is a reporting view only.
 
@@ -135,9 +129,9 @@ Passing software tests alone is not enough to activate FX. Keep `allow_fx=False`
 ## 8. Suggested implementation sequence
 
 - **Phase A — contracts (implemented):** add typed currency amounts, exchange proposals, evidence states, and structural validation fixtures.
-- **Phase B — ledger (not started):** add per-currency balances and atomic, append-only exchange events.
-- **Phase C — validator:** add verified evidence-source integration, finality and availability checks, and idempotency at the ledger boundary.
-- **Phase D — replay:** test deterministic paper-only scenarios without adding private API access.
+- **Phase B — portfolio accounting (implemented):** use per-currency cash balances in one multi-market account, reserve buy funds, and include multiple instrument series in shared portfolio snapshots and risk evaluation.
+- **Phase C — settlement lifecycle (not implemented):** add pending incoming/outgoing buckets, a verified evidence source, finality and availability checks, and atomic two-leg journal posting.
+- **Phase D — replay (partial):** deterministic multi-market historical paper replay and local audit verification are implemented; settlement-specific replay and reversals remain future work.
 - **Phase E — review:** independently inspect the exact contract and evidence source before considering a separate activation proposal.
 
 Do not implement FX routing or turn on `allow_fx` as part of the domain-model milestone.

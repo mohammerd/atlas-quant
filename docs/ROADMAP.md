@@ -21,7 +21,8 @@ The following work is already merged on `main`:
 
 - Canonical market-data adapters, validation, CSV provenance manifests, Parquet storage, DuckDB profiling and CSV/Parquet inputs for research and paper-simulation commands.
 - Baseline backtests, leakage-aware LightGBM research, purged walk-forward evaluation and fixed-weight multi-asset portfolio backtesting.
-- A deterministic single-instrument paper strategy replay, SQLite ledger, independent pre-trade Shariah/risk gates and per-account hash-chained audit events.
+- A deterministic single-instrument paper strategy replay and a multi-market Python runner sharing one paper account across instrument series, quote currencies, strategies, risk limits and policy gates.
+- SQLite buy-order cash reservations that reduce available funds, are consumed transactionally with fills, are released on cancellation/completion and are included in the account audit chain.
 - Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
 - A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
 - US equities V1 selected as daily USD common stocks primarily listed on Nasdaq and NYSE; no data provider is approved yet.
@@ -31,11 +32,11 @@ The following work is already merged on `main`:
 
 Known V1 boundaries that must remain explicit:
 
-- The multi-asset portfolio command is a historical research benchmark, not multi-asset paper execution. The paper runner currently handles one instrument per run.
-- The paper runner replays historical bars. It is not a continuously running forward-observation service. Equity replay from the CLI is gated by verified manifest and readiness evidence; the lower-level Python runner still permits callers to omit the optional corporate-action snapshot.
+- The fixed-weight multi-asset portfolio command remains a historical research benchmark. The new multi-market paper Python API supports multiple instruments in one account; the existing paper CLI still handles one instrument per run.
+- Both paper runners replay historical bars, not a continuously running forward-observation service. The multi-market API does not yet integrate per-instrument corporate-action snapshots; use the readiness-gated single-instrument CLI for US-equity replay where full split/dividend coverage is required.
 - The new forward observer is a separate signal-shadow recorder. It does not evaluate Shariah/risk gates or integrate with the paper ledger, so it does not constitute a forward paper-ledger run.
 - Dataset inventory and experiment APIs are local-development-only, with no authentication or role-based authorization. Do not expose them remotely.
-- SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. The dashboard has no unified workspace-wide event timeline.
+- SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. Buy reservations are recorded, but pending incoming/outgoing settlement balances and a two-leg FX settlement journal are not implemented. The dashboard does not yet consume multi-market paper-run results or provide a live portfolio view.
 - Provider and reviewer evidence remains supplied, unauthenticated claims. A passing dataset-readiness report is limited to internal research and does not prove Shariah permissibility, commercial data rights or operational data completeness.
 - No genuine forward-paper-observation record is committed in the repository. Automated fixtures prove repeatability and gate behaviour, but fixture approvals and synthetic data are not operational evidence.
 

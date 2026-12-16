@@ -323,3 +323,75 @@ def test_risk_configuration_rejects_zero_loss_threshold_and_bad_limits():
         RiskConfig(max_daily_loss_ratio=Decimal("0"))
     with pytest.raises(ValueError, match="positive integer"):
         RiskConfig(max_orders_per_hour=0)
+
+
+
+def test_asset_class_allocation_limit_includes_existing_positions():
+    position = Position(
+        instrument_id="OLD-EQUITY",
+        asset_class=AssetClass.EQUITY,
+        quantity=Decimal("2.5"),
+        average_entry_price=Decimal("100"),
+        mark_price=Decimal("100"),
+        quote_currency="USD",
+        marked_at=NOW,
+    )
+    snapshot = make_snapshot(
+        equity="1000",
+        cash="750",
+        gross="250",
+        positions=(position,),
+    )
+    result = RiskEngine(
+        RiskConfig(max_asset_class_allocation_ratio=Decimal("0.30"))
+    ).evaluate(
+        make_intent(quantity="1", reference_price="100"),
+        make_context(portfolio=snapshot),
+        decision_id="risk-asset-class-limit",
+    )
+    assert "max_asset_class_allocation_exceeded" in result.rejection_codes
+
+
+def test_asset_class_allocation_includes_pending_same_timestamp_exposure():
+    result = RiskEngine(
+        RiskConfig(max_asset_class_allocation_ratio=Decimal("0.30"))
+    ).evaluate(
+        make_intent(quantity="1", reference_price="100"),
+        make_context(
+            pending_asset_class_exposure_base=((AssetClass.EQUITY, Decimal("250")),)
+        ),
+        decision_id="risk-pending-asset-class-limit",
+    )
+    assert "max_asset_class_allocation_exceeded" in result.rejection_codes
+
+
+def test_asset_class_risk_rejects_missing_valuation_rate_for_existing_holdings():
+    other_position = Position(
+        instrument_id="OLD-CRYPTO",
+        asset_class=AssetClass.CRYPTO,
+        quantity=Decimal("1"),
+        average_entry_price=Decimal("100"),
+        mark_price=Decimal("100"),
+        quote_currency="USDT",
+        marked_at=NOW,
+    )
+    snapshot = make_snapshot(
+        equity="1000",
+        cash="900",
+        gross="100",
+        positions=(other_position,),
+    )
+    intent = replace(
+        make_intent(quantity="1", reference_price="100"),
+        proposal=replace(
+            make_intent().proposal,
+            asset_class=AssetClass.CRYPTO,
+        ),
+        quote_currency="USD",
+    )
+    result = RiskEngine().evaluate(
+        intent,
+        make_context(portfolio=snapshot),
+        decision_id="risk-asset-class-missing-rate",
+    )
+    assert "asset_class_fx_rate_missing" in result.rejection_codes

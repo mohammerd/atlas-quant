@@ -2,7 +2,7 @@
 
 ## Scope
 
-The V1 paper ledger is a local SQLite component. It applies simulated fills, maintains cash and long positions, records order state and exposes portfolio snapshots. It has no broker credentials, exchange-private API access or real order routing.
+The V1 paper ledger is a local SQLite component. It applies simulated fills, maintains cash balances by quote currency and long positions, records order state and exposes portfolio snapshots. A multi-market Python runner can share one account across multiple instrument series. The ledger has no broker credentials, exchange-private API access or real order routing.
 
 ## Accounting rules
 
@@ -15,6 +15,19 @@ The V1 paper ledger is a local SQLite component. It applies simulated fills, mai
 - A fill ID is idempotent. Replaying an identical fill returns without changing balances; reusing the ID with different content is an integrity error.
 - Cash reserved for other orders is excluded from available cash when processing buys. V1 does not yet reserve cash automatically when an order is accepted.
 - Position marks update valuation only; they do not create fills or change cash.
+
+## Buy-order cash reservations
+
+A buy order may reserve settled quote cash only after its allowed pre-trade decision has been persisted. The reservation is keyed by account and order ID and increases the currency balance's reserved amount without changing settled cash.
+
+- Available cash is settled cash less all active reservations in that currency.
+- In the multi-market historical runner, the reservation is calculated from the next bar's high plus the configured fee/slippage allowance. That high is used only as a conservative reservation bound; strategy signals still use the available historical prefix and simulated fills still occur at next-bar close. This technique is for historical replay only, not a live-order estimate.
+- A fill consumes its reservation inside the same SQLite transaction as the cash, position, fill and order updates. If the fill cost exceeds the remaining reservation, the complete transaction fails and is rolled back.
+- Unused reserved cash is released when an order is fully filled. Cancelling an order releases its remaining reservation.
+- Repeating an identical active reservation request is idempotent; conflicting data for the same order is an integrity error.
+- Reservation, consumption and release events are appended to the account's hash-chained audit history.
+
+Reservations prevent accepted paper buy orders from independently claiming the same settled cash. They are not bank holds, exchange locks or proof of external funds. The existing single-instrument runner may continue to apply fills without a reservation for backwards compatibility; the multi-market runner always reserves accepted buys.
 
 ## Corporate-action accounting
 
