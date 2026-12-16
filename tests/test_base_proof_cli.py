@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import sys
 
 from atlas_quant import cli
@@ -25,6 +27,8 @@ def test_proof_cli_creates_and_verifies_private_bundle(tmp_path, monkeypatch, ca
     assert created["proof_bundle_is_private"] is True
     assert created["commitment"] == bundle["commitment"]
     assert len(bundle["salt_hex"]) == 64
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o600
 
     monkeypatch.setattr(sys, "argv", ["atlas", "proof", "verify", "--input", str(output)])
     assert cli.main() == 0
