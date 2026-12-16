@@ -62,3 +62,18 @@ See [DASHBOARD_DESIGN_RESEARCH.md](../../docs/DASHBOARD_DESIGN_RESEARCH.md) for 
 ## Financial chart attribution
 
 The Lightweight Charts package is retained for future research-result visualisations. The current primary dashboard does not mount a financial chart. When the chart component is used in a public page or application, display the required creator attribution and TradingView link in accordance with the upstream licence and notice.
+
+
+## Browser regression tests
+
+The dashboard uses Playwright for browser-level checks of critical navigation and accessibility behaviour.
+
+After creating a production build, install the Chromium browser once and run the end-to-end suite:
+
+```bash
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+The Playwright configuration starts the production server on `127.0.0.1:3100`. Browser tests cover the mobile navigation drawer, keyboard focus containment, Escape dismissal, focus restoration, route navigation, the skip-to-content link and narrow-screen layout smoke checks.

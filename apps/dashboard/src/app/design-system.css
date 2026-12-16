@@ -1273,3 +1273,110 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* Accessible mobile navigation and compact top-bar behaviour. */
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 10px;
+  left: 10px;
+  transform: translateY(calc(-100% - 16px));
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 10px 13px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: var(--shadow-float);
+  transition: transform 140ms ease;
+}
+.skip-link:focus {
+  transform: translateY(0);
+  outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: 3px;
+}
+.main-content:focus {
+  outline: none;
+}
+
+.sidebar-brand-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sidebar-brand-row .brand {
+  min-width: 0;
+  flex: 1;
+}
+.sidebar-close {
+  display: none;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--nav-line);
+  border-radius: 9px;
+  background: var(--nav-raised);
+  color: var(--nav-text);
+  cursor: pointer;
+}
+.sidebar-close:hover {
+  border-color: #47615f;
+  background: #203a40;
+  color: #fff;
+}
+.sidebar-close:focus-visible {
+  outline: 3px solid rgb(117 202 183 / 55%);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .sidebar {
+    visibility: hidden;
+    transition: transform 180ms ease, visibility 0s linear 180ms;
+  }
+  .sidebar.open {
+    visibility: visible;
+    transition: transform 180ms ease, visibility 0s;
+  }
+  .sidebar-close {
+    display: grid;
+  }
+  .topbar-left {
+    min-width: 0;
+    gap: 9px;
+  }
+  .topbar-right {
+    flex: 0 0 auto;
+    gap: 8px;
+  }
+}
+@media (max-width: 420px) {
+  .breadcrumb,
+  .topbar-divider {
+    display: none;
+  }
+  .breadcrumb-current {
+    max-width: 38vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skip-link {
+    transition: none;
+  }
+}
+
+
+@media (max-width: 760px) {
+  .sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+}

@@ -1,6 +1,6 @@
 # Frontend completion roadmap
 
-**Status:** Design-system foundation in progress  
+**Status:** Design-system foundation complete; mobile navigation hardening complete; browser regression coverage in progress  
 **Scope:** Next.js dashboard in `apps/dashboard`  
 **Product boundary:** Research, historical simulation and portfolio analysis only. This roadmap does not authorize live trading or money movement.
 
@@ -53,10 +53,14 @@ Acceptance: every displayed result identifies its source dataset, configuration,
 
 ## Phase 4 — responsive quality and release readiness
 
+- The mobile navigation drawer supports Escape dismissal, keyboard focus containment, focus return, background scroll locking and an inert page backdrop while open.
+- A keyboard-visible skip-to-content link is available on every dashboard route.
+- The sidebar returns to its normal desktop navigation mode when the viewport grows past the mobile breakpoint.
 - Test desktop, tablet and mobile widths; do not simply shrink dense tables.
 - Add keyboard-only and screen-reader checks for navigation, menus, forms and tables.
 - Verify contrast and status communication without colour alone.
-- Add component-level tests and browser end-to-end tests for the critical journeys.
+- Playwright browser tests cover the mobile navigation drawer, keyboard focus containment, Escape dismissal, focus restoration, route navigation and skip-to-content behaviour.
+- Extend browser coverage across dataset inspection, experiment history, paper portfolio, theme switching and narrow-screen overflow checks.
 - Run Dashboard CI: TypeScript, ESLint and a production Next.js build.
 - Review third-party notices, accessible labels, dependency licences and bundle size.
 
