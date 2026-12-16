@@ -656,3 +656,233 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Dark-theme coverage for dense dataset, experiment, governance and paper views. */
+.dark .notice-banner {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+}
+
+.dark .notice-icon,
+.dark .inventory-empty-icon,
+.dark .dataset-info-row > svg,
+.dark .experiment-integrity-checks svg {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .data-table th,
+.dark .inventory-table th,
+.dark .experiment-table th,
+.dark .experiment-metric-table th {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--muted);
+}
+
+.dark .data-table td,
+.dark .inventory-table td,
+.dark .experiment-table td,
+.dark .experiment-metric-table td {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-refresh,
+.dark .inventory-close,
+.dark .inventory-filter select,
+.dark .experiment-dismiss,
+.dark .inventory-search {
+  border-color: var(--line-strong);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-search input {
+  background: transparent;
+  color: var(--ink);
+}
+
+.dark .inventory-search input::placeholder {
+  color: var(--faint);
+}
+
+.dark .inventory-empty,
+.dark .inventory-state,
+.dark .inventory-no-results,
+.dark .experiment-empty {
+  color: var(--muted);
+}
+
+.dark .inventory-empty h3,
+.dark .experiment-empty h3,
+.dark .dataset-info-row strong,
+.dark .dataset-issues h4,
+.dark .experiment-detail-heading h3,
+.dark .experiment-detail-section h4,
+.dark .experiment-methods-heading h2,
+.dark .experiment-analytics-heading h4 {
+  color: var(--ink);
+}
+
+.dark .inventory-empty p,
+.dark .dataset-issues > p,
+.dark .dataset-info-row p,
+.dark .dataset-refresh-copy,
+.dark .experiment-empty p,
+.dark .experiment-workspace-heading p,
+.dark .experiment-detail-heading p,
+.dark .experiment-analytics-heading p,
+.dark .experiment-chart-count,
+.dark .experiment-chart-note,
+.dark .experiment-chart-legend,
+.dark .experiment-local-note,
+.dark .experiment-integrity > div,
+.dark .experiment-config-grid dt,
+.dark .experiment-record-grid span,
+.dark .experiment-integrity code,
+.dark .experiment-methods-heading p {
+  color: var(--muted);
+}
+
+.dark .inventory-command,
+.dark .experiment-empty code,
+.dark .experiment-metric-table-wrap,
+.dark .experiment-analytics,
+.dark .experiment-metric-tile,
+.dark .experiment-chart-error,
+.dark .experiment-chart-empty,
+.dark .experiment-notice,
+.dark .experiment-boundary,
+.dark .dataset-detail {
+  border-color: var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+.dark .inventory-dataset-link,
+.dark .experiment-run-link,
+.dark .workflow-action,
+.dark .text-link {
+  color: var(--accent);
+}
+
+.dark .inventory-primary,
+.dark .dataset-detail-heading p,
+.dark .dataset-detail-grid strong,
+.dark .dataset-detail-grid code,
+.dark .experiment-table td strong,
+.dark .experiment-record-grid strong,
+.dark .experiment-config-grid dd,
+.dark .experiment-metric-tile strong {
+  color: var(--ink);
+}
+
+.dark .dataset-rights-note,
+.dark .inventory-error,
+.dark .inventory-truncated,
+.dark .experiment-list-warning,
+.dark .experiment-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.dark .dataset-valid-note {
+  border-color: #285b53;
+  background: var(--success-soft);
+  color: var(--success-ink);
+}
+
+.dark .dataset-issue {
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.dark .dataset-issue strong {
+  color: var(--danger);
+}
+
+.dark .experiment-summary-grid > div,
+.dark .experiment-record-grid > div {
+  border-color: var(--line);
+  background: var(--surface-raised);
+}
+
+.dark .experiment-metric-tile span,
+.dark .experiment-summary-grid span,
+.dark .experiment-summary-grid small {
+  color: var(--muted);
+}
+
+.dark .experiment-notice,
+.dark .experiment-boundary {
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+}
+
+.dark .policy-detail,
+.dark .governance-description,
+.dark .release-gate-heading p,
+.dark .release-gate-list li,
+.dark .market-coverage-copy p,
+.dark .operating-rule-row p {
+  color: var(--muted);
+}
+
+.dark .policy-name,
+.dark .governance-label,
+.dark .release-gate-heading strong,
+.dark .market-coverage-heading strong,
+.dark .operating-rule-row strong {
+  color: var(--ink);
+}
+
+.dark .policy-row,
+.dark .governance-item,
+.dark .release-gate-heading,
+.dark .market-coverage-row {
+  border-color: var(--line);
+}
+
+.dark .market-coverage-mark,
+.dark .operating-rule-icon {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.dark .page-footer,
+.dark .page-footer strong {
+  color: var(--muted);
+}
+
+.dark .status-chip.neutral {
+  border-color: var(--line);
+  background: var(--surface-raised);
+  color: var(--ink-soft);
+}
+
+.dark .status-chip.danger {
+  border-color: #67383b;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.dark .ui-button-primary {
+  color: #071714;
+}
+
+.dark .ui-button-outline,
+.dark .ui-button-secondary,
+.dark .ui-button-ghost {
+  color: var(--ink-soft);
+}
+
+.dark .ui-button-outline:hover:not(:disabled),
+.dark .ui-button-secondary:hover:not(:disabled),
+.dark .ui-button-ghost:hover:not(:disabled) {
+  color: var(--ink);
+}
