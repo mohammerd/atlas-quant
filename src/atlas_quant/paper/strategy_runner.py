@@ -15,7 +15,6 @@ from collections.abc import Mapping, Sequence
 
 from atlas_quant.compliance.policy import ShariahPolicy, ShariahReview, Side, TradeProposal, TransactionKind
 from atlas_quant.data.corporate_actions import (
-    CashDividend,
     CorporateActionEvent,
     EquityCorporateActionSnapshot,
     StockSplit,
