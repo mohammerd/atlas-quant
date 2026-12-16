@@ -115,11 +115,11 @@ class MultiMarketPaperSimulationConfig:
         if not isinstance(self.initial_cash_by_currency, Mapping) or not self.initial_cash_by_currency:
             raise ValueError("initial_cash_by_currency must contain at least one balance")
         if not isinstance(self.base_currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", self.base_currency):
-            raise ValueError("base_currency must be a three-letter uppercase code")
+            raise ValueError("base_currency must be an uppercase alphanumeric currency or asset code (2-12 characters)")
         normalized: dict[str, Decimal] = {}
         for currency, amount in self.initial_cash_by_currency.items():
             if not isinstance(currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", currency):
-                raise ValueError("opening balance keys must be three-letter uppercase codes")
+                raise ValueError("opening balance keys must be uppercase alphanumeric currency or asset codes (2-12 characters)")
             _positive_decimal(amount, f"initial_cash_by_currency[{currency}]", allow_zero=True)
             normalized[currency] = amount
         if self.base_currency not in normalized:
@@ -268,7 +268,7 @@ def run_multi_market_paper(
     rate_map: dict[str, Decimal] = {}
     for currency, rate in (fx_rates or {}).items():
         if not isinstance(currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", currency):
-            raise ValueError("FX valuation currency keys must be three-letter uppercase codes")
+            raise ValueError("valuation currency keys must be uppercase alphanumeric currency or asset codes (2-12 characters)")
         _positive_decimal(rate, f"fx_rates[{currency}]")
         if currency == config.base_currency:
             raise ValueError("base_currency rate is implicit and must not be supplied")

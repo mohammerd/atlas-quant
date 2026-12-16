@@ -253,10 +253,11 @@ def test_asset_class_concentration_includes_other_same_timestamp_orders(tmp_path
         reviews={"AAA": make_review("AAA"), "BBB": make_review("BBB")},
     )
 
-    assert result.filled_order_count == 1
-    assert result.rejected_order_count == 1
+    assert any(fill.instrument_id == "AAA" for fill in result.fills)
+    assert not any(fill.instrument_id == "BBB" for fill in result.fills)
     assert any(
-        "max_asset_class_allocation_exceeded" in decision.risk_decision.rejection_codes
+        "-BBB-" in decision.intent_id
+        and "max_asset_class_allocation_exceeded" in decision.risk_decision.rejection_codes
         for decision in result.pretrade_decisions
     )
 
