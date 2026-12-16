@@ -26,3 +26,8 @@ reports/private/
 
 # Local dashboard inventory metadata
 .atlas/
+
+# Foundry build outputs
+contracts/base/cache/
+contracts/base/out/
+contracts/base/broadcast/
