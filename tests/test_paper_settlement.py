@@ -173,7 +173,16 @@ def test_validation_reports_proposal_currency_amount_and_time_mismatches():
 def test_validation_rejects_debit_outside_quote_window_and_credit_before_debit():
     proposal = make_proposal(expires_at=NOW + timedelta(seconds=1))
     evidence = make_evidence(
-        destination_credit=make_credit(occurred_at=NOW - timedelta(seconds=1))
+        source_debit=make_debit(
+            occurred_at=NOW + timedelta(seconds=2),
+            finalized_at=NOW + timedelta(seconds=3),
+        ),
+        destination_credit=make_credit(
+            occurred_at=NOW + timedelta(seconds=1),
+            finalized_at=NOW + timedelta(seconds=4),
+            available_at=NOW + timedelta(seconds=5),
+        ),
+        captured_at=NOW + timedelta(seconds=6),
     )
     validation = evidence.validate_against(
         proposal,
