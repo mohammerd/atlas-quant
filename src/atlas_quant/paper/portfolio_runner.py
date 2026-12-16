@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, ROUND_DOWN
 
 from atlas_quant.compliance.policy import (
@@ -114,7 +114,7 @@ class MultiMarketPaperSimulationConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.initial_cash_by_currency, Mapping) or not self.initial_cash_by_currency:
             raise ValueError("initial_cash_by_currency must contain at least one balance")
-        if not isinstance(self.base_currency, str) or not re.fullmatch(r"[A-Z]{3}", self.base_currency):
+        if not isinstance(self.base_currency, str) or not re.fullmatch(r"[A-Z0-9]{2,12}", self.base_currency):
             raise ValueError("base_currency must be a three-letter uppercase code")
         normalized: dict[str, Decimal] = {}
         for currency, amount in self.initial_cash_by_currency.items():
@@ -319,6 +319,7 @@ def run_multi_market_paper(
     )
     allocation_cap = min(
         risk_config.max_instrument_allocation_ratio,
+        risk_config.max_asset_class_allocation_ratio,
         risk_config.max_gross_exposure_ratio,
     )
 
@@ -333,6 +334,8 @@ def run_multi_market_paper(
 
     histories: dict[str, list[MarketBar]] = {key: [] for key in series_map}
     pending_orders: dict[str, PaperOrder] = {}
+    pending_asset_exposure_base: dict[AssetClass, Decimal] = {}
+    pending_order_exposure: dict[str, tuple[AssetClass, Decimal]] = {}
     orders: dict[str, PaperOrder] = {}
     fills: list[PaperFill] = []
     decisions: list[PreTradeDecision] = []
@@ -356,6 +359,14 @@ def run_multi_market_paper(
             pending = pending_orders.get(instrument_id)
             if pending is not None:
                 intent = pending.intent
+                pending_exposure = pending_order_exposure.pop(pending.order_id, None)
+                if pending_exposure is not None:
+                    pending_class, pending_delta = pending_exposure
+                    pending_asset_exposure_base[pending_class] = max(
+                        Decimal("0"),
+                        pending_asset_exposure_base.get(pending_class, Decimal("0"))
+                        - pending_delta,
+                    )
                 slippage = config.slippage_bps / Decimal("10000")
                 execution_price = (
                     bar.close * (Decimal("1") + slippage)
@@ -408,7 +419,6 @@ def run_multi_market_paper(
         peak_equity = max(peak_equity, snapshot.equity)
         working_snapshot = snapshot
 
-        submitted_at_timestamp: list[datetime] = []
         for instrument_id, index, bar in current_items:
             if index >= len(series_map[instrument_id]) - 1:
                 continue
@@ -477,7 +487,7 @@ def run_multi_market_paper(
                 ownership_confirmed=side is Side.SELL,
                 possession_confirmed=side is Side.SELL,
             )
-            intent_id = f"{account}-{timestamp.strftime('%Y%m%dT%H%M%S')}-{_identifier(instrument_id, 'instrument')}-intent"
+            intent_id = f"{account}-{timestamp.strftime('%Y%m%dT%H%M%S%f')}-{_identifier(instrument_id, 'instrument')}-intent"
             order_id = f"{intent_id}-order"
             intent = OrderIntent(
                 intent_id=intent_id,
@@ -502,7 +512,17 @@ def run_multi_market_paper(
             risk_context = RiskContext(
                 portfolio=working_snapshot,
                 now=timestamp,
-                market_data_status=MarketDataStatus.VALID,
+                market_data_status=(
+                    MarketDataStatus.STALE
+                    if any(
+                        timestamp - position.marked_at
+                        > timedelta(
+                            seconds=risk_config.max_market_data_age_seconds
+                        )
+                        for position in working_snapshot.positions
+                    )
+                    else MarketDataStatus.VALID
+                ),
                 market_data_timestamp=timestamp,
                 session_start_equity=session_start_equity,
                 peak_equity=peak_equity,
@@ -510,6 +530,12 @@ def run_multi_market_paper(
                 recent_order_times=tuple(recent_order_times),
                 manual_halt=config.manual_halt,
                 manual_halt_reason=config.manual_halt_reason,
+                pending_asset_class_exposure_base=tuple(
+                    sorted(
+                        pending_asset_exposure_base.items(),
+                        key=lambda item: item[0].value,
+                    )
+                ),
             )
             gate = evaluate_pretrade(
                 intent,
@@ -521,12 +547,20 @@ def run_multi_market_paper(
             )
             ledger.record_pretrade_decision(account, order_id, gate)
             decisions.append(gate)
-            submitted_at_timestamp.append(timestamp)
+            recent_order_times.append(timestamp)
 
             if gate.allowed:
                 if side is Side.BUY:
-                    reserve_amount = quantity * bar.close * (
+                    modeled_fill_cost = (
+                        Decimal("1") + config.slippage_bps / Decimal("10000")
+                    ) * (
+                        Decimal("1") + config.fee_bps / Decimal("10000")
+                    )
+                    configured_cost_allowance = (
                         Decimal("1") + risk_config.estimated_fee_bps / Decimal("10000")
+                    )
+                    reserve_amount = (
+                        quantity * bar.close * max(modeled_fill_cost, configured_cost_allowance)
                     )
                     ledger.reserve_cash(
                         account,
@@ -546,13 +580,24 @@ def run_multi_market_paper(
                 orders[order_id] = accepted
                 pending_orders[instrument_id] = accepted
 
-                # Refresh persisted reservations and include accepted buys in
-                # projected gross exposure before evaluating the next market.
-                pending_gross = reference_notional_base if side is Side.BUY else Decimal("0")
+                # Reflect accepted intents in the shared risk view before a
+                # second instrument at this timestamp is evaluated.
+                if side is Side.BUY:
+                    pending_class_delta = reference_notional_base
+                    pending_asset_exposure_base[bar.asset_class] = (
+                        pending_asset_exposure_base.get(bar.asset_class, Decimal("0"))
+                        + pending_class_delta
+                    )
+                    pending_order_exposure[order_id] = (bar.asset_class, pending_class_delta)
+                    projected_gross_delta = reference_notional_base
+                else:
+                    # Do not reduce exposure for a sell that has not filled yet.
+                    # A pending sell cannot make other same-timestamp orders safer.
+                    projected_gross_delta = Decimal("0")
                 working_snapshot = replace(
                     working_snapshot,
                     cash_balances=ledger.get_cash_balances(account),
-                    gross_exposure=working_snapshot.gross_exposure + pending_gross,
+                    gross_exposure=working_snapshot.gross_exposure + projected_gross_delta,
                 )
             else:
                 rejected = PaperOrder(
@@ -565,8 +610,6 @@ def run_multi_market_paper(
                 )
                 ledger.record_order(account, rejected)
                 orders[order_id] = rejected
-
-        recent_order_times.extend(submitted_at_timestamp)
 
     if pending_orders:
         unfilled = ", ".join(sorted(pending_orders))

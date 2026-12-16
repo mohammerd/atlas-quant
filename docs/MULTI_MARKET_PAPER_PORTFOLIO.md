@@ -2,31 +2,35 @@
 
 ## Status
 
-Implemented as a Python API in `atlas_quant.paper.portfolio_runner`. This is a deterministic historical paper replay. It does not add broker connectivity, private exchange APIs, live order placement, custody or real fund movement.
+Implemented as the Python API `atlas_quant.paper.portfolio_runner.run_multi_market_paper`. It is a deterministic historical paper replay. It does not add broker connectivity, private exchange APIs, live order placement, custody or real fund movement.
 
 ## What it does
 
-`run_multi_market_paper` accepts a mapping of instrument IDs to chronological `MarketBar` sequences and a matching mapping of long-only strategies. All strategies share one `PaperLedger` account, opening cash balances by quote currency, portfolio valuation, order-frequency limits, policy configuration and risk budget.
+The API accepts a mapping of instrument IDs to chronological `MarketBar` series and a matching strategy for every instrument. Each strategy sees only its own historical prefix. All strategies share one `PaperLedger` account, opening cash balances by quote currency, portfolio valuation, order-frequency limits, policy configuration and risk budget.
 
-Each strategy sees only its own instrument's history through the current bar. A signal created after a bar can only fill at that instrument's next available bar close. For bars sharing a UTC timestamp, instrument IDs are processed in sorted order so reservation and risk outcomes are deterministic.
+A signal created after a bar can only fill at that instrument's next available bar close. When multiple instruments have bars at the same UTC timestamp, they are processed in sorted instrument-ID order. This makes reservation and risk outcomes reproducible. Missing timestamps are not forward-filled; an instrument's most recent mark is retained, and stale existing positions block new orders when the configured freshness limit is exceeded.
 
-The runner currently supports the existing enabled equity and cash-funded crypto-spot policy paths. FX instruments are explicitly rejected. Derivatives, margin, leverage and short selling remain outside the supported transaction model.
+## Supported markets and explicit boundaries
+
+The runner uses the existing long-only, cash-funded policy and risk gates for supported equity and crypto spot proposals. Crypto spot remains enabled by the existing default policy. FX instruments are explicitly rejected by the multi-market runner. Derivatives, margin, leverage, borrowing and short selling remain excluded.
+
+The runner does not yet accept per-instrument corporate-action snapshots. The existing readiness-gated US-equity single-instrument CLI remains the supported route for equity data that requires complete split/dividend coverage. Lower-level callers using the Python API are responsible for supplying correctly adjusted data and evidence appropriate to their instruments.
 
 ## Multi-currency valuation
 
-The account can hold separate opening cash balances in several quote currencies. Every non-base currency used by cash or input instruments requires an explicit positive rate in the `fx_rates` argument. These rates are used only to produce a base-currency portfolio snapshot and risk calculations. They are not fetched automatically, used as an executable FX quote, or treated as evidence of an exchange.
+An account can hold separate cash balances in multiple quote currencies. Every non-base currency used by opening cash or instrument bars requires an explicit positive rate in the `fx_rates` argument. These rates are used only for base-currency reporting and risk calculations. They are not fetched automatically, treated as executable FX quotes, or accepted as evidence of an exchange.
 
-The ledger preserves cash and position values in their original currencies. Missing rates fail closed rather than silently converting or dropping values.
+Currency codes follow the ledger's uppercase alphanumeric asset-code shape (2–12 characters), so crypto quote assets such as `USDT` can be represented. This format check is not a live ISO 4217 currency-registry lookup. Amounts remain denominated in their original currencies.
 
-## Shared risk and cash reservations
+## Shared risk and reservations
 
-Every proposed order passes the existing independent pre-trade policy and risk gates. The risk engine evaluates current portfolio exposure, available quote cash, instrument allocation, gross exposure, notional, market-data freshness, order frequency, daily loss, drawdown and manual halt state.
+Every proposed order passes the existing independent policy and portfolio risk gates. Risk includes order notional, available quote cash, instrument concentration, asset-class concentration, gross exposure, market-data freshness, daily loss, drawdown, order frequency, cooldown and manual halt.
 
-After an order passes both gates, a buy reserves the estimated quote-currency cash against its order ID. Reservations are deducted from available cash for subsequent proposals at the same timestamp. When a fill is applied, the reservation is consumed inside the same SQLite transaction as the fill and balance/position update; unused reservation is released at full fill. Cancellation releases the remaining reservation. Reservation state changes are included in the account hash-chained audit log.
+After an order passes both gates, a buy reserves quote-currency cash against its order ID. The reservation reduces available cash for later proposals at the same timestamp. The reservation is consumed inside the same SQLite transaction as the fill and balance/position update. Cancellation or full fill releases any remaining amount. Reservation lifecycle events are recorded in the account hash chain.
 
-The simulator uses the configured fee and slippage assumptions. The risk configuration's estimated fee allowance must cover the combined fee and slippage estimate. A price gap that makes a fill unaffordable after the reservation is consumed fails closed; it does not create cash or a synthetic partial fill.
+The reservation amount covers the configured fee and slippage assumptions. A price gap that makes a fill exceed the remaining reservation fails closed and rolls back the fill transaction. The simulator does not invent additional cash or force a fill.
 
-The runner keeps at most one pending order per instrument. That prevents duplicate pending sell intents for the same position while allowing different instruments to be processed concurrently in the same replay timestamp. Sell quantities are checked against currently recorded holdings at fill time.
+The runner maintains at most one pending order per instrument, preventing overlapping buy/sell intents for the same position. Pending buys are counted in same-timestamp gross and asset-class exposure. A pending sell does not reduce projected exposure until it actually fills.
 
 ## Example
 
@@ -66,13 +70,13 @@ result = run_multi_market_paper(
 )
 ```
 
-The example requires real, appropriately entitled bars, current review evidence for any instrument whose policy requires it, and a fresh account ID for each reproducible run. The `USDT` valuation rate is explicitly illustrative; production research must use a timestamped, source-documented valuation input.
+The example assumes a current exact-instrument review for equities. The USDT rate is illustrative only; research use should preserve the source and timestamp of every non-base valuation input. Each replay requires a fresh account ID.
 
 ## Current limitations
 
-- The runner is a Python API, not yet a dedicated CLI workflow.
-- The existing dashboard does not yet display multi-market run output or a live ledger view.
-- It does not accept per-instrument corporate-action snapshots. For US-equity replay that requires complete verified split/dividend coverage, use the existing readiness-gated single-instrument CLI path.
-- It does not model pending incoming/outgoing settlement balances, bank transfer lifecycle, or a two-leg FX exchange journal.
-- FX settlement contracts remain structural only. A clean structural validation does not authenticate evidence or permit ledger posting.
-- The portfolio is a paper simulation, not a brokerage account, investment recommendation or evidence of strategy profitability.
+- The runner is a Python API and does not yet have a dedicated CLI command or dashboard result integration.
+- Multi-market replay is historical and does not model queue position, partial execution probability or broker fills.
+- Corporate-action-aware equity replay is not integrated into this API.
+- Pending incoming/outgoing settlement balances and a two-leg FX settlement journal are not implemented.
+- FX settlement evidence contracts validate structure only. A clean structural result does not authenticate evidence or permit ledger posting.
+- The local SQLite audit hash chain is not tamper-proof external audit storage.

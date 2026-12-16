@@ -822,6 +822,21 @@ class PaperLedger:
         released = _utc(released_at, "released_at")
         with self._transaction() as connection:
             self._require_account(connection, account_id)
+            order_row = connection.execute(
+                "SELECT payload_json FROM orders WHERE account_id = ? AND order_id = ?",
+                (account_id, order_id),
+            ).fetchone()
+            if order_row is None:
+                raise LedgerError("cash reservation release requires a recorded paper order")
+            order = _order_from_payload(order_row["payload_json"])
+            if order.status not in {
+                PaperOrderStatus.CANCELLED,
+                PaperOrderStatus.FILLED,
+                PaperOrderStatus.REJECTED,
+            }:
+                raise LedgerError("cash can only be released after an order becomes terminal")
+            if released < order.updated_at:
+                raise LedgerError("cash reservation release cannot precede the terminal order state")
             return self._release_cash_reservation(
                 connection, account_id, order_id, released_at=released,
                 event_suffix="released",
@@ -922,7 +937,11 @@ class PaperLedger:
         if row["currency"] != fill.quote_currency:
             raise LedgerIntegrityError("cash reservation currency does not match the fill")
         remaining = Decimal(row["remaining_amount"])
-        consumed = min(remaining, fill.total_cash_debit)
+        if fill.total_cash_debit > remaining:
+            raise InsufficientCashError(
+                "simulated buy fill exceeds its reserved quote-currency amount"
+            )
+        consumed = fill.total_cash_debit
         unneeded = remaining - consumed if order_complete else Decimal("0")
         release_total = consumed + unneeded
 

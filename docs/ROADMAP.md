@@ -21,8 +21,8 @@ The following work is already merged on `main`:
 
 - Canonical market-data adapters, validation, CSV provenance manifests, Parquet storage, DuckDB profiling and CSV/Parquet inputs for research and paper-simulation commands.
 - Baseline backtests, leakage-aware LightGBM research, purged walk-forward evaluation and fixed-weight multi-asset portfolio backtesting.
-- A deterministic single-instrument paper strategy replay and a multi-market Python paper runner that shares one account across instrument series, quote currencies, strategies, policy gates and portfolio-level risk controls.
-- SQLite buy-order cash reservations that are checked against available funds, consumed atomically with fills and released on cancellation/completion; reservation lifecycle events are included in the per-account hash chain.
+- A deterministic single-instrument paper strategy replay and a multi-market Python runner sharing one paper account across instrument series, quote currencies, strategies, risk limits and policy gates.
+- SQLite buy-order cash reservations that reduce available funds, are consumed transactionally with fills, are released on cancellation/completion and are included in the account audit chain.
 - Local dashboard dataset inventory, saved experiment and paper-run views, plus governance disclosures.
 - A supervised, read-only Alpha Vantage daily equity observer that records baseline snapshots, provisional/confirmed bars, shadow strategy weights and a local hash chain. It creates no paper orders or fills.
 - US equities V1 selected as daily USD common stocks primarily listed on Nasdaq and NYSE; no data provider is approved yet.
@@ -32,11 +32,11 @@ The following work is already merged on `main`:
 
 Known V1 boundaries that must remain explicit:
 
-- The portfolio-backtest CLI remains a historical research benchmark. The new multi-market Python paper API supports multiple instruments in one account, while the existing paper CLI still handles one instrument per run.
-- Both paper runners replay historical bars, not a continuously running forward-observation service. The multi-market API does not yet accept per-instrument corporate-action snapshots; use the readiness-gated single-instrument CLI for US-equity replay where verified split/dividend coverage is required.
+- The fixed-weight multi-asset portfolio command remains a historical research benchmark. The new multi-market paper Python API supports multiple instruments in one account; the existing paper CLI still handles one instrument per run.
+- Both paper runners replay historical bars, not a continuously running forward-observation service. The multi-market API does not yet integrate per-instrument corporate-action snapshots; use the readiness-gated single-instrument CLI for US-equity replay where full split/dividend coverage is required.
 - The new forward observer is a separate signal-shadow recorder. It does not evaluate Shariah/risk gates or integrate with the paper ledger, so it does not constitute a forward paper-ledger run.
 - Dataset inventory and experiment APIs are local-development-only, with no authentication or role-based authorization. Do not expose them remotely.
-- SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. Buy reservations are recorded, but pending incoming/outgoing settlement buckets and a two-leg FX settlement journal are not implemented. The dashboard has no unified workspace-wide event timeline and does not yet consume multi-market runner outputs.
+- SQLite audit-chain verification is local integrity evidence, not tamper-proof external audit storage. Buy reservations are recorded, but pending incoming/outgoing settlement balances and a two-leg FX settlement journal are not implemented. The dashboard does not yet consume multi-market paper-run results or provide a live portfolio view.
 - Provider and reviewer evidence remains supplied, unauthenticated claims. A passing dataset-readiness report is limited to internal research and does not prove Shariah permissibility, commercial data rights or operational data completeness.
 - No genuine forward-paper-observation record is committed in the repository. Automated fixtures prove repeatability and gate behaviour, but fixture approvals and synthetic data are not operational evidence.
 

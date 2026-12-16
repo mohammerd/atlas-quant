@@ -11,6 +11,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from atlas_quant.compliance.policy import Side
+from atlas_quant.models import AssetClass
 from atlas_quant.paper.contracts import OrderIntent, PortfolioSnapshot, RiskDecision, RiskOutcome
 
 
@@ -63,11 +64,13 @@ class RiskConfig:
     max_orders_per_hour: int = 8
     cooldown_seconds: int = 30
     version: str = "risk-v1"
+    max_asset_class_allocation_ratio: Decimal = Decimal("1.00")
 
     def __post_init__(self) -> None:
         _require_decimal(self.max_order_notional_base, "max_order_notional_base")
         for field_name in (
             "max_instrument_allocation_ratio",
+            "max_asset_class_allocation_ratio",
             "max_gross_exposure_ratio",
             "max_daily_loss_ratio",
             "max_drawdown_ratio",
@@ -119,6 +122,7 @@ class RiskContext:
     recent_order_times: tuple[datetime, ...] = ()
     manual_halt: bool = False
     manual_halt_reason: str | None = None
+    pending_asset_class_exposure_base: tuple[tuple[AssetClass, Decimal], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.portfolio, PortfolioSnapshot):
@@ -157,6 +161,19 @@ class RiskContext:
             _utc(value, "recent_order_times entry") for value in self.recent_order_times
         )
         object.__setattr__(self, "recent_order_times", normalized_times)
+        if not isinstance(self.pending_asset_class_exposure_base, tuple):
+            raise TypeError("pending_asset_class_exposure_base must be an immutable tuple")
+        pending_classes: set[AssetClass] = set()
+        for item in self.pending_asset_class_exposure_base:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise ValueError("pending asset-class exposure entries must be (AssetClass, Decimal)")
+            asset_class, amount = item
+            if not isinstance(asset_class, AssetClass):
+                raise TypeError("pending exposure asset class must be an AssetClass")
+            if asset_class in pending_classes:
+                raise ValueError("pending asset-class exposure cannot contain duplicate classes")
+            pending_classes.add(asset_class)
+            _require_decimal(amount, f"pending_asset_class_exposure_base[{asset_class.value}]", allow_zero=True)
         if not isinstance(self.manual_halt, bool):
             raise TypeError("manual_halt must be a boolean")
         if self.manual_halt and (
@@ -385,6 +402,56 @@ class RiskEngine:
                 )
             else:
                 pass_rule("max_instrument_allocation")
+
+        asset_class_positions = [
+            item
+            for item in context.portfolio.positions
+            if item.asset_class is intent.proposal.asset_class
+        ]
+        missing_asset_class_rates = sorted({
+            item.quote_currency
+            for item in asset_class_positions
+            if rate_for(item.quote_currency) is None
+        })
+        projected_asset_class_base: Decimal | None = None
+        if missing_asset_class_rates:
+            reject(
+                "asset_class_fx_conversion",
+                "asset_class_fx_rate_missing",
+                "Explicit valuation rates are missing for existing positions in this asset class: "
+                + ", ".join(missing_asset_class_rates),
+            )
+        elif notional_base is not None and equity > 0:
+            current_asset_class_base = sum(
+                (
+                    item.market_value * (rate_for(item.quote_currency) or Decimal("0"))
+                    for item in asset_class_positions
+                ),
+                Decimal("0"),
+            ) + dict(context.pending_asset_class_exposure_base).get(
+                intent.proposal.asset_class, Decimal("0")
+            )
+            if intent.proposal.side is Side.BUY:
+                projected_asset_class_base = current_asset_class_base + notional_base
+            elif position is not None and position.quantity > 0:
+                reduction = position.market_value * (
+                    intent.quantity / position.quantity
+                )
+                reduction_rate = current_instrument_rate or Decimal("0")
+                projected_asset_class_base = max(
+                    Decimal("0"), current_asset_class_base - reduction * reduction_rate
+                )
+
+        if projected_asset_class_base is not None and equity > 0:
+            asset_class_allocation = projected_asset_class_base / equity
+            if asset_class_allocation > self.config.max_asset_class_allocation_ratio:
+                reject(
+                    "max_asset_class_allocation",
+                    "max_asset_class_allocation_exceeded",
+                    "The proposed transaction would exceed the asset-class allocation limit.",
+                )
+            else:
+                pass_rule("max_asset_class_allocation")
 
         if projected_gross_exposure is not None and equity > 0:
             gross_ratio = projected_gross_exposure / equity

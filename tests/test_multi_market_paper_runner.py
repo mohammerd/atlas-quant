@@ -67,16 +67,20 @@ def make_risk(
     max_gross_exposure_ratio: str = "0.90",
     max_order_notional_base: str = "10000",
     estimated_fee_bps: str = "20",
+    max_asset_class_allocation_ratio: str = "1.00",
+    max_market_data_age_seconds: int = 172800,
 ) -> RiskConfig:
     return RiskConfig(
         max_order_notional_base=Decimal(max_order_notional_base),
         max_instrument_allocation_ratio=Decimal(max_instrument_allocation_ratio),
+        max_asset_class_allocation_ratio=Decimal(max_asset_class_allocation_ratio),
         max_gross_exposure_ratio=Decimal(max_gross_exposure_ratio),
         max_daily_loss_ratio=Decimal("0.50"),
         max_drawdown_ratio=Decimal("0.80"),
         estimated_fee_bps=Decimal(estimated_fee_bps),
         max_orders_per_hour=20,
         cooldown_seconds=0,
+        max_market_data_age_seconds=max_market_data_age_seconds,
     )
 
 
@@ -221,3 +225,84 @@ def test_multi_market_runner_requires_a_strategy_for_each_instrument(tmp_path):
             account_id="missing-strategy",
             config=config,
         )
+
+
+
+def test_asset_class_concentration_includes_other_same_timestamp_orders(tmp_path):
+    ledger = PaperLedger(tmp_path / "asset-class-limit.sqlite3")
+    bars = {
+        "AAA": make_bars("AAA"),
+        "BBB": make_bars("BBB"),
+    }
+    config = MultiMarketPaperSimulationConfig(
+        initial_cash_by_currency={"USD": Decimal("10000")},
+        base_currency="USD",
+        risk_config=make_risk(
+            max_instrument_allocation_ratio="0.90",
+            max_asset_class_allocation_ratio="0.30",
+            max_gross_exposure_ratio="1.00",
+        ),
+    )
+
+    result = run_multi_market_paper(
+        bars,
+        {key: BuyAndHold() for key in bars},
+        ledger,
+        account_id="asset-class-limit",
+        config=config,
+        reviews={"AAA": make_review("AAA"), "BBB": make_review("BBB")},
+    )
+
+    assert result.filled_order_count == 1
+    assert result.rejected_order_count == 1
+    assert any(
+        "max_asset_class_allocation_exceeded" in decision.risk_decision.rejection_codes
+        for decision in result.pretrade_decisions
+    )
+
+
+def test_stale_existing_position_blocks_new_market_orders(tmp_path):
+    ledger = PaperLedger(tmp_path / "stale-mark.sqlite3")
+    early = make_bars("AAA")
+    late_start = START + timedelta(days=5)
+    late = tuple(
+        MarketBar(
+            instrument_id="BBB",
+            asset_class=AssetClass.EQUITY,
+            venue="test-venue",
+            timestamp=late_start + timedelta(days=index),
+            timeframe="1d",
+            open=Decimal("100"),
+            high=Decimal("101"),
+            low=Decimal("99"),
+            close=Decimal("100"),
+            volume=Decimal("1000"),
+            volume_unit="shares",
+            currency="USD",
+            volume_type=VolumeType.TRADED,
+            source="test-fixture",
+            adjustment="unadjusted",
+        )
+        for index in range(3)
+    )
+    config = MultiMarketPaperSimulationConfig(
+        initial_cash_by_currency={"USD": Decimal("10000")},
+        base_currency="USD",
+        risk_config=make_risk(max_market_data_age_seconds=3600),
+    )
+
+    result = run_multi_market_paper(
+        {"AAA": early, "BBB": late},
+        {"AAA": BuyAndHold(), "BBB": BuyAndHold()},
+        ledger,
+        account_id="stale-mark-block",
+        config=config,
+        reviews={"AAA": make_review("AAA"), "BBB": make_review("BBB")},
+    )
+
+    assert any(fill.instrument_id == "AAA" for fill in result.fills)
+    assert not any(fill.instrument_id == "BBB" for fill in result.fills)
+    assert any(
+        "market_data_stale" in decision.risk_decision.rejection_codes
+        for decision in result.pretrade_decisions
+    )
