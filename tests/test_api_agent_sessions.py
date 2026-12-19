@@ -69,6 +69,14 @@ def test_completed_turn_persists_and_is_readable_after_reopen(tmp_path):
             user_content="Compare a 20/50 moving average.",
             assistant_content="The historical test should include fees and slippage.",
         )
+        append_completed_agent_turn(
+            db,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            user_content="Now compare the drawdown profile.",
+            assistant_content="Compare peak-to-trough loss under the same assumptions.",
+        )
         db.commit()
 
     with Session(engine) as reopened:
@@ -85,10 +93,13 @@ def test_completed_turn_persists_and_is_readable_after_reopen(tmp_path):
             session_id=session_id,
         )
         assert record.title == "Trend hypothesis"
-        assert total == 2
+        assert total == 4
+        assert [item.sequence_number for item in messages] == [1, 2, 3, 4]
         assert [(item.speaker, item.content) for item in messages] == [
             ("user", "Compare a 20/50 moving average."),
             ("assistant", "The historical test should include fees and slippage."),
+            ("user", "Now compare the drawdown profile."),
+            ("assistant", "Compare peak-to-trough loss under the same assumptions."),
         ]
     engine.dispose()
 

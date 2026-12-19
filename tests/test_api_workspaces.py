@@ -210,6 +210,8 @@ def test_alembic_initial_migration_upgrades_and_downgrades_sqlite(tmp_path, monk
             "agent_messages",
             "alembic_version",
         }.issubset(table_names)
+        message_columns = {column["name"] for column in inspect(engine).get_columns("agent_messages")}
+        assert "sequence_number" in message_columns
     finally:
         engine.dispose()
 

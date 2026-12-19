@@ -7,7 +7,7 @@
 - `workspaces`: tenant boundary for private research data.
 - `workspace_memberships`: per-workspace roles (owner, admin, researcher, reviewer, viewer), with revocation timestamps.
 - `agent_sessions`: durable, workspace-owned agent conversation containers.
-- `agent_messages`: bounded visible user messages and final assistant responses, linked to a session and its workspace with a composite foreign key.
+- `agent_messages`: bounded visible user messages and final assistant responses, linked to a session and its workspace with a composite foreign key and a durable per-session sequence number.
 
 ## Authorization rules
 
@@ -23,7 +23,7 @@ Protected session routes require trusted middleware to install an `Authenticated
 - `GET /api/v1/workspaces/{workspace_id}/agent-sessions`: list bounded session metadata for active workspace members.
 - `GET /api/v1/workspaces/{workspace_id}/agent-sessions/{session_id}`: read one session and up to 200 most recent visible messages.
 
-Every endpoint requires a verified principal and rechecks active workspace membership. A workspace selector or session UUID does not grant access. Session history is bounded and ordered chronologically. Database constraints bind each message to both its session and workspace, preventing cross-workspace message attachment.
+Every endpoint requires a verified principal and rechecks active workspace membership. A workspace selector or session UUID does not grant access. Session history is bounded and ordered by a database-allocated per-session sequence number, so same-transaction timestamps cannot reverse user/assistant messages. Database constraints bind each message to both its session and workspace, preventing cross-workspace message attachment.
 
 The internal `append_completed_agent_turn` operation writes the user message and final assistant response atomically after a completed turn. It accepts no hidden-reasoning field and is not exposed as a public message-submission endpoint. Agent execution is not yet invoked by these routes; the provider/runtime, workspace dataset registry and job lifecycle must be connected before a public chat endpoint is enabled.
 

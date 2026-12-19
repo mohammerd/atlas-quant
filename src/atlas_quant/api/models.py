@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -196,13 +197,18 @@ class AgentMessage(Base):
             ondelete="CASCADE",
             name="fk_agent_messages_session_workspace",
         ),
+        UniqueConstraint(
+            "session_id", "sequence_number", name="uq_agent_messages_session_sequence"
+        ),
         Index("ix_agent_messages_session_created", "session_id", "created_at", "id"),
+        Index("ix_agent_messages_session_sequence", "session_id", "sequence_number"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     speaker: Mapped[str] = mapped_column(String(16), nullable=False)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

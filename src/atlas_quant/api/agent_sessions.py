@@ -66,6 +66,7 @@ class AgentMessageResponse(BaseModel):
 
     id: UUID
     speaker: str
+    sequence_number: int
     content: str
     created_at: datetime
 
