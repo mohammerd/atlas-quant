@@ -121,7 +121,7 @@ def _strategy(arguments: Mapping[str, object]) -> LongOnlyStrategy:
     if (
         not isinstance(slow, int)
         or isinstance(slow, bool)
-        or fast < slow <= 500
+        or not fast < slow <= 500
     ):
         raise ValueError("slow_window must be an integer greater than fast_window and at most 500")
     return MovingAverageTrend(fast_window=fast, slow_window=slow)
@@ -220,6 +220,10 @@ class AgentToolServices:
         dataset_id = _required_text(arguments, "dataset_id")
         source, bars, digest, provenance = self._load(dataset_id)
         first, last = bars[0], bars[-1]
+        public_provenance = dict(provenance)
+        manifest_path = public_provenance.get("manifest_path")
+        if isinstance(manifest_path, str):
+            public_provenance["manifest_path"] = Path(manifest_path).name
         return {
             "dataset_id": dataset_id,
             "file_name": source.path.name,
@@ -234,7 +238,7 @@ class AgentToolServices:
             "adjustment": first.adjustment,
             "start_timestamp": first.timestamp.isoformat(),
             "end_timestamp": last.timestamp.isoformat(),
-            "provenance": _json_safe(provenance),
+            "provenance": _json_safe(public_provenance),
             "execution": "none",
         }
 
