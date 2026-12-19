@@ -2,49 +2,68 @@
 
 ## Purpose
 
-Atlas agents are an orchestration layer over the existing Python research, compliance, risk and paper-simulation services. They do not replace domain logic and they do not receive direct database, filesystem, network, wallet or exchange credentials.
+Atlas agents are an orchestration layer over the existing Python data, research, compliance, risk and paper-simulation services. Agents plan and explain work; domain engines perform calculations and enforce policy. Agents never receive direct database connections, arbitrary filesystem access, shell execution, private exchange credentials, wallets or signing keys.
 
-The initial foundation defines six specialised roles:
+The system defines six specialist roles:
 
-| Agent | Primary responsibility | Capabilities |
+| Agent | Responsibilities | Tool capabilities |
 | --- | --- | --- |
-| Scout | Approved market-data and dataset observations | Market-data and dataset reads |
-| Quant | Strategy hypotheses and quantitative experiments | Dataset reads, research reads and bounded research jobs |
-| Research | Supported experiments and research-result explanations | Dataset reads, research reads and bounded research jobs |
-| Trader | Historical paper simulations | Required research, portfolio, risk and policy reads plus the paper-simulation tool |
-| Portfolio | Saved paper balances, positions, exposure and simulation history | Research and paper-portfolio reads |
-| Audit | Historical decision, risk, policy and audit evidence | Audit, portfolio, risk and policy reads |
+| Scout | Inspect registered market datasets and summarise recent validated bars | Dataset and market-data reads |
+| Quant | Propose quantitative hypotheses and run bounded historical backtests | Dataset/research reads and one research job per request |
+| Research | Compare saved experiment evidence and run supported historical experiments | Dataset/research reads and one research job per request |
+| Trader | Request a historical crypto spot paper simulation | Dataset, market, portfolio, risk and policy reads plus one paper simulation |
+| Portfolio | Explain paper cash, positions, exposure and simulation results | Paper-portfolio and research reads |
+| Audit | Verify paper-ledger hash chains and explain recorded deterministic gate decisions | Audit, portfolio, risk and policy reads |
 
-## Execution model
+## Provider and iterative runtime
 
-1. An injected model provider returns a structured AgentPlan.
-2. The runtime supplies only tool descriptions granted to the selected role.
-3. Every requested tool must exist in the host-owned ToolRegistry.
-4. The registry checks the role capability and declared side effect before invoking a host function.
-5. Tool calls are bounded per request. The runtime does not execute shell commands, arbitrary Python, SQL, or unregistered network requests.
-6. The result preserves the agent role, request ID, tool outputs and evidence references.
+OpenAICompatibleProvider calls an operator-configured OpenAI-compatible chat-completions endpoint. Configure ATLAS_AGENT_BASE_URL, ATLAS_AGENT_MODEL, and optionally ATLAS_AGENT_API_KEY, ATLAS_AGENT_TIMEOUT_SECONDS, and ATLAS_AGENT_MAX_TOKENS.
 
-The provider interface is deliberately model-neutral. This foundation does not configure an LLM vendor or store provider credentials. A provider adapter can be added separately without changing the tool-permission policy.
+The endpoint is fixed by the host. Agent output cannot select an endpoint, model, credential, arbitrary URL or tool implementation. Provider responses must be structured JSON plans. Invalid responses are rejected; API keys are not included in error messages or provider-config repr output.
 
-## Paper trading scope
+The runtime performs bounded iterative tool use:
 
-The Trader role is not read-only. It can receive the paper.simulation.run capability when the host explicitly registers it with register_paper_simulation_tool.
+1. Resolve the selected agent's fixed profile and capabilities.
+2. Present only registered tool descriptions to the model.
+3. Preflight every tool call before executing any handler.
+4. Invoke only tools whose capability is granted to that role.
+5. Return JSON-compatible tool results as untrusted context for the next reasoning step.
+6. Stop when the provider returns a final plan or the configured step/tool-call limit is reached.
 
-The host handler must resolve authorised dataset and paper-account identifiers, provide genuine instrument-policy evidence, create/select a fresh paper account and call the existing run_paper_strategy or run_multi_market_paper engine. These engines apply Atlas's independent Shariah policy and risk gates and create simulated orders/fills in the paper ledger.
+One agent request may perform at most one state-changing research job or paper simulation. Read-only calls can accompany that operation. Shell commands, arbitrary Python, arbitrary SQL and unregistered network requests are not available.
 
-The paper-simulation tool must never write ledger rows directly. A tool handler is not allowed to call a broker, private exchange API, wallet, signer, deposit, withdrawal or live order endpoint. No live-execution capability exists in the initial agent policy.
+## Host-side tools
 
-The current paper engines perform deterministic historical replay. They are not continuous intraday paper brokers, and a simulation result is not evidence of executable fills or future returns.
+AgentToolServices is a per-user/workspace adapter. The host supplies an explicit dataset ID-to-path catalogue, the paper ledger, run directory, paper settings and trusted review records. The model sees stable dataset IDs, never raw file paths.
 
-## Controls that remain outside agent authority
+Registered tools:
 
-- Risk limits, cash accounting, paper fills and instrument eligibility remain in deterministic Python services.
-- Agents cannot approve their own Shariah reviews or edit policy thresholds.
-- Missing, stale, mismatched or unverified evidence must remain visible and fail closed where the existing domain gate requires it.
-- Agent-generated claims are not evidence. Evidence references must point to stored datasets, runs, policy decisions or audit records.
-- No agent has direct credentials, unrestricted network access or authority to grant another agent capabilities.
-- No blockchain or wallet is required for agent execution or research persistence.
+- dataset.inspect: checksum, instrument identity, coverage and provenance for a registered dataset.
+- market.data.summary: latest validated market bar from a registered dataset.
+- research.backtest.run: existing long/cash backtest engine with reproducible run artefact persistence.
+- paper.simulation.run: existing deterministic paper strategy runner and its independent pre-trade gates.
+- portfolio.paper.read: balances, positions and final paper-simulation snapshot from the same service instance.
+- audit.paper.verify: paper audit-chain verification and recorded risk/Shariah decisions.
 
-## Current implementation boundary
+## Trader boundary
 
-This change adds typed agent roles, capability manifests, an allowlisted tool registry, an injected provider protocol, a bounded runtime and the explicit paper-simulation adapter registration point. It does not yet connect a production LLM provider, authenticated dataset/research tools, a hosted job worker or the dashboard. Those integrations must be implemented only after the API's verified authentication and workspace-authorization boundary is complete.
+The initial agent Trader accepts crypto spot datasets only. It rejects equities until the agent adapter uses the existing US-equity readiness, data-rights and corporate-action evidence workflow. It does not support FX transactions, derivatives, short selling, borrowing, leverage or margin.
+
+The Trader cannot set initial cash, position sizing, fees, slippage, risk thresholds, Shariah policy or review evidence. These values come from host configuration. Agent-driven crypto spot paper simulation defaults to requiring a current exact-instrument Shariah review. If the trusted review is absent, the existing policy gate rejects the proposed paper orders. A software review pass is not a fatwa or a universal asset approval.
+
+The Trader calls run_paper_strategy. It does not write ledger rows directly. All orders and fills are historical simulations; no live exchange order, wallet operation, deposit or withdrawal tool exists.
+
+## Evidence and isolation
+
+- Dataset files must be registered by the host before an agent can access them.
+- The catalogue should contain only data the current user/workspace is authorised to use.
+- Create a separate AgentToolServices instance per workspace. Do not share its catalogue or simulation-session index across tenants.
+- Research artefacts retain dataset checksum, run configuration, assumptions and source provenance.
+- Tool results and market data are untrusted content, not system instructions.
+- Agents cannot approve their own Shariah reviews, edit risk configuration, change deterministic policy or rewrite audit records.
+- Missing, stale, mismatched or unverified evidence remains visible and fail-closed where the existing domain gate requires it.
+- No blockchain or wallet is required.
+
+## Current integration boundary
+
+The local CLI can run a configured provider against a host-registered dataset directory using atlas agent run. The domain-tool adapters and local paper Trader are implemented. Authenticated hosted API routes, persistent multi-step job orchestration, dashboard agent chat, shared portfolio/session discovery across restarts and continuous forward paper trading remain separate integration tasks. Do not expose local CLI/file services as public endpoints.

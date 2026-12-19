@@ -227,6 +227,27 @@ The Trader role is designed to request historical paper simulations through the 
 
 There is no blockchain dependency or wallet integration in the current product. Research datasets, experiment records and audit evidence remain off-chain. See [Agent architecture](docs/AGENTS.md).
 
+### Run a local agent
+
+The first runtime uses an operator-configured OpenAI-compatible chat-completions endpoint. It does not require a vendor-specific SDK.
+
+~~~bash
+export ATLAS_AGENT_BASE_URL="https://your-provider.example/v1"
+export ATLAS_AGENT_MODEL="your-model-name"
+export ATLAS_AGENT_API_KEY="your-secret"
+
+atlas agent run \
+  --role scout \
+  --task "Inspect the available BTC spot dataset and summarise its latest validated bar." \
+  --datasets-dir datasets
+~~~
+
+The CLI registers direct CSV/Parquet files in the selected host-managed directory by filename stem. Agent tool calls receive dataset IDs, never filesystem paths. ATLAS_AGENT_BASE_URL must use HTTPS; HTTP is allowed only for a local development endpoint such as localhost. Keep credentials in environment secrets, never in source control.
+
+The Trader role currently supports historical crypto spot paper simulations only. It uses host-defined cash, fee, slippage and risk settings, and requires trusted exact-instrument Shariah review evidence by default. Supply that evidence through the operator-managed --shariah-reviews file; the agent cannot create or modify approvals. Equities remain on their existing readiness-gated paper workflow until the dedicated agent adapter supports those evidence requirements.
+
+Agent portfolio and audit reads are scoped to the AgentToolServices instance that created the simulation. Create one instance per user/workspace. These local tools are not yet exposed through the hosted API or dashboard.
+
 ## Atlas research dashboard
 
 The responsive analyst dashboard is in apps/dashboard. It uses Next.js App Router, React, TypeScript, Tailwind CSS, repository-owned UI components, Lucide icons, and local-only API routes for development data.
