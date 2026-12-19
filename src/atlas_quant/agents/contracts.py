@@ -42,6 +42,7 @@ class ToolEffect(StrEnum):
 class AgentRequest:
     request_id: str
     task: str
+    context: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.request_id, str) or not self.request_id.strip():
@@ -52,6 +53,19 @@ class AgentRequest:
             raise ValueError("task must not be empty")
         if len(self.task) > 10_000:
             raise ValueError("task must not exceed 10,000 characters")
+        if not isinstance(self.context, Mapping):
+            raise TypeError("context must be a mapping")
+        # Context is passed to an LLM provider; reject arbitrary Python objects
+        # and non-finite numbers before they reach a prompt serializer.
+        import json
+
+        try:
+            encoded_context = json.dumps(dict(self.context), allow_nan=False)
+            if len(encoded_context.encode("utf-8")) > 65_536:
+                raise ValueError("context exceeds the 64 KB limit")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("context must contain only finite JSON-compatible values") from exc
+        object.__setattr__(self, "context", dict(self.context))
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +114,7 @@ class AgentPlan:
     summary: str
     tool_calls: tuple[ToolCall, ...] = ()
     evidence: tuple[EvidenceRef, ...] = ()
+    continue_after_tools: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.summary, str) or not self.summary.strip():
@@ -108,6 +123,10 @@ class AgentPlan:
             raise TypeError("tool_calls must contain ToolCall objects")
         if any(not isinstance(item, EvidenceRef) for item in self.evidence):
             raise TypeError("evidence must contain EvidenceRef objects")
+        if not isinstance(self.continue_after_tools, bool):
+            raise TypeError("continue_after_tools must be a boolean")
+        if self.continue_after_tools and not self.tool_calls:
+            raise ValueError("continue_after_tools requires at least one tool call")
 
 
 @dataclass(frozen=True, slots=True)

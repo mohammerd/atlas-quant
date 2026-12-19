@@ -81,8 +81,8 @@ class ToolRegistry:
             if item.capability in profile.capabilities
         )
 
-    def invoke(self, profile: AgentProfile, call: ToolCall) -> AgentToolResult:
-        """Invoke a tool only after role, capability and effect checks pass."""
+    def resolve(self, profile: AgentProfile, call: ToolCall) -> ToolDefinition:
+        """Validate a tool request without invoking its handler."""
         definition = self._tools.get(call.name)
         if definition is None:
             raise LookupError(f"tool is not registered: {call.name}")
@@ -95,6 +95,11 @@ class ToolRegistry:
             and profile.role is not AgentRole.TRADER
         ):
             raise PermissionError("only the Trader agent may request paper simulations")
+        return definition
+
+    def invoke(self, profile: AgentProfile, call: ToolCall) -> AgentToolResult:
+        """Invoke a tool only after role, capability and effect checks pass."""
+        definition = self.resolve(profile, call)
         output = definition.handler(call.arguments)
         return AgentToolResult(
             tool_name=definition.name,

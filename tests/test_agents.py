@@ -191,3 +191,121 @@ def test_duplicate_tool_registration_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="already registered"):
         registry.register(tool)
+
+
+
+class SequenceProvider:
+    def __init__(self, plans: list[AgentPlan]) -> None:
+        self.plans = list(plans)
+        self.requests: list[AgentRequest] = []
+
+    def plan(
+        self,
+        *,
+        profile: AgentProfile,
+        request: AgentRequest,
+        available_tools: Sequence[dict[str, str]],
+    ) -> AgentPlan:
+        self.requests.append(request)
+        if not self.plans:
+            raise AssertionError("provider received more planning steps than expected")
+        return self.plans.pop(0)
+
+
+def test_runtime_performs_a_followup_reasoning_step_with_tool_results():
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="market.data.summary",
+            description="Read a registered market dataset.",
+            capability=Capability.MARKET_DATA_READ,
+            effect=ToolEffect.READ_ONLY,
+            handler=lambda _: {"instrument_id": "BTCUSDT", "close": "100"},
+        )
+    )
+    provider = SequenceProvider([
+        AgentPlan(
+            summary="I will inspect the market data.",
+            tool_calls=(ToolCall("market.data.summary", {"dataset_id": "btc"}),),
+            continue_after_tools=True,
+        ),
+        AgentPlan(summary="The latest validated close is 100 USDT."),
+    ])
+
+    result = AgentRuntime(provider=provider, tools=registry).execute(
+        AgentRole.SCOUT,
+        AgentRequest(request_id="request-loop", task="Inspect BTC spot data."),
+    )
+
+    assert len(provider.requests) == 2
+    assert provider.requests[1].context["previous_tool_results"][0]["output"]["close"] == "100"
+    assert result.summary == "The latest validated close is 100 USDT."
+    assert len(result.tool_results) == 1
+
+
+def test_runtime_preflights_all_calls_before_invoking_any_handler():
+    registry = ToolRegistry()
+    calls: list[str] = []
+    registry.register(
+        ToolDefinition(
+            name="dataset.inspect",
+            description="Inspect a registered dataset.",
+            capability=Capability.DATASET_READ,
+            effect=ToolEffect.READ_ONLY,
+            handler=lambda _: calls.append("read"),
+        )
+    )
+    provider = StubProvider(
+        AgentPlan(
+            summary="Attempt a permitted and an unregistered call.",
+            tool_calls=(
+                ToolCall("dataset.inspect", {"dataset_id": "btc"}),
+                ToolCall("exchange.place_order", {}),
+            ),
+        )
+    )
+
+    with pytest.raises(LookupError, match="not registered"):
+        AgentRuntime(provider=provider, tools=registry).execute(
+            AgentRole.SCOUT,
+            AgentRequest(request_id="request-preflight", task="Inspect BTC."),
+        )
+    assert calls == []
+
+
+def test_runtime_allows_at_most_one_state_changing_tool_per_request():
+    registry = ToolRegistry()
+    invocation_count = 0
+
+    def start_research(_: object) -> dict[str, str]:
+        nonlocal invocation_count
+        invocation_count += 1
+        return {"job_id": "job-001"}
+
+    registry.register(
+        ToolDefinition(
+            name="research.run",
+            description="Start one approved research run.",
+            capability=Capability.RESEARCH_RUN,
+            effect=ToolEffect.RESEARCH_JOB,
+            handler=start_research,
+        )
+    )
+    provider = SequenceProvider([
+        AgentPlan(
+            summary="Start one research run.",
+            tool_calls=(ToolCall("research.run", {}),),
+            continue_after_tools=True,
+        ),
+        AgentPlan(
+            summary="Try to start another research run.",
+            tool_calls=(ToolCall("research.run", {}),),
+        ),
+    ])
+
+    with pytest.raises(PermissionError, match="at most one"):
+        AgentRuntime(provider=provider, tools=registry).execute(
+            AgentRole.RESEARCH,
+            AgentRequest(request_id="request-one-side-effect", task="Run an experiment."),
+        )
+    assert invocation_count == 1

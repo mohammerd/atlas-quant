@@ -29,7 +29,8 @@ The platform will add specialised agents over the existing research and paper en
 - No US-equity data provider has been approved. Provider rights, listing/reference data, calendar coverage and corporate-action history still require genuine evidence.
 - The forward equity observer records read-only shadow observations; it does not create paper orders or fills. No genuine end-to-end forward paper-ledger observation is evidenced yet.
 - Atlas has no blockchain, wallet, RPC or on-chain transaction dependency. Research and paper workflows run off-chain.
-- No autonomous agent is connected to user funds or execution endpoints.
+- The local specialist-agent runtime has a configurable provider, role-scoped domain tools, reproducible backtests and a gated historical crypto spot paper-simulation path. Authenticated hosted integration, dashboard agent chat, persistent workspace-scoped simulation discovery and continuous forward paper trading remain open.
+- No autonomous agent is connected to user funds or live execution endpoints.
 
 ## Release scope for 9 January
 
@@ -110,7 +111,7 @@ Agents are an orchestration layer over existing Atlas services. They are not sub
 1. **Scout Agent:** monitors approved read-only market-data sources and produces instrument and market-condition observations with provider timestamps and missing-data disclosures.
 2. **Quant Agent:** proposes strategy configurations and research hypotheses, then requests evaluation through the existing research engine. It cannot label a strategy safe or profitable without evidence.
 3. **Research Agent:** selects approved datasets, requests supported backtests or walk-forward experiments, and explains saved results with source and assumption references.
-4. **Trader Agent:** can request a historical paper simulation through a narrowly registered adapter to the existing paper runner. It cannot write directly to the ledger, bypass either gate, or access a live order route.
+4. **Trader Agent:** can request a historical crypto spot paper simulation through a narrowly registered adapter to the existing paper runner. It cannot set risk or policy configuration, supply its own review evidence, write directly to the ledger, bypass either gate, or access a live order route.
 5. **Portfolio Agent:** reads paper balances, positions, exposure, reservations and simulation history. It cannot alter account state.
 6. **Audit Agent:** retrieves recorded decisions and evidence, identifies missing or conflicting records, and explains them. It cannot rewrite audit history.
 
@@ -148,7 +149,7 @@ All must pass on the release candidate:
 ## What can slip without blocking private beta
 
 - Any optional blockchain proof anchoring or wallet integration.
-- Agent catalogue beyond the first read-only research/quant workflows.
+- Authenticated hosted agent endpoints, dashboard agent chat, persistent orchestration across restarts and continuous forward paper trading.
 - Advanced market-news ingestion, predictive agents and strategy search.
 - Public APIs, marketplace, mobile app, USSD/SMS, and live execution.
 

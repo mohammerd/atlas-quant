@@ -71,6 +71,35 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("demo", help="Run local research-only compliance demo")
 
+    agent = sub.add_parser("agent", help="Run a local Atlas specialist agent")
+    agent_commands = agent.add_subparsers(dest="agent_command", required=True)
+    agent_run = agent_commands.add_parser(
+        "run", help="Run one specialist agent with registered workspace tools"
+    )
+    agent_run.add_argument(
+        "--role",
+        required=True,
+        choices=["scout", "quant", "research", "trader", "portfolio", "audit"],
+    )
+    agent_run.add_argument("--task", required=True, help="Natural-language task for the agent")
+    agent_run.add_argument(
+        "--datasets-dir",
+        default=os.environ.get("ATLAS_AGENT_DATASETS_DIR", "datasets"),
+        help="Host-managed directory of approved CSV/Parquet datasets",
+    )
+    agent_run.add_argument(
+        "--ledger",
+        default=os.environ.get("ATLAS_AGENT_LEDGER_PATH", ".atlas/paper-ledger.sqlite3"),
+    )
+    agent_run.add_argument(
+        "--run-dir",
+        default=os.environ.get("ATLAS_AGENT_RUN_DIR", ".atlas/runs"),
+    )
+    agent_run.add_argument(
+        "--shariah-reviews",
+        help="Trusted operator-managed exact-instrument Shariah review JSON",
+    )
+
     data = sub.add_parser("data", help="Market-data utilities")
     commands = data.add_subparsers(dest="data_command", required=True)
     for name, help_text in (("validate", "Validate canonical OHLC CSV or Parquet"), ("report", "Summarize CSV or Parquet coverage")):
@@ -377,6 +406,54 @@ def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
             transaction_scope=str(payload.get("transaction_scope", "spot")),
         )
     return reviews
+
+
+def _run_agent(args: argparse.Namespace) -> int:
+    """Run a local agent using only the operator-registered dataset catalogue."""
+    from atlas_quant.agents.contracts import AgentRequest
+    from atlas_quant.agents.providers import (
+        OpenAICompatibleConfig,
+        OpenAICompatibleProvider,
+    )
+    from atlas_quant.agents.runtime import AgentRuntime
+    from atlas_quant.agents.services import AgentToolServices, build_agent_tool_registry
+
+    data_root = Path(args.datasets_dir).expanduser().resolve(strict=True)
+    if not data_root.is_dir():
+        raise ValueError("--datasets-dir must be a directory")
+
+    datasets: dict[str, Path] = {}
+    for candidate in sorted(data_root.iterdir()):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        if candidate.suffix.casefold() not in {".csv", ".parquet"}:
+            continue
+        dataset_id = candidate.stem
+        if dataset_id in datasets:
+            raise ValueError(
+                f"dataset ID collision for {dataset_id!r}; use unique CSV/Parquet basenames"
+            )
+        datasets[dataset_id] = candidate.resolve(strict=True)
+    if not datasets:
+        raise ValueError("no host-registered CSV or Parquet datasets found in --datasets-dir")
+
+    provider = OpenAICompatibleProvider(OpenAICompatibleConfig.from_environment())
+    services = AgentToolServices(
+        datasets=datasets,
+        ledger=PaperLedger(args.ledger),
+        run_dir=args.run_dir,
+        shariah_reviews=_read_shariah_reviews(args.shariah_reviews),
+    )
+    runtime = AgentRuntime(
+        provider=provider,
+        tools=build_agent_tool_registry(services),
+    )
+    execution = runtime.execute(
+        args.role,
+        AgentRequest(request_id=uuid.uuid4().hex, task=args.task),
+    )
+    print(json.dumps(_json_safe(execution), indent=2, allow_nan=False))
+    return 0
 
 
 def _run_paper_simulation(args: argparse.Namespace) -> int:
@@ -1254,6 +1331,8 @@ def main() -> int:
         print(run_demo())
         return 0
     try:
+        if args.command == "agent":
+            return _run_agent(args)
         if args.command == "research":
             if args.research_command == "backtest":
                 return _run_research_backtest(args)
@@ -1398,7 +1477,7 @@ def main() -> int:
             row = f" row={issue.row_number}" if issue.row_number is not None else ""
             print(f"{issue.code}{row}: {issue.message}")
         return 0 if report.is_valid else 1
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, LookupError, TypeError) as exc:
         print(f"ATLAS ERROR: {exc}", file=sys.stderr)
         return 2
 
