@@ -1,9 +1,10 @@
-"""Provider-neutral mapping from verified identity subjects to Atlas users."""
+"""Provider-neutral identity resolution and authenticated-principal dependency."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from uuid import UUID
 
+from fastapi import HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -55,3 +56,19 @@ def resolve_verified_identity(
         identity_provider=identity.provider,
         subject=identity.subject,
     )
+
+
+def require_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
+    """Require a principal installed by trusted, upstream identity-verification middleware.
+
+    Client headers and request bodies are never accepted as identity evidence. Until
+    an OIDC/JWT adapter installs the internal principal, protected API routes return 401.
+    """
+    principal = getattr(request.state, "atlas_principal", None)
+    if not isinstance(principal, AuthenticatedPrincipal):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return principal

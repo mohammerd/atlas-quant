@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import Engine
 
+from atlas_quant.api.agent_sessions import router as agent_sessions_router
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.health import router as health_router
 from atlas_quant.api.settings import Settings
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.database_engine = engine
     app.state.session_factory = create_session_factory(engine) if engine is not None else None
     app.include_router(health_router)
+    app.include_router(agent_sessions_router)
 
     if config.cors_origins:
         app.add_middleware(

@@ -1,4 +1,4 @@
-"""Persistence models for users, external identities and workspaces."""
+"""Persistence models for users, identities, workspaces and agent sessions."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -10,8 +10,10 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -138,3 +140,70 @@ class WorkspaceMembership(Base):
 
     user: Mapped[User] = relationship(back_populates="memberships")
     workspace: Mapped[Workspace] = relationship(back_populates="memberships")
+
+
+class AgentSession(Base):
+    """Durable conversation container owned by exactly one workspace."""
+
+    __tablename__ = "agent_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('scout', 'quant', 'research', 'trader', 'portfolio', 'audit')",
+            name="ck_agent_sessions_role",
+        ),
+        CheckConstraint("status IN ('active', 'archived')", name="ck_agent_sessions_status"),
+        CheckConstraint("length(title) BETWEEN 1 AND 120", name="ck_agent_sessions_title"),
+        UniqueConstraint("id", "workspace_id", name="uq_agent_sessions_id_workspace"),
+        Index("ix_agent_sessions_workspace_updated", "workspace_id", "updated_at"),
+        Index("ix_agent_sessions_creator", "created_by_user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AgentMessage(Base):
+    """A user message or final assistant response; never a hidden reasoning trace."""
+
+    __tablename__ = "agent_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "speaker IN ('user', 'assistant')", name="ck_agent_messages_speaker"
+        ),
+        CheckConstraint(
+            "length(content) BETWEEN 1 AND 20000", name="ck_agent_messages_content"
+        ),
+        ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_sessions.id", "agent_sessions.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_agent_messages_session_workspace",
+        ),
+        Index("ix_agent_messages_session_created", "session_id", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    speaker: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
