@@ -129,7 +129,7 @@ def get_agent_messages(
     statement = (
         select(AgentMessage)
         .where(*criteria)
-        .order_by(AgentMessage.created_at.desc(), AgentMessage.id.desc())
+        .order_by(AgentMessage.sequence_number.desc())
         .limit(limit)
     )
     messages = list(db.scalars(statement).all())
@@ -159,6 +159,26 @@ def append_completed_agent_turn(
         workspace_id=workspace_id,
         allowed_roles=RESEARCH_ROLES,
     )
+    # Lock the parent session before allocating sequence numbers. PostgreSQL holds
+    # this row lock until commit, serialising concurrent appends to the same session.
+    record = db.scalar(
+        select(AgentSession)
+        .where(
+            AgentSession.id == session_id,
+            AgentSession.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if record is None:
+        raise WorkspaceNotFound("workspace session not found")
+    last_sequence = db.scalar(
+        select(func.coalesce(func.max(AgentMessage.sequence_number), 0)).where(
+            AgentMessage.session_id == session_id,
+            AgentMessage.workspace_id == workspace_id,
+        )
+    ) or 0
+    next_sequence = int(last_sequence) + 1
+
     for label, content in (
         ("user_content", user_content),
         ("assistant_content", assistant_content),
@@ -170,12 +190,14 @@ def append_completed_agent_turn(
         session_id=session_id,
         workspace_id=workspace_id,
         speaker="user",
+        sequence_number=next_sequence,
         content=user_content,
     )
     assistant_message = AgentMessage(
         session_id=session_id,
         workspace_id=workspace_id,
         speaker="assistant",
+        sequence_number=next_sequence + 1,
         content=assistant_content,
     )
     record.updated_at = datetime.now(UTC)
