@@ -219,16 +219,13 @@ The initial API slice exposes `/api/v1/health/live` and `/api/v1/health/ready`. 
 
 The current delivery plan and January 2027 private-beta scope are maintained in [docs/ROADMAP.md](docs/ROADMAP.md). Backend sequencing and remaining real-data evidence gates are documented in [docs/PRE_BACKEND_EXIT_CRITERIA.md](docs/PRE_BACKEND_EXIT_CRITERIA.md).
 
-## Base research proof commitments
+## Agent foundation
 
-Atlas includes an experimental commitment format and a minimal Solidity registry for a future Base Sepolia proof-anchor workflow. The Python CLI creates and verifies a local, salted commitment bundle; it does not submit a blockchain transaction. The contract stores only a 32-byte digest, submitter address and timestamp. The payload and salt remain private and must be backed up securely.
+Atlas is introducing a provider-independent agent runtime with specialised Scout, Quant, Research, Trader, Portfolio and Audit roles. Agents receive only explicitly registered tools and role-specific capabilities.
 
-~~~bash
-atlas proof create --input research-record.json --output .atlas/proofs/research-proof.json
-atlas proof verify --input .atlas/proofs/research-proof.json
-~~~
+The Trader role is designed to request historical paper simulations through the existing paper engine. The existing deterministic risk and Shariah policy gates remain authoritative. No agent can access live order routing, exchange-private APIs, wallets, signing keys, deposits or withdrawals.
 
-See [Base proof anchoring](docs/BASE_PROOF_ANCHORING.md) for the contract, threat model and testnet boundary. This prototype does not connect a wallet, move funds, or authorize live trading.
+There is no blockchain dependency or wallet integration in the current product. Research datasets, experiment records and audit evidence remain off-chain. See [Agent architecture](docs/AGENTS.md).
 
 ## Atlas research dashboard
 
@@ -251,8 +248,9 @@ The dashboard is currently a local preview. It does not connect to live market f
 - src/atlas_quant/compliance/policy.py — configured instrument and transaction eligibility rules.
 - src/atlas_quant/research/ — baseline strategies, portfolio research, and model evaluation.
 - src/atlas_quant/paper/ — paper contracts, local ledger, order-level cash reservations, pre-trade checks, and single-/multi-market historical paper runners.
+- src/atlas_quant/agents/ — specialised agent profiles, permissions, tool registry, and provider-neutral orchestration runtime.
 - apps/dashboard/ — responsive research interface.
-- docs/ — architecture, research protocol, data contracts, paper-ledger rules, and release gates.
+- docs/ — architecture, agent boundaries, research protocol, data contracts, paper-ledger rules, and release gates.
 - tests/ — unit and integration tests.
 
 ## Current limitations

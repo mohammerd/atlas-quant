@@ -26,7 +26,7 @@ Do not use backend progress to imply that an equity provider has been approved o
 - Historical single-instrument and multi-market paper runners with independent pre-trade controls, cash reservations and local audit-chain verification.
 - Local-only dataset/experiment dashboard APIs and saved paper-run views. They remain unavailable in production until protected API replacements exist.
 - A read-only forward equity observer that records snapshots and shadow strategy weights. It is separate from the paper ledger and does not create paper orders or fills.
-- Base proof commitment format and Solidity registry source with Python/Foundry tests. No wallet/RPC adapter or Base deployment exists yet.
+- The agent runtime defines role-scoped tools; the Trader role is limited to the existing deterministic paper-simulation engines.
 
 The implementation is substantially broader than the previous version of this document described. Existing code and automated tests are not, on their own, proof that a provider's external claims or a dataset's real-world completeness have been independently authenticated.
 
@@ -132,7 +132,6 @@ The backend can be implemented in parallel with real-data qualification. The bet
 
 The following do not have to be complete for a private research/paper beta, provided they remain clearly disabled or scoped out:
 
-- Base Sepolia deployment and user wallet integration.
 - Agent catalogue beyond scoped read-only research assistance.
 - A selected commercial US-equity data provider where rights have not been agreed.
 - FX transaction simulation, derivatives and all live execution.
