@@ -67,3 +67,10 @@ The Trader calls run_paper_strategy. It does not write ledger rows directly. All
 ## Current integration boundary
 
 The local CLI can run a configured provider against a host-registered dataset directory using atlas agent run. The domain-tool adapters and local paper Trader are implemented. Authenticated hosted API routes, persistent multi-step job orchestration, dashboard agent chat, shared portfolio/session discovery across restarts and continuous forward paper trading remain separate integration tasks. Do not expose local CLI/file services as public endpoints.
+
+
+## Durable workspace sessions (current API milestone)
+
+The API now persists agent-session metadata and visible completed-turn messages in Postgres. Sessions are owned by one workspace, and messages use a composite database foreign key to bind them to both the session and workspace. Reads re-check active membership; creation requires owner, admin or researcher role. The session-history endpoints fail closed with HTTP 401 unless trusted identity middleware installs an `AuthenticatedPrincipal` in request state after token verification.
+
+Only the visible user prompt and final assistant response are persisted by the internal atomic turn writer. Hidden reasoning is not part of the transcript schema. The new HTTP routes create sessions, list session metadata and read a bounded transcript. They do not yet execute an agent turn or accept public message submissions. Provider/runtime orchestration, durable job status, workspace dataset registration and a production OIDC/JWT adapter remain the next integration steps. Do not expose the API publicly until that identity adapter is configured.

@@ -206,6 +206,8 @@ def test_alembic_initial_migration_upgrades_and_downgrades_sqlite(tmp_path, monk
             "user_identities",
             "workspaces",
             "workspace_memberships",
+            "agent_sessions",
+            "agent_messages",
             "alembic_version",
         }.issubset(table_names)
     finally:
