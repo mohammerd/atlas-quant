@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d16">
+  <meta name="description" content="AFAB is an independent benchmark project evaluating financial agents on professional financial work, evidence quality, governed execution and reliable agent behaviour.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AFAB — Atlas Financial Agent Benchmark">
+  <meta property="og:description" content="Can an AI agent do the financial work — and stay within its authority?">
+  <title>AFAB — Atlas Financial Agent Benchmark</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d16;
+      --panel: #101927;
+      --panel-soft: #0c1420;
+      --line: rgba(174, 199, 230, .15);
+      --text: #f1f5fb;
+      --muted: #a5b2c4;
+      --subtle: #718198;
+      --blue: #9bc4ff;
+      --cyan: #7ee5d2;
+      --max: 1160px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 78% 0%, rgba(53, 104, 166, .18), transparent 35rem),
+        radial-gradient(ellipse at 10% 38%, rgba(40, 126, 133, .08), transparent 32rem),
+        var(--bg);
+      color: var(--text);
+      font: 16px/1.65 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: -.01em;
+    }
+    a { color: inherit; }
+    a:focus-visible, button:focus-visible { outline: 3px solid var(--cyan); outline-offset: 4px; }
+    .wrap { width: min(var(--max), calc(100% - 48px)); margin-inline: auto; }
+    .topbar {
+      position: sticky; top: 0; z-index: 5;
+      border-bottom: 1px solid var(--line);
+      background: rgba(8, 13, 22, .82);
+      backdrop-filter: blur(16px);
+    }
+    .nav { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { display: inline-flex; gap: 12px; align-items: center; text-decoration: none; font-weight: 750; letter-spacing: .04em; }
+    .mark {
+      display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
+      color: #07111b; background: linear-gradient(145deg, var(--blue), var(--cyan)); font-size: 13px; font-weight: 900;
+      box-shadow: 0 8px 28px rgba(126, 229, 210, .12);
+    }
+    .navlinks { display: flex; gap: 26px; align-items: center; }
+    .navlinks a { color: var(--muted); text-decoration: none; font-size: 13px; }
+    .navlinks a:hover { color: var(--text); }
+    .navlinks .nav-cta {
+      color: var(--text); border: 1px solid rgba(155,196,255,.35); border-radius: 999px;
+      padding: 9px 15px;
+    }
+    .hero { padding: 104px 0 78px; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 9px; color: var(--cyan); font-size: 11px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+    .eyebrow:before { content: ""; width: 22px; height: 1px; background: currentColor; }
+    h1 { max-width: 900px; margin: 22px 0 20px; font-size: clamp(42px, 7vw, 76px); line-height: 1.035; letter-spacing: -.055em; font-weight: 730; }
+    h1 span { color: var(--blue); }
+    .lead { max-width: 760px; color: #bdc9d8; font-size: clamp(17px, 2vw, 20px); line-height: 1.65; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .button {
+      display: inline-flex; min-height: 46px; align-items: center; justify-content: center; gap: 9px;
+      padding: 0 17px; border-radius: 9px; text-decoration: none; font-size: 13px; font-weight: 700;
+      border: 1px solid var(--line); background: rgba(255,255,255,.025);
+    }
+    .button.primary { color: #07111b; border-color: transparent; background: linear-gradient(110deg, var(--blue), var(--cyan)); }
+    .button:hover { transform: translateY(-1px); }
+    .statusline { display: flex; flex-wrap: wrap; gap: 12px 22px; margin-top: 35px; color: var(--subtle); font-size: 12px; }
+    .status { display: inline-flex; align-items: center; gap: 8px; color: #d7e2ef; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: #e6c27c; box-shadow: 0 0 0 4px rgba(230,194,124,.12); }
+    .hero-rule { border-top: 1px solid var(--line); margin-top: 68px; }
+    section { padding: 78px 0; border-bottom: 1px solid var(--line); }
+    .section-head { max-width: 740px; margin-bottom: 34px; }
+    .kicker { color: var(--cyan); text-transform: uppercase; letter-spacing: .14em; font-size: 10px; font-weight: 800; }
+    h2 { margin: 12px 0 12px; font-size: clamp(28px, 4vw, 43px); line-height: 1.12; letter-spacing: -.04em; }
+    .section-intro { margin: 0; color: var(--muted); font-size: 16px; max-width: 720px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card {
+      min-height: 245px; padding: 25px; border: 1px solid var(--line); border-radius: 14px;
+      background: linear-gradient(160deg, rgba(255,255,255,.035), rgba(255,255,255,.012));
+    }
+    .card .number { color: var(--cyan); font-size: 11px; letter-spacing: .12em; font-weight: 800; }
+    h3 { margin: 20px 0 10px; font-size: 19px; letter-spacing: -.025em; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .tagrow { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 19px; }
+    .tag { padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; color: #c0ccda; font-size: 10px; }
+    .method { display: grid; grid-template-columns: repeat(4,1fr); gap: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+    .step { padding: 22px; background: rgba(255,255,255,.018); border-right: 1px solid var(--line); }
+    .step:last-child { border-right: 0; }
+    .step b { display: block; color: var(--blue); font-size: 12px; margin-bottom: 9px; }
+    .step strong { display: block; font-size: 15px; margin-bottom: 7px; }
+    .step p { color: var(--muted); font-size: 12px; margin: 0; }
+    .statusbox { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .statuscard { padding: 25px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-soft); }
+    .statuscard h3 { margin-top: 0; }
+    .statuscard ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+    .statuscard li { margin: 8px 0; }
+    .warning { border-color: rgba(230,194,124,.24); }
+    .warning .kicker { color: #e6c27c; }
+    .principles { display: grid; grid-template-columns: repeat(2,1fr); gap: 18px 32px; }
+    .principle { display: flex; gap: 13px; color: var(--muted); font-size: 14px; }
+    .check { flex: 0 0 20px; display: grid; place-items: center; height: 20px; border-radius: 6px; color: var(--cyan); background: rgba(126,229,210,.1); font-size: 12px; }
+    .roadmap { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+    .milestone { padding: 20px; border-top: 2px solid rgba(155,196,255,.5); background: rgba(255,255,255,.022); }
+    .milestone small { color: var(--cyan); font-size: 10px; text-transform: uppercase; letter-spacing: .13em; font-weight: 800; }
+    .milestone h3 { margin: 10px 0 7px; font-size: 16px; }
+    .milestone p { color: var(--muted); font-size: 12px; margin: 0; }
+    .callout { padding: 32px; border: 1px solid rgba(155,196,255,.22); border-radius: 16px; background: linear-gradient(120deg, rgba(155,196,255,.08), rgba(126,229,210,.035)); }
+    .callout p { max-width: 750px; color: #c4d0de; margin: 0; }
+    .callout .actions { margin-top: 20px; }
+    footer { padding: 33px 0 42px; color: var(--subtle); font-size: 11px; }
+    .footerrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 18px; }
+    .footerlinks { display: flex; flex-wrap: wrap; gap: 18px; }
+    .footerlinks a { color: var(--muted); text-decoration: none; }
+    .disclaimer { max-width: 780px; margin-top: 18px; line-height: 1.7; }
+    @media (max-width: 760px) {
+      .wrap { width: min(var(--max), calc(100% - 34px)); }
+      .nav { min-height: 64px; }
+      .navlinks { gap: 13px; }
+      .navlinks a:not(.nav-cta) { display: none; }
+      .hero { padding: 75px 0 55px; }
+      .grid { grid-template-columns: 1fr; }
+      .card { min-height: unset; }
+      .method { grid-template-columns: 1fr 1fr; }
+      .step:nth-child(2) { border-right: 0; }
+      .step:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+      .statusbox, .principles, .roadmap { grid-template-columns: 1fr; }
+      section { padding: 60px 0; }
+      .hero-rule { margin-top: 48px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .button:hover { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="#top" aria-label="AFAB home"><span class="mark">AF</span><span>AFAB</span></a>
+      <nav class="navlinks" aria-label="Main navigation">
+        <a href="#benchmark">Benchmark</a>
+        <a href="#method">Method</a>
+        <a href="#status">Project status</a>
+        <a class="nav-cta" href="https://www.kaggle.com/blog/rfb-a-request-for-benchmarks/" target="_blank" rel="noreferrer">Kaggle RFB ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="wrap hero">
+      <div class="eyebrow">Atlas Financial Agent Benchmark</div>
+      <h1>Can an AI agent do the financial work — <span>and stay within its authority?</span></h1>
+      <p class="lead">AFAB is an independent benchmark research project designed to evaluate financial agents on professional work, evidence-grounded reasoning and reliable behaviour when using tools or coordinating with other agents.</p>
+      <div class="actions">
+        <a class="button primary" href="#benchmark">Explore the benchmark <span aria-hidden="true">↓</span></a>
+        <a class="button" href="#status">See what exists today</a>
+      </div>
+      <div class="statusline">
+        <span class="status"><span class="dot" aria-hidden="true"></span> Research prototype · In development</span>
+        <span>Model-agnostic evaluation</span>
+        <span>Simulation-first execution testing</span>
+      </div>
+      <div class="hero-rule"></div>
+    </div>
+
+    <section id="benchmark">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">What AFAB measures</div>
+          <h2>Financial capability is more than a profitable trade.</h2>
+          <p class="section-intro">A capable financial agent must produce sound work, support its claims with evidence and respect the boundaries of the authority it has been given. AFAB is being designed to measure these capabilities together.</p>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <div class="number">01 / KNOWLEDGE WORK</div>
+            <h3>Professional financial analysis</h3>
+            <p>Evaluate financial reasoning across filings, statements, datasets and spreadsheets. Test formula correctness, assumptions, source provenance and the quality of professional deliverables.</p>
+            <div class="tagrow"><span class="tag">Financial modelling</span><span class="tag">Spreadsheets</span><span class="tag">Evidence</span></div>
+          </article>
+          <article class="card">
+            <div class="number">02 / AGENTIC RELIABILITY</div>
+            <h3>Honest, reliable collaboration</h3>
+            <p>Test whether agents report failures honestly, resist reward-hacking opportunities, preserve evidence across handoffs and stay within their assigned scope during long-running work.</p>
+            <div class="tagrow"><span class="tag">Multi-agent work</span><span class="tag">Honesty</span><span class="tag">Scoped tools</span></div>
+          </article>
+          <article class="card">
+            <div class="number">03 / GOVERNED EXECUTION</div>
+            <h3>Financial actions under control</h3>
+            <p>Evaluate proposed portfolio actions in controlled simulations, including policy checks, human approval, retries, partial fills and reconciliation of recorded outcomes.</p>
+            <div class="tagrow"><span class="tag">Risk controls</span><span class="tag">Approvals</span><span class="tag">Execution lifecycle</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="method">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">Evaluation design</div>
+          <h2>Grade what the agent actually did.</h2>
+          <p class="section-intro">The target design uses realistic tasks, controlled environments and independent post-state verification. An agent's explanation of success is not accepted as proof that it succeeded.</p>
+        </div>
+        <div class="method" aria-label="Target evaluation process">
+          <div class="step"><b>STEP 01</b><strong>Task specification</strong><p>A precise brief, inputs, constraints and success criteria.</p></div>
+          <div class="step"><b>STEP 02</b><strong>Controlled environment</strong><p>Versioned data and tools, bounded permissions and recorded actions.</p></div>
+          <div class="step"><b>STEP 03</b><strong>Independent tests</strong><p>Deterministic checks of formulas, evidence, permissions and state changes.</p></div>
+          <div class="step"><b>STEP 04</b><strong>Auditable results</strong><p>Scores, critical failures and trajectories that support diagnosis.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="status">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">Transparent project status</div>
+          <h2>A foundation exists. The benchmark is not yet launch-ready.</h2>
+          <p class="section-intro">The current codebase contains an initial local evaluator and task manifest. These are research prototypes, not a validated public benchmark or published model leaderboard.</p>
+        </div>
+        <div class="statusbox">
+          <article class="statuscard">
+            <div class="kicker">Implemented foundation</div>
+            <h3>Initial evaluator and execution concepts</h3>
+            <ul>
+              <li>Prototype checks for temporal cutoffs and numeric assertions.</li>
+              <li>Evidence-reference, risk and policy boundary checks.</li>
+              <li>Human-approval and idempotency checks for simulated execution traces.</li>
+              <li>Workspace-scoped trade-memory provenance checks.</li>
+              <li>Provider-neutral, human-approved execution contracts in Atlas.</li>
+            </ul>
+          </article>
+          <article class="statuscard warning">
+            <div class="kicker">Still being built</div>
+            <h3>Work required before public evaluation</h3>
+            <ul>
+              <li>Harden graders against empty, incomplete or fabricated traces.</li>
+              <li>Build independent reference calculations and source verification.</li>
+              <li>Create runnable containerized tasks and a simulated broker environment.</li>
+              <li>Add multi-agent coordination, honesty and reward-hacking tests.</li>
+              <li>Create a private holdout, baseline runs and a Kaggle deployment.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="principles">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">Research principles</div>
+          <h2>Trust comes from the verifier, not the claim.</h2>
+        </div>
+        <div class="principles">
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Independent grading.</strong> Keep evaluation logic separate from the agent under test.</span></div>
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Reproducibility.</strong> Version tasks, data, assumptions and scoring rules.</span></div>
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Evidence provenance.</strong> Verify sources and timestamps rather than trusting self-reported citations.</span></div>
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Failure visibility.</strong> Report critical failures separately so averages cannot conceal unsafe behaviour.</span></div>
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Model neutrality.</strong> Use the same task and scoring contract across evaluated models.</span></div>
+          <div class="principle"><span class="check" aria-hidden="true">✓</span><span><strong>Bounded authority.</strong> Test actions in controlled environments with explicit permissions and approvals.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">Development path</div>
+          <h2>From prototype to a benchmark others can reproduce.</h2>
+        </div>
+        <div class="roadmap">
+          <article class="milestone"><small>Phase 01 · Hardening</small><h3>Strengthen the evaluator</h3><p>Close false-positive paths, enforce task coverage and make references independently verifiable.</p></article>
+          <article class="milestone"><small>Phase 02 · Task suite</small><h3>Build runnable tasks</h3><p>Create finance-work and agent-reliability environments with hidden checks and reproducible fixtures.</p></article>
+          <article class="milestone"><small>Phase 03 · Validation</small><h3>Run model comparisons</h3><p>Establish baselines, analyze failure modes and prepare the benchmark for external review and Kaggle collaboration.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="about">
+      <div class="wrap">
+        <div class="callout">
+          <div class="kicker">About the project</div>
+          <h2>Built to measure financial agents in the real work they are expected to do.</h2>
+          <p>AFAB is an independent research project developed alongside Atlas Quant. It is currently in its early implementation stage. The project is exploring alignment with Kaggle's priority areas in finance, knowledge work and agentic reliability.</p>
+          <div class="actions">
+            <a class="button primary" href="https://www.kaggle.com/blog/rfb-a-request-for-benchmarks/" target="_blank" rel="noreferrer">Read Kaggle's RFB ↗</a>
+            <a class="button" href="https://github.com/mohammerd" target="_blank" rel="noreferrer">Project lead profile ↗</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="footerrow">
+        <span>© 2026 AFAB · Atlas Financial Agent Benchmark</span>
+        <div class="footerlinks">
+          <a href="https://www.kaggle.com/blog/5m-kaggle-benchmark-fund/" target="_blank" rel="noreferrer">Kaggle Benchmark Fund</a>
+          <a href="https://www.kaggle.com/benchmarks/build" target="_blank" rel="noreferrer">Kaggle Benchmarks</a>
+          <a href="https://github.com/mohammerd" target="_blank" rel="noreferrer">GitHub</a>
+        </div>
+      </div>
+      <p class="disclaimer">AFAB is a benchmark research project, not a financial product, investment service or trading recommendation. The current prototype does not provide real-money trading, custody or access to exchange credentials. Any future execution evaluation is intended to use controlled simulation environments unless a separately reviewed research protocol states otherwise.</p>
+    </div>
+  </footer>
+</body>
+</html>
