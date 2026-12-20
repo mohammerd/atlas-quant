@@ -15,7 +15,7 @@ from atlas_quant.agents.contracts import (
 )
 from atlas_quant.agents.profiles import AgentProfile, get_agent_profile
 from atlas_quant.agents.registry import ToolDefinition, ToolRegistry
-from atlas_quant.agents.runtime import AgentRuntime
+from atlas_quant.agents.runtime import AgentExecutionCancelled, AgentRuntime
 
 
 class StubProvider:
@@ -309,3 +309,32 @@ def test_runtime_allows_at_most_one_state_changing_tool_per_request():
             AgentRequest(request_id="request-one-side-effect", task="Run an experiment."),
         )
     assert invocation_count == 1
+
+
+
+def test_cooperative_cancellation_prevents_tool_invocation():
+    registry = ToolRegistry()
+    invocations: list[str] = []
+    registry.register(
+        ToolDefinition(
+            name="dataset.inspect",
+            description="Inspect a registered dataset.",
+            capability=Capability.DATASET_READ,
+            effect=ToolEffect.READ_ONLY,
+            handler=lambda _: invocations.append("called"),
+        )
+    )
+    provider = StubProvider(
+        AgentPlan(
+            summary="Inspect the dataset.",
+            tool_calls=(ToolCall("dataset.inspect", {"dataset_id": "btc"}),),
+        )
+    )
+
+    with pytest.raises(AgentExecutionCancelled):
+        AgentRuntime(provider=provider, tools=registry).execute(
+            AgentRole.SCOUT,
+            AgentRequest(request_id="request-cancel", task="Inspect the registered dataset."),
+            should_cancel=lambda: True,
+        )
+    assert invocations == []

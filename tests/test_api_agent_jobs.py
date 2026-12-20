@@ -5,7 +5,6 @@ from collections.abc import Sequence
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from atlas_quant.agents.contracts import AgentPlan, AgentRequest
 from atlas_quant.agents.profiles import AgentProfile
@@ -265,3 +264,44 @@ def test_job_http_endpoints_require_principal_and_enforce_workspace_scope(tmp_pa
         )
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
+
+
+def test_expired_worker_lease_fails_job_without_automatic_replay(database):
+    from datetime import UTC, datetime, timedelta
+
+    from atlas_quant.api.agent_job_store import claim_next_agent_job
+
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Run one bounded research job.",
+        )
+        job_id = job.id
+        claimed = claim_next_agent_job(
+            db,
+            worker_id="worker-that-will-die",
+            lease_seconds=30,
+        )
+        assert claimed is not None
+        assert claimed.id == job_id
+        claimed.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db.commit()
+
+    with factory() as db:
+        assert claim_next_agent_job(
+            db,
+            worker_id="replacement-worker",
+            lease_seconds=30,
+        ) is None
+        db.commit()
+
+    with factory() as db:
+        expired = db.get(AgentJob, job_id)
+        assert expired.status == "failed"
+        assert expired.error_code == "worker_lease_expired"
+        assert expired.attempts == 1
