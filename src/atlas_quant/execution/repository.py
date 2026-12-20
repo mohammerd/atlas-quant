@@ -9,11 +9,12 @@ import hashlib
 import json
 import sqlite3
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Iterator, Protocol
+from typing import Protocol
 
 from atlas_quant.execution.contracts import (
     BrokerOrderReceipt,
