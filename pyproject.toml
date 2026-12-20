@@ -31,7 +31,7 @@ atlas = "atlas_quant.cli:main"
 atlas-agent-worker = "atlas_quant.api.worker_entrypoint:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/atlas_quant"]
+packages = ["src/atlas_quant", "benchmarks"]
 
 [tool.pytest.ini_options]
 addopts = "-q"
