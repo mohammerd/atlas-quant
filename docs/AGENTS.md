@@ -74,3 +74,10 @@ The local CLI can run a configured provider against a host-registered dataset di
 The API now persists agent-session metadata and visible completed-turn messages in Postgres. Sessions are owned by one workspace, and messages use a composite database foreign key to bind them to both the session and workspace. Reads re-check active membership; creation requires owner, admin or researcher role. The session-history endpoints fail closed with HTTP 401 unless trusted identity middleware installs an `AuthenticatedPrincipal` in request state after token verification.
 
 Only the visible user prompt and final assistant response are persisted by the internal atomic turn writer. Hidden reasoning is not part of the transcript schema. The new HTTP routes create sessions, list session metadata and read a bounded transcript. They do not yet execute an agent turn or accept public message submissions. Provider/runtime orchestration, durable job status, workspace dataset registration and a production OIDC/JWT adapter remain the next integration steps. Do not expose the API publicly until that identity adapter is configured.
+
+
+## Durable job queue and worker boundary
+
+The API can enqueue workspace-scoped agent jobs without calling the LLM in the request process. Jobs have explicit queued/running/succeeded/failed/cancelled states, a leased worker claim, cancellation flags and structured results. A separate `atlas-agent-worker` process executes jobs through an operator-supplied workspace runtime factory. A worker with an expired lease fails the job rather than automatically replaying a possibly non-idempotent research or paper-simulation side effect. Cancellation is cooperative between provider/tool checkpoints and cannot interrupt an in-flight tool handler.
+
+The runtime factory owns the workspace dataset catalogue, paper ledger, provider configuration and Shariah review mapping. Job context is untrusted request data and cannot provide host file paths, provider URLs, secrets or tool handlers. Production deployment still requires trusted OIDC/JWT middleware to install the internal authenticated principal before any private API route can be used.

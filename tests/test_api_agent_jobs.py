@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+
+from atlas_quant.agents.contracts import AgentPlan, AgentRequest
+from atlas_quant.agents.profiles import AgentProfile
+from atlas_quant.agents.registry import ToolRegistry
+from atlas_quant.agents.runtime import AgentRuntime
+from atlas_quant.api.agent_job_store import (
+    enqueue_agent_job,
+    get_agent_job,
+    request_agent_job_cancellation,
+)
+from atlas_quant.api.agent_session_store import create_agent_session
+from atlas_quant.api.auth import AuthenticatedPrincipal
+from atlas_quant.api.database import create_session_factory
+from atlas_quant.api.main import create_app
+from atlas_quant.api.models import AgentJob, AgentMessage, Base, User
+from atlas_quant.api.settings import Settings
+from atlas_quant.api.worker import AgentJobWorker
+from atlas_quant.api.workspaces import WorkspaceNotFound, create_workspace
+
+
+class StubProvider:
+    def __init__(self, summary: str = "The requested research review is complete.") -> None:
+        self.summary = summary
+
+    def plan(
+        self,
+        *,
+        profile: AgentProfile,
+        request: AgentRequest,
+        available_tools: Sequence[dict[str, str]],
+    ) -> AgentPlan:
+        return AgentPlan(summary=self.summary)
+
+
+@pytest.fixture
+def database(tmp_path):
+    engine = create_engine(
+        f"sqlite+pysqlite:///{(tmp_path / 'agent-jobs.sqlite3').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(engine)
+    factory = create_session_factory(engine)
+    yield engine, factory
+    engine.dispose()
+
+
+def create_owner_session(factory):
+    with factory() as db:
+        owner = User()
+        db.add(owner)
+        db.flush()
+        workspace = create_workspace(db, owner_user_id=owner.id, name="Quant workspace")
+        agent_session = create_agent_session(
+            db,
+            user_id=owner.id,
+            workspace_id=workspace.id,
+            role="research",
+            title="Research session",
+        )
+        ids = owner.id, workspace.id, agent_session.id
+        db.commit()
+        return ids
+
+
+def build_runtime(workspace_id):
+    assert workspace_id is not None
+    return AgentRuntime(provider=StubProvider(), tools=ToolRegistry())
+
+
+def test_job_is_durable_and_worker_persists_final_transcript(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Review the latest registered dataset.",
+            context={"dataset_id": "btc-spot"},
+        )
+        job_id = job.id
+        db.commit()
+
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=build_runtime,
+        worker_id="test-worker",
+    )
+    assert worker.run_once() is True
+    with factory() as db:
+        saved = get_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            job_id=job_id,
+        )
+        messages = (
+            db.query(AgentMessage)
+            .filter(AgentMessage.session_id == session_id)
+            .order_by(AgentMessage.sequence_number)
+            .all()
+        )
+        assert saved.status == "succeeded"
+        assert saved.attempts == 1
+        assert saved.result is not None
+        assert saved.result["summary"] == "The requested research review is complete."
+        assert [(item.speaker, item.content) for item in messages] == [
+            ("user", "Review the latest registered dataset."),
+            ("assistant", "The requested research review is complete."),
+        ]
+        assert worker.run_once() is False
+
+
+def test_queued_job_can_be_cancelled_and_is_never_claimed(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Run an experiment.",
+        )
+        job_id = job.id
+        cancelled = request_agent_job_cancellation(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            job_id=job_id,
+        )
+        db.commit()
+        assert cancelled.status == "cancelled"
+
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=build_runtime,
+        worker_id="cancel-test-worker",
+    )
+    assert worker.run_once() is False
+    with factory() as db:
+        assert db.get(AgentJob, job_id).status == "cancelled"
+
+
+def test_non_member_cannot_read_another_workspaces_job(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Inspect portfolio evidence.",
+        )
+        job_id = job.id
+        outsider = User()
+        db.add(outsider)
+        db.flush()
+        outsider_id = outsider.id
+        db.commit()
+
+    with factory() as db:
+        with pytest.raises(WorkspaceNotFound):
+            get_agent_job(
+                db,
+                user_id=outsider_id,
+                workspace_id=workspace_id,
+                job_id=job_id,
+            )
+
+
+def test_worker_records_safe_failure_category(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Test a provider outage.",
+        )
+        job_id = job.id
+        db.commit()
+
+    def broken_runtime(workspace_id):
+        raise RuntimeError("private provider response with sensitive content")
+
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=broken_runtime,
+        worker_id="failure-worker",
+    )
+    assert worker.run_once() is True
+    with factory() as db:
+        failed = db.get(AgentJob, job_id)
+        assert failed.status == "failed"
+        assert failed.error_code == "RuntimeError"
+        assert failed.result is None
+
+
+def test_job_http_endpoints_require_principal_and_enforce_workspace_scope(tmp_path):
+    database_path = tmp_path / "http-agent-jobs.sqlite3"
+    app = create_app(
+        Settings(
+            environment="test",
+            database_url=f"sqlite+pysqlite:///{database_path.as_posix()}",
+        )
+    )
+    Base.metadata.create_all(app.state.database_engine)
+    with app.state.session_factory() as db:
+        owner = User()
+        db.add(owner)
+        db.flush()
+        workspace = create_workspace(db, owner_user_id=owner.id, name="HTTP workspace")
+        agent_session = create_agent_session(
+            db,
+            user_id=owner.id,
+            workspace_id=workspace.id,
+            role="research",
+        )
+        owner_id, workspace_id, session_id = owner.id, workspace.id, agent_session.id
+        db.commit()
+
+    @app.middleware("http")
+    async def test_identity_adapter(request, call_next):
+        if request.headers.get("x-test-auth") == "trusted-test-principal":
+            request.state.atlas_principal = AuthenticatedPrincipal(
+                user_id=owner_id,
+                identity_provider="test",
+                subject="test-owner",
+            )
+        return await call_next(request)
+
+    path = f"/api/v1/workspaces/{workspace_id}/agent-jobs"
+    with TestClient(app) as client:
+        assert client.post(
+            path,
+            json={"session_id": str(session_id), "task": "Run a check."},
+        ).status_code == 401
+        created = client.post(
+            path,
+            headers={"x-test-auth": "trusted-test-principal"},
+            json={"session_id": str(session_id), "task": "Run a check."},
+        )
+        assert created.status_code == 202
+        job_id = created.json()["id"]
+        assert client.get(
+            f"{path}/{job_id}",
+            headers={"x-test-auth": "trusted-test-principal"},
+        ).status_code == 200
+        cancelled = client.post(
+            f"{path}/{job_id}/cancel",
+            headers={"x-test-auth": "trusted-test-principal"},
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+
+
+def test_expired_worker_lease_fails_job_without_automatic_replay(database):
+    from datetime import UTC, datetime, timedelta
+
+    from atlas_quant.api.agent_job_store import claim_next_agent_job
+
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Run one bounded research job.",
+        )
+        job_id = job.id
+        claimed = claim_next_agent_job(
+            db,
+            worker_id="worker-that-will-die",
+            lease_seconds=30,
+        )
+        assert claimed is not None
+        assert claimed.id == job_id
+        claimed.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db.commit()
+
+    with factory() as db:
+        assert claim_next_agent_job(
+            db,
+            worker_id="replacement-worker",
+            lease_seconds=30,
+        ) is None
+        db.commit()
+
+    with factory() as db:
+        expired = db.get(AgentJob, job_id)
+        assert expired.status == "failed"
+        assert expired.error_code == "worker_lease_expired"
+        assert expired.attempts == 1

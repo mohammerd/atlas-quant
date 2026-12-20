@@ -1,43 +1,57 @@
-# API identity, workspace and agent-session foundation
+# API identity, workspace, sessions and durable agent jobs
 
 ## Identity and tenant model
 
-- `users`: internal Atlas user records. Email is optional metadata, not an authentication credential.
-- `user_identities`: unique external issuer + subject mapping. Identity subjects must be verified by an upstream OIDC/JWT adapter before they are resolved to an internal user.
-- `workspaces`: tenant boundary for private research data.
-- `workspace_memberships`: per-workspace roles (owner, admin, researcher, reviewer, viewer), with revocation timestamps.
-- `agent_sessions`: durable, workspace-owned agent conversation containers.
-- `agent_messages`: bounded visible user messages and final assistant responses, linked to a session and its workspace with a composite foreign key and a durable per-session sequence number.
+- `users` and `user_identities` map verified external subjects to active Atlas accounts.
+- `workspaces` and `workspace_memberships` form the tenant boundary and role policy.
+- `agent_sessions` persist conversations.
+- `agent_messages` persist visible user messages and final assistant replies, ordered by a durable per-session sequence.
+- `agent_jobs` store queued/running/completed work, request context, lease state, cancellation, and structured final results.
 
-## Authorization rules
+## Identity and authorization
 
-All private workspace queries must be scoped by both the authenticated internal user and workspace ID. A workspace ID supplied by a browser is only a selector; it is never proof of access. Use `require_workspace_role` before reading or mutating workspace-owned resources. Return the same not-found result for absent workspaces and non-members to reduce resource enumeration.
+Every private API endpoint requires an internal `AuthenticatedPrincipal` installed by trusted middleware after cryptographic identity verification. Client headers and request-body user IDs are not trusted. The current repository includes identity resolution but does not ship a production OIDC/JWT middleware adapter. Until one is configured, protected routes return HTTP 401. Do not expose the API publicly without that adapter.
 
-The role helpers are policy primitives, not a complete HTTP authentication implementation. Do not trust user IDs from request bodies, headers, or query parameters. Do not create accounts automatically from unverified email claims. An upstream identity adapter must validate token signature, issuer, audience, expiry, and token-use claims before calling `resolve_verified_identity`.
+Every operation re-checks current workspace membership. Job submission and cancellation require owner, admin or researcher role. Viewers and reviewers may read jobs if they have active workspace membership. A workspace ID or job UUID is never proof of access.
 
-Protected session routes require trusted middleware to install an `AuthenticatedPrincipal` at `request.state.atlas_principal`. The application does not infer identity from browser-supplied headers. With no verified principal installed, routes return HTTP 401. A test middleware can simulate this trusted boundary; it is not a production identity provider.
+## Agent job endpoints
 
-## Agent session endpoints
+- `POST /api/v1/workspaces/{workspace_id}/agent-jobs`: enqueue one agent request. The JSON body contains `session_id`, `task` (up to 10,000 characters), and optional JSON `context` (up to 64 KB).
+- `GET /api/v1/workspaces/{workspace_id}/agent-jobs/{job_id}`: inspect state and the final structured result.
+- `POST /api/v1/workspaces/{workspace_id}/agent-jobs/{job_id}/cancel`: cancel queued work immediately or request cooperative cancellation of running work.
 
-- `POST /api/v1/workspaces/{workspace_id}/agent-sessions`: create an empty session. Owner, admin and researcher memberships can create sessions.
-- `GET /api/v1/workspaces/{workspace_id}/agent-sessions`: list bounded session metadata for active workspace members.
-- `GET /api/v1/workspaces/{workspace_id}/agent-sessions/{session_id}`: read one session and up to 200 most recent visible messages.
+The HTTP request never calls the model. Enqueuing a job and appending its user message happen in one database transaction. A successful worker completion stores the final assistant message, structured output and job status atomically. Only visible prompts and final assistant summaries enter the conversation transcript; hidden reasoning traces are not persisted.
 
-Every endpoint requires a verified principal and rechecks active workspace membership. A workspace selector or session UUID does not grant access. Session history is bounded and ordered by a database-allocated per-session sequence number, so same-transaction timestamps cannot reverse user/assistant messages. Database constraints bind each message to both its session and workspace, preventing cross-workspace message attachment.
+## Worker process
 
-The internal `append_completed_agent_turn` operation writes the user message and final assistant response atomically after a completed turn. It accepts no hidden-reasoning field and is not exposed as a public message-submission endpoint. Agent execution is not yet invoked by these routes; the provider/runtime, workspace dataset registry and job lifecycle must be connected before a public chat endpoint is enabled.
+Workers poll the database and claim jobs under row locks. Each claim receives a lease and one execution attempt. An expired lease is marked failed instead of automatically replayed: this avoids an unsafe automatic duplicate if a worker crashes after a non-idempotent research or paper-simulation tool has already run but before its result is committed. Retrying requires a new user-submitted job.
 
-## Migrations
+The worker checks cancellation and current workspace research permission between model/tool steps. Cancellation cannot interrupt an in-flight provider HTTP call or a tool handler already executing; it is cooperative at runtime checkpoints. Tool execution remains bounded by the existing agent runtime, tool allowlist, risk checks and Shariah review gates.
 
-Set `ATLAS_DATABASE_URL` to a PostgreSQL connection URL, then run:
+The worker requires an operator-supplied runtime factory because dataset catalogues, paper ledgers, and policy/review configurations are host-owned and workspace-specific. Configure `ATLAS_AGENT_RUNTIME_FACTORY` as `module.path:callable`. The callable is imported by the worker process and must return a function with signature `(workspace_id: UUID) -> AgentRuntime`. That function constructs the workspace's trusted `AgentToolServices`, provider and tool registry. Never derive dataset paths, ledger locations or provider credentials from job context.
+
+Example deployment configuration:
+
+```bash
+ATLAS_DATABASE_URL=postgresql+psycopg://...
+ATLAS_AGENT_BASE_URL=https://your-openai-compatible-provider/v1
+ATLAS_AGENT_MODEL=your-configured-model
+ATLAS_AGENT_API_KEY=...
+ATLAS_AGENT_RUNTIME_FACTORY=my_atlas_runtime:build_runtime_factory
+atlas-agent-worker
+```
+
+Install the API extra before running migrations or starting a worker:
 
 ```bash
 python -m pip install -e ".[api]"
 alembic upgrade head
 ```
 
-Generate later schema changes with Alembic and review generated migrations before applying them. Do not use `Base.metadata.create_all` in production; it is only suitable for isolated tests.
+A runtime factory might create an `OpenAICompatibleProvider` from operator environment settings and return a callable that uses the supplied workspace ID to resolve only operator-managed datasets, a workspace-specific PaperLedger, and trusted compliance settings. The factory module is deployment code; it is not loaded from user-supplied job data.
 
-## Deployment boundary
+## Operational boundaries
 
-This API is not ready for public production traffic until a trusted OIDC/JWT adapter installs the authenticated principal. Keep the API private until token verification is configured and every private route is tested under real identity-provider tokens. No live exchange execution, wallet, signing or withdrawal operation is exposed.
+This milestone adds a durable queue and worker execution interface, not live trading. Trader tools remain historical crypto spot paper simulations only, using the existing cash-only engine, deterministic risk controls and configured Shariah review policy. There are no exchange trading credentials, live order, wallet, signing, deposit or withdrawal capabilities.
+
+The API does not start workers automatically. Deploy at least one separately managed `atlas-agent-worker` process alongside the API after the runtime factory and identity middleware are configured. Configure database backups, monitoring and worker restart supervision operationally. Result payloads are capped at 1 MB; transcript pages remain bounded.
