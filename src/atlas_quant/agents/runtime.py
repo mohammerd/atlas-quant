@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from atlas_quant.agents.contracts import (
@@ -16,6 +16,10 @@ from atlas_quant.agents.contracts import (
 )
 from atlas_quant.agents.profiles import AgentProfile, get_agent_profile
 from atlas_quant.agents.registry import ToolRegistry
+
+
+class AgentExecutionCancelled(RuntimeError):
+    """Raised when a durable job receives a cooperative cancellation request."""
 
 
 class AgentProvider(Protocol):
@@ -63,7 +67,13 @@ class AgentRuntime:
         self._max_tool_calls = max_tool_calls
         self._max_steps = max_steps
 
-    def execute(self, role: AgentRole | str, request: AgentRequest) -> AgentExecution:
+    def execute(
+        self,
+        role: AgentRole | str,
+        request: AgentRequest,
+        *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> AgentExecution:
         """Run a bounded tool loop and return the final provider summary and evidence."""
         if not isinstance(request, AgentRequest):
             raise TypeError("request must be an AgentRequest")
@@ -76,6 +86,8 @@ class AgentRuntime:
         final_summary = ""
 
         for step in range(self._max_steps):
+            if should_cancel is not None and should_cancel():
+                raise AgentExecutionCancelled("agent job cancellation requested")
             plan = self._provider.plan(
                 profile=profile,
                 request=current_request,
@@ -107,10 +119,11 @@ class AgentRuntime:
                     "an agent request may perform at most one research or paper side effect"
                 )
 
-            step_results = [
-                self._tools.invoke(profile, call)
-                for call in plan.tool_calls
-            ]
+            step_results: list[AgentToolResult] = []
+            for call in plan.tool_calls:
+                if should_cancel is not None and should_cancel():
+                    raise AgentExecutionCancelled("agent job cancellation requested")
+                step_results.append(self._tools.invoke(profile, call))
             all_results.extend(step_results)
 
             if not plan.continue_after_tools:
