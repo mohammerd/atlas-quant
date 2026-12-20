@@ -64,3 +64,14 @@ The transactional paper ledger remains separate from analytical Parquet files. S
 - Freqtrade licence: https://github.com/freqtrade/freqtrade/blob/develop/LICENSE
 - vectorbt licence: https://github.com/polakowo/vectorbt/blob/master/LICENSE.md
 - DuckDB / Polars integration: https://www.duckdb.org/docs/current/guides/python/polars
+
+## Selective review — 20 December 2026
+
+| Project | Verified licence | Atlas decision |
+|---|---|---|
+| [TradeMemory Protocol](https://github.com/mnemox-ai/tradememory-protocol) | MIT (master LICENSE checked 20 December 2026) | Adopt the design pattern for closed-trade recall and chained audit evidence. Atlas implements its own workspace-scoped outcome store. Do not embed the upstream single-tenant SQLite server/MCP service or use its integrated DQS calibration as an alpha/risk authority; upstream LIMITATIONS.md marks that calibration as research-stage/unvalidated. |
+| [Vibe-Trading](https://github.com/HKUDS/Vibe-Trading) | MIT (main LICENSE checked 20 December 2026) | Use its staged research workflow and broker lifecycle documentation as reference material. Keep Atlas's own data contracts, backtest, walk-forward, portfolio and agent-job engines. No Vibe-Trading runtime or broker code is copied into Atlas. Do not import its optional/bundled Qlib feature assets without their separate notices and licence review. |
+
+The new TradeMemory-inspired store is a small Atlas-native component; it records realized outcomes only when trusted host code supplies a closed-trade record. It is workspace-scoped, append-only, idempotent on (workspace_id, trade_id) and hash-verifiable. It does not make predictions, rank strategies or alter policy/risk decisions.
+
+The Vibe-Trading-inspired work is architectural rather than a package dependency: Atlas retains its own plan → ground → research/backtest → validate → persist evidence flow. Research agents remain unable to approve or submit live orders.

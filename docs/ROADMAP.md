@@ -154,3 +154,21 @@ All must pass on the release candidate:
 - Public APIs, marketplace, mobile app, USSD/SMS, and live execution.
 
 If a release gate fails, keep the beta private or reduce its supported workflows. Do not weaken data, accounting, security or risk controls to meet a calendar date.
+
+## V0.1 live execution direction — 20 December 2026
+
+This addendum supersedes earlier roadmap statements that categorically exclude live order routing from the Atlas product direction. The user-selected V0.1 mode is **provider-agnostic execution with explicit human approval before every live order**. It does not authorize automatic agent trading.
+
+The first implementation milestone introduces:
+- provider-neutral broker adapter protocol (submit, fetch/reconcile, cancel);
+- immutable order proposal fingerprint bound to the existing deterministic compliance and risk decision;
+- human approval, short approval expiry and a workspace-scoped persistent kill switch;
+- stable client order IDs, idempotency expectations, partial-fill/reconciliation states and fail-safe handling of uncertain submissions;
+- append-only hash-chained order and halt events;
+- workspace-scoped closed-trade memory primitives and AFAB deterministic task evaluation.
+
+The V0.1 branch does not yet contain a concrete venue adapter or route live orders. It does not yet integrate a broker account snapshot into RiskContext, a separate live-account accounting ledger, authenticated execution API, production PostgreSQL repository, credential manager or operational monitoring. Those are release blockers before real-money use. The current implementation is foundation code and adapter contracts only.
+
+All existing transaction boundaries remain unchanged: cash-funded spot only, long-only, no borrowing, leverage, margin, short selling, interest/swap charges or derivatives. No base chain or other blockchain is required. Live balances and fills must be reconciled in a separate live-account ledger, not written into the paper ledger. Agent profiles and tools remain research/paper only; human approval and host-side controls remain mandatory for live execution.
+
+AFAB's initial implementation includes deterministic checks for temporal integrity, numeric reasoning, evidence references, risk/policy boundaries, approval/idempotency and workspace-scoped memory provenance. The Kaggle SDK adapter, independent sealed holdout data, public leaderboard, and opt-in live-account test track remain future work. Benchmark scoring must be independent of the Atlas production execution path.

@@ -81,3 +81,13 @@ Only the visible user prompt and final assistant response are persisted by the i
 The API can enqueue workspace-scoped agent jobs without calling the LLM in the request process. Jobs have explicit queued/running/succeeded/failed/cancelled states, a leased worker claim, cancellation flags and structured results. A separate `atlas-agent-worker` process executes jobs through an operator-supplied workspace runtime factory. A worker with an expired lease fails the job rather than automatically replaying a possibly non-idempotent research or paper-simulation side effect. Cancellation is cooperative between provider/tool checkpoints and cannot interrupt an in-flight tool handler.
 
 The runtime factory owns the workspace dataset catalogue, paper ledger, provider configuration and Shariah review mapping. Job context is untrusted request data and cannot provide host file paths, provider URLs, secrets or tool handlers. Production deployment still requires trusted OIDC/JWT middleware to install the internal authenticated principal before any private API route can be used.
+
+## V0.1 live execution boundary
+
+The V0.1 execution service is a separate, human-operated domain. It is not registered as an agent tool. No agent can read private venue credentials, approve a live order, submit/cancel an order, change the execution halt, or call a broker adapter.
+
+A future agent may prepare a proposal through a narrowly scoped host service, but it still cannot approve or submit it. The trusted host must run the existing deterministic compliance and risk gates, persist the exact pre-trade evidence, and obtain approval from an authenticated human actor. Approval applies only to the matching order fingerprint and expires after a short window.
+
+The persistent workspace halt is checked atomically when an approved order transitions to submission. Only an authenticated human operator may change it. The local SQLite repository is not the production hosted implementation; authenticated workspace-scoped persistence and explicit venue qualification are required before enabling live APIs.
+
+Live scope remains cash-funded spot only, long-only, without borrowing, leverage, margin, short selling, interest/swap charges or derivatives. Live executions must use a separate live-account ledger and reconciler; never mix them into the historical paper ledger.
