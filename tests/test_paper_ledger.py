@@ -21,7 +21,7 @@ from atlas_quant.paper.contracts import (
     RiskDecision,
     RiskOutcome,
 )
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 from atlas_quant.paper.ledger import (
     AccountNotFoundError,
     InsufficientCashError,
@@ -167,6 +167,7 @@ def make_gate_decision(
         risk_decision=risk,
         review=review,
         allowed=allowed,
+        intent_fingerprint=order_intent_fingerprint(order.intent),
     )
 
 
