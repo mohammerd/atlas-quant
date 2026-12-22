@@ -157,6 +157,21 @@ def test_proposal_rejects_same_id_with_different_order_parameters(tmp_path) -> N
         )
 
 
+def test_submission_rejects_order_changed_after_approval(tmp_path) -> None:
+    service, _ = _service(tmp_path)
+    evaluated_request = _request(quantity=Decimal("0.01"))
+    proposal, decision = _approved_order(service, evaluated_request)
+    altered_request = _request(quantity=Decimal("0.02"))
+    broker = FakeBroker()
+
+    with pytest.raises(ExecutionApprovalError, match="exact order intent"):
+        service.submit(
+            proposal.order_id, altered_request, decision, broker,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+    assert broker.submissions == 0
+
+
 def test_proposal_is_not_submitted_without_human_approval(tmp_path) -> None:
     service, repository = _service(tmp_path)
     request = _request()
@@ -285,6 +300,7 @@ def test_timeout_after_venue_acceptance_can_reconcile_earlier_receipt(tmp_path) 
         proposal.order_id, broker, workspace_id=WORKSPACE
     )
     assert reconciled.state is ExecutionState.SUBMITTED
+    assert reconciled.updated_at >= unknown.updated_at
     assert broker.submissions == 1
     assert repository.verify_audit_chain(
         proposal.order_id, workspace_id=WORKSPACE
