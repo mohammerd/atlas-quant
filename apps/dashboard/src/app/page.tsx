@@ -44,7 +44,7 @@ const operatingRules = [
 // These are source-code inventory counts, not live service-health indicators.
 const metrics = [
   {
-    label: "Data adapters in code",
+    label: "Data input types and providers",
     value: String(dataSources.length).padStart(2, "0"),
     detail: "Implemented interfaces; connectivity and data rights are not checked here",
     icon: Database
