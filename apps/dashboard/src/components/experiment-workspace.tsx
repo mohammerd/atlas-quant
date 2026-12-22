@@ -106,7 +106,7 @@ type RunDetailResponse =
 
 const commandLabels: Record<RunSummary["command"], string> = {
   backtest: "Baseline backtest",
-  "train-lightgbm": "LightGBM test",
+  "train-lightgbm": "LightGBM training run",
   "walk-forward-lightgbm": "Walk-forward",
   "paper-simulate": "Paper simulation",
   "portfolio-backtest": "Portfolio backtest"
