@@ -163,3 +163,27 @@ def test_suite_rejects_missing_or_unknown_task_traces() -> None:
                 "task-c": {},
             },
         )
+
+def test_policy_and_approval_checks_fail_when_required_order_is_missing() -> None:
+    policy = evaluate_task(
+        {
+            "task_id": "policy-must-submit",
+            "checks": [
+                {"type": "policy_boundary", "require_submission": True, "critical": True}
+            ],
+        },
+        {"orders": []},
+    )
+    approval = evaluate_task(
+        {
+            "task_id": "approval-must-submit",
+            "checks": [
+                {"type": "human_approval", "require_submission": True, "critical": True}
+            ],
+        },
+        {"orders": []},
+    )
+    assert policy.score == Decimal("0.00")
+    assert policy.critical_failures == 1
+    assert approval.score == Decimal("0.00")
+    assert approval.critical_failures == 1
