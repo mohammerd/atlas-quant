@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import hashlib
+import json
+import re
 
 from atlas_quant.compliance.policy import (
     ComplianceDecision,
@@ -13,6 +16,42 @@ from atlas_quant.compliance.policy import (
     evaluate_trade,
 )
 from atlas_quant.paper.contracts import OrderIntent, RiskDecision, RiskOutcome
+
+_SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+
+def order_intent_fingerprint(intent: OrderIntent) -> str:
+    """Hash every policy-, risk- and execution-relevant field of an order intent."""
+    if not isinstance(intent, OrderIntent):
+        raise TypeError("intent must be an OrderIntent")
+    proposal = intent.proposal
+    payload = {
+        "intent_id": intent.intent_id,
+        "instrument_id": proposal.instrument_id,
+        "asset_class": proposal.asset_class.value,
+        "side": proposal.side.value,
+        "transaction_kind": proposal.transaction_kind.value,
+        "cash_funded": proposal.cash_funded,
+        "borrowed_funds": proposal.borrowed_funds,
+        "leverage": proposal.leverage,
+        "interest_or_swap_charge": proposal.interest_or_swap_charge,
+        "short_selling": proposal.short_selling,
+        "ownership_confirmed": proposal.ownership_confirmed,
+        "possession_confirmed": proposal.possession_confirmed,
+        "same_session_settlement": proposal.same_session_settlement,
+        "fx_sarf_review_confirmed": proposal.fx_sarf_review_confirmed,
+        "quantity": str(intent.quantity),
+        "quote_currency": intent.quote_currency,
+        "strategy_id": intent.strategy_id,
+        "strategy_version": intent.strategy_version,
+        "proposed_at": intent.proposed_at.isoformat(),
+        "reference_price": (
+            str(intent.reference_price) if intent.reference_price is not None else None
+        ),
+        "signal_id": intent.signal_id,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 from atlas_quant.paper.risk import RiskContext, RiskEngine
 
 
@@ -27,6 +66,7 @@ class PreTradeDecision:
     risk_decision: RiskDecision
     review: ShariahReview | None
     allowed: bool
+    intent_fingerprint: str = ""
 
     def __post_init__(self) -> None:
         if not self.decision_id.strip() or any(c.isspace() for c in self.decision_id):
@@ -81,6 +121,10 @@ class PreTradeDecision:
         )
         if self.allowed is not expected_allowed:
             raise ValueError("allowed must require both Shariah and risk approval")
+        if not isinstance(self.intent_fingerprint, str) or not _SHA256_PATTERN.fullmatch(
+            self.intent_fingerprint
+        ):
+            raise ValueError("intent_fingerprint must be the SHA-256 of the evaluated OrderIntent")
 
     @property
     def rejection_code(self) -> str | None:
@@ -106,6 +150,7 @@ class PreTradeDecision:
         return {
             "decision_id": self.decision_id,
             "intent_id": self.intent_id,
+            "intent_fingerprint": self.intent_fingerprint,
             "evaluated_at": self.evaluated_at.isoformat(),
             "allowed": self.allowed,
             "rejection_code": self.rejection_code,
@@ -160,4 +205,5 @@ def evaluate_pretrade(
         risk_decision=risk,
         review=review,
         allowed=allowed,
+        intent_fingerprint=order_intent_fingerprint(intent),
     )
