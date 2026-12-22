@@ -31,7 +31,7 @@ from atlas_quant.paper.ledger import (
     LedgerIntegrityError,
     PaperLedger,
 )
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
 
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -115,6 +115,7 @@ def _buy_position(ledger, *, quantity="2", asset_class=AssetClass.EQUITY):
         risk_decision=risk,
         review=_review(),
         allowed=True,
+        intent_fingerprint=order_intent_fingerprint(intent),
     )
     ledger.record_pretrade_decision(
         "corporate-actions-account", order.order_id, gate
@@ -456,6 +457,7 @@ def test_dividend_receivable_survives_sale_before_payment(tmp_path):
         ),
         review=_review(),
         allowed=True,
+        intent_fingerprint=order_intent_fingerprint(intent),
     )
     ledger.record_pretrade_decision(
         "corporate-actions-account", order.order_id, gate
