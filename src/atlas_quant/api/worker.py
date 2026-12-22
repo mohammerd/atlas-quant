@@ -7,7 +7,7 @@ from decimal import Decimal
 from enum import Enum
 import json
 import logging
-from threading import Event
+from threading import Event, Lock, Thread
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -88,6 +88,7 @@ class AgentJobWorker:
         runtime_factory: RuntimeFactory,
         worker_id: str | None = None,
         lease_seconds: int = 300,
+        heartbeat_interval_seconds: float | None = None,
     ) -> None:
         if not callable(runtime_factory):
             raise TypeError("runtime_factory must be callable")
@@ -100,10 +101,18 @@ class AgentJobWorker:
             raise ValueError("worker_id must be non-empty")
         if len(selected_worker_id) > 128:
             raise ValueError("worker_id must not exceed 128 characters")
+        interval = min(30.0, lease_seconds / 3) if heartbeat_interval_seconds is None else heartbeat_interval_seconds
+        if (
+            not isinstance(interval, (int, float))
+            or isinstance(interval, bool)
+            or not 0.01 <= interval <= 30
+        ):
+            raise ValueError("heartbeat_interval_seconds must be between 0.01 and 30")
         self._session_factory = session_factory
         self._runtime_factory = runtime_factory
         self._worker_id = selected_worker_id
         self._lease_seconds = lease_seconds
+        self._heartbeat_interval_seconds = float(interval)
 
     @property
     def worker_id(self) -> str:
@@ -128,17 +137,49 @@ class AgentJobWorker:
             request_id = str(job.id)
             db.commit()
 
-        def should_cancel() -> bool:
-            with self._session_factory() as heartbeat_db:
-                proceed = heartbeat_agent_job(
-                    heartbeat_db,
-                    job_id=job_id,
-                    worker_id=self._worker_id,
-                    lease_seconds=self._lease_seconds,
-                )
-                heartbeat_db.commit()
-                return not proceed
+        heartbeat_stop = Event()
+        heartbeat_lost = Event()
+        heartbeat_lock = Lock()
 
+        def renew_lease() -> bool:
+            if heartbeat_lost.is_set():
+                return False
+            try:
+                with heartbeat_lock:
+                    with self._session_factory() as heartbeat_db:
+                        proceed = heartbeat_agent_job(
+                            heartbeat_db,
+                            job_id=job_id,
+                            worker_id=self._worker_id,
+                            lease_seconds=self._lease_seconds,
+                        )
+                        heartbeat_db.commit()
+                if not proceed:
+                    heartbeat_lost.set()
+                return proceed
+            except Exception as exc:
+                logger.warning(
+                    "Atlas agent job %s lease heartbeat failed with %s",
+                    job_id,
+                    type(exc).__name__,
+                )
+                heartbeat_lost.set()
+                return False
+
+        def should_cancel() -> bool:
+            return heartbeat_lost.is_set() or not renew_lease()
+
+        def keep_lease_alive() -> None:
+            while not heartbeat_stop.wait(self._heartbeat_interval_seconds):
+                if not renew_lease():
+                    return
+
+        heartbeat_thread = Thread(
+            target=keep_lease_alive,
+            name=f"atlas-job-heartbeat-{job_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
         try:
             runtime = self._runtime_factory(workspace_id)
             if not isinstance(runtime, AgentRuntime):
@@ -148,7 +189,12 @@ class AgentJobWorker:
                 AgentRequest(request_id=request_id, task=task, context=context),
                 should_cancel=should_cancel,
             )
+            if heartbeat_lost.is_set():
+                raise AgentExecutionCancelled("agent job lease or workspace access was lost")
             payload = execution_payload(execution)
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=self._heartbeat_interval_seconds + 1)
         except AgentExecutionCancelled:
             with self._session_factory() as db:
                 cancel_claimed_agent_job(db, job_id=job_id, worker_id=self._worker_id)
