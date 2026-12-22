@@ -223,12 +223,12 @@ export default function OverviewPage() {
           <Link href="/audit" className="text-link">Review audit and observation boundaries <ArrowRight size={13} /></Link>
         </Panel>
 
-        <Panel title="Recent activity" subtitle="Research runs are stored locally and are not fabricated for this overview.">
+        <Panel title="Paper portfolio" subtitle="Open the local paper workspace to inspect saved historical simulations.">
           <EmptyState
             icon={Wallet}
-            title="Open your paper portfolio"
-            description="Inspect saved simulations, balances, positions, fills and the risk decisions recorded for each local run."
-            link={{ href: "/paper", label: "View paper portfolio" }}
+            title="Review saved paper simulations"
+            description="The paper workspace shows saved local run artefacts when they exist. No live account balances or broker activity are connected."
+            link={{ href: "/paper", label: "Open paper workspace" }}
           />
         </Panel>
       </div>
