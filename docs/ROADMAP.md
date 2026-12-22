@@ -20,7 +20,7 @@ The platform will add specialised agents over the existing research and paper en
 - US daily-equity readiness checks are wired to the CLI and research-promotion evidence. Split and cash-dividend accounting has implementation and regression coverage.
 - The dashboard has its design foundation, responsive mobile navigation, keyboard accessibility, reusable data tables and an improved paper portfolio workspace.
 - PRs #44 and #45 delivered dashboard navigation and reusable table foundations.
-- The API identity and workspace schema foundation is present; verified token authentication and protected data routes remain to be completed.
+- The API includes identity/workspace schemas, workspace-scoped agent-session and durable-job endpoints, and a separate worker entrypoint. Trusted OIDC/JWT verification middleware, hosted dataset/research/paper APIs, worker deployment and operator runtime configuration remain incomplete; private routes fail closed until identity middleware is installed.
 
 ### Still local-only or not operationally qualified
 
