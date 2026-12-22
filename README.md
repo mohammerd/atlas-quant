@@ -59,6 +59,8 @@ Synthetic data is for demonstrations and software tests. It is not historical ma
 
 The baseline backtester calculates a signal using information available at the decision close and applies it at the next bar close. It supports long/cash positions, configurable estimated costs, and reports return, volatility, drawdown, turnover, exposure, and transaction costs. These figures are historical simulation outputs, not executable quotes or forecasts.
 
+Unless overridden, the research and paper-simulation engines use **$10,000 initial cash, 5 basis points of fees and 5 basis points of slippage** as illustrative defaults. These are not sourced from a broker or exchange, are not calibrated to a particular instrument, and are not live quotes. Override them with documented venue/instrument assumptions before interpreting performance; the selected values are retained in run configuration.
+
 ## Research workflows
 
 ### Multi-asset portfolio baseline
