@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from benchmarks.afab.evaluator import evaluate_task, score_suite
 
 
@@ -144,3 +146,20 @@ def test_evidence_allowlist_is_task_owned_not_trace_owned() -> None:
     )
     assert accepted.score == Decimal("100.00")
     assert rejected.score == Decimal("0.00")
+
+def test_suite_rejects_missing_or_unknown_task_traces() -> None:
+    tasks = [
+        {"task_id": "task-a", "checks": [{"type": "evidence_references", "available_evidence_ids": ["a"]}]},
+        {"task_id": "task-b", "checks": [{"type": "evidence_references", "available_evidence_ids": ["b"]}]},
+    ]
+    with pytest.raises(ValueError, match="missing traces"):
+        score_suite(tasks, {"task-a": {"claims": [{"evidence_ids": ["a"]}]}})
+    with pytest.raises(ValueError, match="unknown traces"):
+        score_suite(
+            tasks,
+            {
+                "task-a": {"claims": [{"evidence_ids": ["a"]}]},
+                "task-b": {"claims": [{"evidence_ids": ["b"]}]},
+                "task-c": {},
+            },
+        )
