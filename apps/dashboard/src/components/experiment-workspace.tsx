@@ -549,8 +549,8 @@ function PortfolioRunDetail({ run }: { run: PortfolioRunRecord }) {
         <div><span>Quote currency</span><strong>{String(portfolio.currency ?? "Unknown")}</strong></div>
         <div><span>Bar timeframe</span><strong>{String(portfolio.timeframe ?? "Unknown")}</strong></div>
         <div><span>Code revision</span><strong>{run.code_revision ?? "Not recorded"}</strong></div>
-        <div><span>Alignment policy</span><strong>Exact timestamps only</strong></div>
-        <div><span>Execution model</span><strong>Close-to-close rebalance</strong></div>
+        <div><span>Alignment policy</span><strong>{String(alignment.method ?? "Not recorded")}</strong></div>
+        <div><span>Execution model</span><strong>{String(result.execution_model ?? "Not recorded")}</strong></div>
       </div>
 
       <section className="experiment-detail-section">
@@ -1117,7 +1117,7 @@ export function ExperimentWorkspace({
                 <>
                   <div><span>Total runs</span><strong>{response.run_count}</strong><small>Latest 100 at most</small></div>
                   <div><span>Backtests</span><strong>{backtests}</strong><small>Long-only historical tests</small></div>
-                  <div><span>Model tests</span><strong>{modelRuns}</strong><small>Held-out evaluation</small></div>
+                  <div><span>LightGBM training runs</span><strong>{modelRuns}</strong><small>Saved training-command runs</small></div>
                   <div><span>Walk-forward</span><strong>{walkForwardRuns}</strong><small>Chronological test folds</small></div>
                   <div><span>Portfolio runs</span><strong>{portfolioRuns}</strong><small>Multi-asset replay</small></div>
                 </>
