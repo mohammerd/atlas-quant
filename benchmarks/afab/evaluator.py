@@ -212,14 +212,26 @@ def score_suite(
     tasks: list[dict[str, Any]],
     traces: dict[str, dict[str, Any]],
 ) -> dict[str, object]:
-    """Aggregate matched task traces and report critical failures separately."""
+    """Score the complete declared suite; missing or extra traces invalidate the run."""
+    if not tasks:
+        raise ValueError("task suite must not be empty")
+    task_ids = [task.get("task_id") for task in tasks]
+    if any(not isinstance(task_id, str) or not task_id for task_id in task_ids):
+        raise ValueError("every task requires a non-empty task_id")
+    if len(task_ids) != len(set(task_ids)):
+        raise ValueError("task suite contains duplicate task IDs")
+    required_ids = set(task_ids)
+    supplied_ids = set(traces)
+    missing = sorted(required_ids - supplied_ids)
+    extra = sorted(supplied_ids - required_ids)
+    if missing:
+        raise ValueError(f"task suite is incomplete; missing traces: {', '.join(missing)}")
+    if extra:
+        raise ValueError(f"task suite contains unknown traces: {', '.join(extra)}")
     results = [
         evaluate_task(task, traces[task["task_id"]])
         for task in tasks
-        if task["task_id"] in traces
     ]
-    if not results:
-        raise ValueError("no task traces matched the supplied suite")
     score = (
         sum((item.score for item in results), Decimal("0")) / Decimal(len(results))
     ).quantize(Decimal("0.01"))
