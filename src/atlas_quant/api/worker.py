@@ -181,20 +181,21 @@ class AgentJobWorker:
         )
         heartbeat_thread.start()
         try:
-            runtime = self._runtime_factory(workspace_id)
-            if not isinstance(runtime, AgentRuntime):
-                raise TypeError("runtime factory did not return an AgentRuntime")
-            execution = runtime.execute(
-                role,
-                AgentRequest(request_id=request_id, task=task, context=context),
-                should_cancel=should_cancel,
-            )
-            if heartbeat_lost.is_set():
-                raise AgentExecutionCancelled("agent job lease or workspace access was lost")
-            payload = execution_payload(execution)
-        finally:
-            heartbeat_stop.set()
-            heartbeat_thread.join(timeout=self._heartbeat_interval_seconds + 1)
+            try:
+                runtime = self._runtime_factory(workspace_id)
+                if not isinstance(runtime, AgentRuntime):
+                    raise TypeError("runtime factory did not return an AgentRuntime")
+                execution = runtime.execute(
+                    role,
+                    AgentRequest(request_id=request_id, task=task, context=context),
+                    should_cancel=should_cancel,
+                )
+                if heartbeat_lost.is_set():
+                    raise AgentExecutionCancelled("agent job lease or workspace access was lost")
+                payload = execution_payload(execution)
+            finally:
+                heartbeat_stop.set()
+                heartbeat_thread.join(timeout=self._heartbeat_interval_seconds + 1)
         except AgentExecutionCancelled:
             with self._session_factory() as db:
                 cancel_claimed_agent_job(db, job_id=job_id, worker_id=self._worker_id)
