@@ -16,6 +16,7 @@ from atlas_quant.compliance.policy import (
     evaluate_trade,
 )
 from atlas_quant.paper.contracts import OrderIntent, RiskDecision, RiskOutcome
+from atlas_quant.paper.risk import RiskContext, RiskEngine
 
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -52,7 +53,6 @@ def order_intent_fingerprint(intent: OrderIntent) -> str:
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-from atlas_quant.paper.risk import RiskContext, RiskEngine
 
 
 @dataclass(frozen=True, slots=True)
