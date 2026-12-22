@@ -23,7 +23,7 @@ from atlas_quant.data.corporate_actions import (
     UnsupportedCorporateAction,
 )
 from atlas_quant.models import AssetClass
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 from atlas_quant.paper.contracts import (
     AuditEvent,
     CashBalance,
@@ -1154,6 +1154,10 @@ class PaperLedger:
                 raise LedgerError("pre-trade decisions can only be recorded for pending orders")
             if decision.intent_id != order.intent.intent_id:
                 raise LedgerIntegrityError("pre-trade decision intent_id does not match order")
+            if decision.intent_fingerprint != order_intent_fingerprint(order.intent):
+                raise LedgerIntegrityError(
+                    "pre-trade decision fingerprint does not match the exact order intent"
+                )
             if decision.evaluated_at < order.updated_at:
                 raise LedgerError("pre-trade decision cannot precede order submission")
 
