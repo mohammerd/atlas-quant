@@ -41,6 +41,8 @@ atlas data validate --input examples/sample_bars.csv
 atlas data report --input examples/sample_bars.csv
 ~~~
 
+`examples/sample_bars.csv` contains clearly identified illustrative DEMO instruments and is only a validation fixture. It is not market history and must not be used for strategy performance claims or investment decisions.
+
 Generate deterministic synthetic data for a CLI demonstration:
 
 ~~~bash
