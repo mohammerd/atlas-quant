@@ -26,6 +26,22 @@ The first task manifest is in tasks.json. Supported checks are:
 The evaluator can be imported from benchmarks.afab.evaluator and is independent
 of the trading agent. It does not call an LLM judge or access broker credentials.
 
+## Prototype limitations — do not treat scores as a public leaderboard
+
+The current evaluator validates a submitted JSON trace against task-owned numeric
+references and evidence-ID allowlists. It is a **trace checker prototype**, not a
+controlled benchmark harness. It does not independently observe market-data reads,
+filesystem/network access, venue events, actual human identity, broker side effects,
+or the truth of cited source documents. A candidate that can fabricate its own
+trace can still fabricate facts that are not independently instrumented.
+
+The timestamp, approval, idempotency and memory checks become meaningful benchmark
+evidence only when their inputs are captured by trusted task-environment
+instrumentation and independently verified against the environment's state. The
+current task fixtures do not provide that harness, sealed holdout data, or external
+validation. Do not publish model rankings, funding claims, or comparative
+performance conclusions from these prototype scores.
+
 A production Kaggle adapter, sealed holdout set, public leaderboard and task
 submission API are not part of this initial repository integration. Task
 fixtures and scoring rules must be versioned before collecting baseline runs.
