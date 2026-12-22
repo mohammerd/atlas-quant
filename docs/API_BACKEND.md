@@ -8,6 +8,8 @@
 - `agent_messages` persist visible user messages and final assistant replies, ordered by a durable per-session sequence.
 - `agent_jobs` store queued/running/completed work, request context, lease state, cancellation, and structured final results.
 
+Legacy messages migrated before sequence numbers were introduced may share the same database timestamp. Their original order cannot always be reconstructed from timestamp and UUID metadata alone; do not present ambiguous legacy ordering as verified. New turns allocate consecutive per-session sequence numbers while locking the session row. Back up and review existing transcripts before applying migrations to a database with user conversations.
+
 ## Identity and authorization
 
 Every private API endpoint requires an internal `AuthenticatedPrincipal` installed by trusted middleware after cryptographic identity verification. Client headers and request-body user IDs are not trusted. The current repository includes identity resolution but does not ship a production OIDC/JWT middleware adapter. Until one is configured, protected routes return HTTP 401. Do not expose the API publicly without that adapter.
