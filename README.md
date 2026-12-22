@@ -204,7 +204,7 @@ PyArrow preserves OHLCV values as exact decimal columns and timestamps as UTC. D
 The historical research commands backtest, train-lightgbm, and walk-forward-lightgbm accept canonical CSV or Atlas Parquet. The US-equity paper path currently requires CSV because its checksum, rights review, and corporate-action evidence are bound to the CSV sidecar and readiness bundle.
 
 
-## Optional API foundation
+## API and agent-job foundation
 
 Install the API dependencies and run the local health-check service:
 
@@ -213,7 +213,9 @@ python -m pip install -e ".[api]"
 uvicorn atlas_quant.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-The initial API slice exposes `/api/v1/health/live` and `/api/v1/health/ready`. It is a service-foundation milestone, not a hosted multi-user backend: authentication, workspaces, protected data routes, migrations and research-job processing are not yet implemented. The existing dashboard file APIs remain local-development-only.
+The repository includes PostgreSQL-compatible identity/workspace/session/job schemas, Alembic migrations, workspace-scoped agent-session and durable-job route implementations, and a separate worker entrypoint. The health endpoints are public; private session/job routes fail closed with HTTP 401 unless trusted OIDC/JWT verification middleware installs an internal authenticated principal.
+
+This is not yet a hosted multi-user product. No production OIDC/JWT verifier is shipped, no deployment/runtime factory is configured in this repository, no worker is shown as deployed, and dataset/experiment/paper APIs are not available as authenticated hosted workflows. The dashboard's dataset and experiment file APIs remain localhost-only and must not be exposed remotely. See [API backend requirements](docs/API_BACKEND.md).
 
 ## Roadmap
 
@@ -283,4 +285,4 @@ Never commit credentials or private datasets. Never treat historical performance
 
 ## Backend progress
 
-The optional FastAPI service and its current scope are documented in [API backend foundation](docs/API_BACKEND.md). The API currently exposes health checks only; identity and workspace schema foundations are being validated separately before private routes are added.
+The API currently exposes health checks plus protected workspace agent-session and durable-job endpoints. Those private routes are deliberately unusable until a trusted token-verification adapter is configured. The job worker is a separate process and requires an operator-owned `ATLAS_AGENT_RUNTIME_FACTORY`; the API does not start it automatically. Production PostgreSQL, identity middleware, private object storage, worker supervision, backups, monitoring and authenticated data/research/paper routes remain release work. See [API backend requirements](docs/API_BACKEND.md) and the [one-week research release plan](docs/RESEARCH_RELEASE_PLAN_2026-12-27.md).
