@@ -12,13 +12,6 @@ import {
 import Link from "next/link";
 import { EmptyState, PageHeader, Panel, StatusChip } from "@/components/atlas-ui";
 
-const metrics = [
-  { label: "Data interfaces", value: "05", detail: "CSV, Parquet, Binance, CCXT and Alpha Vantage", icon: Database },
-  { label: "Research workflows", value: "05", detail: "Backtests, portfolio, ML, walk-forward and paper replay", icon: FlaskConical },
-  { label: "Live market feeds", value: "00", detail: "The dashboard does not stream live prices", icon: Activity },
-  { label: "Broker connections", value: "00", detail: "No account, order or funds-transfer integration", icon: LockKeyhole }
-];
-
 const workflow = [
   { number: "01", title: "Prepare the dataset", detail: "Import canonical OHLC data from a local file or supported public market-data adapter.", status: "CLI available", href: "/datasets", action: "Open data workspace" },
   { number: "02", title: "Validate and verify", detail: "Check schema, timestamps, checksums, source metadata, data rights and corporate-action coverage.", status: "CLI available", href: "/datasets", action: "Review data controls" },
@@ -46,6 +39,34 @@ const operatingRules = [
   ["Long-only", "Sell orders cannot exceed recorded holdings."],
   ["Spot-only", "No futures, options, perpetuals, CFDs or short selling."],
   ["Evidence-led", "Missing, stale or mismatched inputs fail closed."]
+];
+
+// These are source-code inventory counts, not live service-health indicators.
+const metrics = [
+  {
+    label: "Data input types and providers",
+    value: String(dataSources.length).padStart(2, "0"),
+    detail: "Implemented interfaces; connectivity and data rights are not checked here",
+    icon: Database
+  },
+  {
+    label: "Research workflow steps",
+    value: String(workflow.length).padStart(2, "0"),
+    detail: "Documented local workflow stages, not completed user runs",
+    icon: FlaskConical
+  },
+  {
+    label: "Live market feeds",
+    value: "None",
+    detail: "No streaming live price feed is connected to this dashboard",
+    icon: Activity
+  },
+  {
+    label: "Broker connections",
+    value: "None",
+    detail: "No broker account, live order or funds-transfer connection exists",
+    icon: LockKeyhole
+  }
 ];
 
 export default function OverviewPage() {
@@ -98,6 +119,10 @@ export default function OverviewPage() {
         </aside>
       </section>
 
+      <p className="muted-text" role="note">
+        Capability inventory only: these values are derived from the declared workflow and adapter lists.
+        They do not report live connectivity, provider health, data rights, or actual research performance.
+      </p>
       <section className="overview-metrics-grid" aria-label="Workspace capabilities">
         {metrics.map((metric) => {
           const Icon = metric.icon;
@@ -198,12 +223,12 @@ export default function OverviewPage() {
           <Link href="/audit" className="text-link">Review audit and observation boundaries <ArrowRight size={13} /></Link>
         </Panel>
 
-        <Panel title="Recent activity" subtitle="Research runs are stored locally and are not fabricated for this overview.">
+        <Panel title="Paper portfolio" subtitle="Open the local paper workspace to inspect saved historical simulations.">
           <EmptyState
             icon={Wallet}
-            title="Open your paper portfolio"
-            description="Inspect saved simulations, balances, positions, fills and the risk decisions recorded for each local run."
-            link={{ href: "/paper", label: "View paper portfolio" }}
+            title="Review saved paper simulations"
+            description="The paper workspace shows saved local run artefacts when they exist. No live account balances or broker activity are connected."
+            link={{ href: "/paper", label: "Open paper workspace" }}
           />
         </Panel>
       </div>

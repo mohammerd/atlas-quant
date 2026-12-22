@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import time
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -117,6 +119,51 @@ def test_job_is_durable_and_worker_persists_final_transcript(database):
             ("assistant", "The requested research review is complete."),
         ]
         assert worker.run_once() is False
+
+
+def test_worker_renews_lease_during_a_slow_provider_call(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Wait for a deliberately slow provider response.",
+        )
+        job_id = job.id
+        db.commit()
+
+    class SlowProvider(StubProvider):
+        lease_was_extended = False
+
+        def plan(self, *, profile, request, available_tools):
+            with factory() as db:
+                before = db.get(AgentJob, UUID(request.request_id)).lease_expires_at
+            time.sleep(0.2)
+            with factory() as db:
+                after = db.get(AgentJob, UUID(request.request_id)).lease_expires_at
+            self.lease_was_extended = after > before
+            return super().plan(
+                profile=profile, request=request, available_tools=available_tools
+            )
+
+    provider = SlowProvider()
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=lambda workspace: AgentRuntime(
+            provider=provider, tools=ToolRegistry()
+        ),
+        worker_id="heartbeat-test-worker",
+        lease_seconds=30,
+        heartbeat_interval_seconds=0.05,
+    )
+
+    assert worker.run_once() is True
+    assert provider.lease_was_extended is True
+    with factory() as db:
+        assert db.get(AgentJob, job_id).status == "succeeded"
 
 
 def test_queued_job_can_be_cancelled_and_is_never_claimed(database):

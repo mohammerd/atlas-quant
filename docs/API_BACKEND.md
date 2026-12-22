@@ -8,6 +8,8 @@
 - `agent_messages` persist visible user messages and final assistant replies, ordered by a durable per-session sequence.
 - `agent_jobs` store queued/running/completed work, request context, lease state, cancellation, and structured final results.
 
+Legacy messages migrated before sequence numbers were introduced may share the same database timestamp. Their original order cannot always be reconstructed from timestamp and UUID metadata alone; do not present ambiguous legacy ordering as verified. New turns allocate consecutive per-session sequence numbers while locking the session row. Back up and review existing transcripts before applying migrations to a database with user conversations.
+
 ## Identity and authorization
 
 Every private API endpoint requires an internal `AuthenticatedPrincipal` installed by trusted middleware after cryptographic identity verification. Client headers and request-body user IDs are not trusted. The current repository includes identity resolution but does not ship a production OIDC/JWT middleware adapter. Until one is configured, protected routes return HTTP 401. Do not expose the API publicly without that adapter.
@@ -26,7 +28,7 @@ The HTTP request never calls the model. Enqueuing a job and appending its user m
 
 Workers poll the database and claim jobs under row locks. Each claim receives a lease and one execution attempt. An expired lease is marked failed instead of automatically replayed: this avoids an unsafe automatic duplicate if a worker crashes after a non-idempotent research or paper-simulation tool has already run but before its result is committed. Retrying requires a new user-submitted job.
 
-The worker checks cancellation and current workspace research permission between model/tool steps. Cancellation cannot interrupt an in-flight provider HTTP call or a tool handler already executing; it is cooperative at runtime checkpoints. Tool execution remains bounded by the existing agent runtime, tool allowlist, risk checks and Shariah review gates.
+The worker renews its database lease on a background heartbeat while provider and tool calls are in flight, and also checks cancellation/current workspace research permission at runtime checkpoints. Cancellation cannot interrupt an in-flight provider HTTP call or a tool handler already executing; it is cooperative at runtime checkpoints. If heartbeat renewal or workspace access fails, the worker stops at the next checkpoint and does not automatically replay the job. Tool execution remains bounded by the existing agent runtime, tool allowlist, risk checks and Shariah review gates.
 
 The worker requires an operator-supplied runtime factory because dataset catalogues, paper ledgers, and policy/review configurations are host-owned and workspace-specific. Configure `ATLAS_AGENT_RUNTIME_FACTORY` as `module.path:callable`. The callable is imported by the worker process and must return a function with signature `(workspace_id: UUID) -> AgentRuntime`. That function constructs the workspace's trusted `AgentToolServices`, provider and tool registry. Never derive dataset paths, ledger locations or provider credentials from job context.
 

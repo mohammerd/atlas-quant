@@ -18,7 +18,7 @@ from atlas_quant.execution.repository import (
     ExecutionRepository,
     ExecutionStateError,
 )
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
 
 class ExecutionApprovalError(RuntimeError):
@@ -74,6 +74,10 @@ class ExecutionService:
             raise ValueError("workspace_id must be provided by the trusted host")
         if request.intent.intent_id != decision.intent_id:
             raise ValueError("pre-trade decision does not match the order intent")
+        if decision.intent_fingerprint != order_intent_fingerprint(request.intent):
+            raise ValueError(
+                "pre-trade gates did not evaluate this exact order intent; re-run both gates"
+            )
         timestamp = self._now(now)
         fingerprint = execution_fingerprint(request, decision)
         request_json = json.dumps(
@@ -178,6 +182,10 @@ class ExecutionService:
             raise ExecutionApprovalError("the deterministic pre-trade decision is not allowed")
         if decision.intent_id != record.intent_id:
             raise ExecutionApprovalError("pre-trade decision does not match the approved order")
+        if decision.intent_fingerprint != order_intent_fingerprint(request.intent):
+            raise ExecutionApprovalError(
+                "pre-trade gates did not evaluate this exact order intent"
+            )
         age = timestamp - decision.evaluated_at
         if age < timedelta(0) or age > timedelta(seconds=self.max_pretrade_age_seconds):
             raise ExecutionApprovalError("pre-trade decision is stale; create and approve a fresh proposal")

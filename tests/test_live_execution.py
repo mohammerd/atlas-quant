@@ -28,14 +28,17 @@ from atlas_quant.execution.service import (
 )
 from atlas_quant.models import AssetClass
 from atlas_quant.paper.contracts import OrderIntent, RiskDecision, RiskOutcome
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
 
 NOW = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
 WORKSPACE = "workspace-test"
 
 
-def _request(*, side: Side = Side.BUY, intent_id: str = "intent-001") -> ExecutionRequest:
+def _request(
+    *, side: Side = Side.BUY, intent_id: str = "intent-001",
+    quantity: Decimal = Decimal("0.01"),
+) -> ExecutionRequest:
     intent = OrderIntent(
         intent_id=intent_id,
         proposal=TradeProposal(
@@ -47,7 +50,7 @@ def _request(*, side: Side = Side.BUY, intent_id: str = "intent-001") -> Executi
             ownership_confirmed=side is Side.SELL,
             possession_confirmed=True,
         ),
-        quantity=Decimal("0.01"),
+        quantity=quantity,
         quote_currency="USDT",
         strategy_id="manual",
         strategy_version="0.1",
@@ -83,6 +86,7 @@ def _decision(request: ExecutionRequest, *, allowed: bool = True) -> PreTradeDec
         risk_decision=risk,
         review=None,
         allowed=allowed,
+        intent_fingerprint=order_intent_fingerprint(request.intent),
     )
 
 
@@ -139,6 +143,33 @@ def _approved_order(service: ExecutionService, request: ExecutionRequest):
         now=NOW,
     )
     return proposal, decision
+
+
+def test_proposal_rejects_same_id_with_different_order_parameters(tmp_path) -> None:
+    service, _ = _service(tmp_path)
+    evaluated_request = _request(quantity=Decimal("0.01"))
+    decision = _decision(evaluated_request)
+    altered_request = _request(quantity=Decimal("0.02"))
+
+    with pytest.raises(ValueError, match="exact order intent"):
+        service.propose(
+            altered_request, decision, workspace_id=WORKSPACE, now=NOW
+        )
+
+
+def test_submission_rejects_order_changed_after_approval(tmp_path) -> None:
+    service, _ = _service(tmp_path)
+    evaluated_request = _request(quantity=Decimal("0.01"))
+    proposal, decision = _approved_order(service, evaluated_request)
+    altered_request = _request(quantity=Decimal("0.02"))
+    broker = FakeBroker()
+
+    with pytest.raises(ExecutionApprovalError, match="exact order intent"):
+        service.submit(
+            proposal.order_id, altered_request, decision, broker,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+    assert broker.submissions == 0
 
 
 def test_proposal_is_not_submitted_without_human_approval(tmp_path) -> None:
@@ -235,6 +266,45 @@ def test_timeout_is_unknown_and_is_not_blindly_retried(tmp_path) -> None:
             workspace_id=WORKSPACE, now=NOW,
         )
     assert broker.submissions == 1
+
+
+def test_timeout_after_venue_acceptance_can_reconcile_earlier_receipt(tmp_path) -> None:
+    class AcceptedThenTimedOutBroker(FakeBroker):
+        def submit_order(
+            self, request: ExecutionRequest, *, client_order_id: str
+        ) -> BrokerOrderReceipt:
+            self.submissions += 1
+            receipt = BrokerOrderReceipt(
+                client_order_id=client_order_id,
+                venue_order_id="venue-accepted",
+                status=BrokerOrderStatus.OPEN,
+                updated_at=NOW,
+            )
+            self.receipts[client_order_id] = receipt
+            raise TimeoutError("venue accepted order but acknowledgement timed out")
+
+    service, repository = _service(tmp_path)
+    request = _request()
+    proposal, decision = _approved_order(service, request)
+    broker = AcceptedThenTimedOutBroker()
+
+    with pytest.raises(ExecutionSubmissionUnknown):
+        service.submit(
+            proposal.order_id, request, decision, broker,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+
+    unknown = repository.get(proposal.order_id, workspace_id=WORKSPACE)
+    assert unknown.state is ExecutionState.UNKNOWN
+    reconciled = service.reconcile(
+        proposal.order_id, broker, workspace_id=WORKSPACE
+    )
+    assert reconciled.state is ExecutionState.SUBMITTED
+    assert reconciled.updated_at >= unknown.updated_at
+    assert broker.submissions == 1
+    assert repository.verify_audit_chain(
+        proposal.order_id, workspace_id=WORKSPACE
+    )
 
 
 def test_stale_pretrade_result_cannot_be_submitted(tmp_path) -> None:

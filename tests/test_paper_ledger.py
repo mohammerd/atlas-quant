@@ -21,7 +21,7 @@ from atlas_quant.paper.contracts import (
     RiskDecision,
     RiskOutcome,
 )
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 from atlas_quant.paper.ledger import (
     AccountNotFoundError,
     InsufficientCashError,
@@ -167,6 +167,7 @@ def make_gate_decision(
         risk_decision=risk,
         review=review,
         allowed=allowed,
+        intent_fingerprint=order_intent_fingerprint(order.intent),
     )
 
 
@@ -328,6 +329,17 @@ def test_pretrade_decision_must_match_pending_order_intent(tmp_path):
     gate = make_gate_decision(other_order)
     with pytest.raises(LedgerIntegrityError, match="intent_id"):
         ledger.record_pretrade_decision("paper-account-001", order.order_id, gate)
+
+
+def test_paper_ledger_rejects_same_id_with_modified_intent(tmp_path):
+    ledger = make_ledger(tmp_path)
+    order = make_order(quantity="2")
+    modified_order = make_order(quantity="3")
+    ledger.record_order("paper-account-001", order)
+    decision = make_gate_decision(modified_order)
+
+    with pytest.raises(LedgerIntegrityError, match="fingerprint"):
+        ledger.record_pretrade_decision("paper-account-001", order.order_id, decision)
 
 
 def test_order_decision_cannot_be_backdated_before_pretrade_evaluation(tmp_path):

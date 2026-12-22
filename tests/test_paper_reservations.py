@@ -21,7 +21,7 @@ from atlas_quant.paper.contracts import (
     RiskOutcome,
 )
 from atlas_quant.paper.ledger import InsufficientCashError, LedgerError, PaperLedger
-from atlas_quant.paper.pretrade import PreTradeDecision
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
 
@@ -90,6 +90,7 @@ def make_decision(order: PaperOrder) -> PreTradeDecision:
         risk_decision=risk,
         review=review,
         allowed=True,
+        intent_fingerprint=order_intent_fingerprint(order.intent),
     )
 
 

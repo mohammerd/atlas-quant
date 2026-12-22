@@ -19,7 +19,11 @@ from atlas_quant.paper.contracts import (
     RiskDecision,
     RiskOutcome,
 )
-from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
+from atlas_quant.paper.pretrade import (
+    PreTradeDecision,
+    evaluate_pretrade,
+    order_intent_fingerprint,
+)
 from atlas_quant.paper.risk import MarketDataStatus, RiskContext, RiskEngine
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
@@ -230,6 +234,7 @@ def test_pretrade_record_cannot_claim_allowed_when_one_gate_rejects():
             risk_decision=risk,
             review=None,
             allowed=True,
+            intent_fingerprint=order_intent_fingerprint(make_intent()),
         )
 
 
@@ -260,4 +265,5 @@ def test_pretrade_rejects_mismatched_risk_intent_and_timestamp():
             risk_decision=risk,
             review=None,
             allowed=False,
+            intent_fingerprint=order_intent_fingerprint(make_intent()),
         )

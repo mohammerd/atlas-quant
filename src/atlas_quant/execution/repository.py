@@ -548,8 +548,6 @@ class SQLiteExecutionRepository:
             if row is None:
                 raise KeyError(f"execution order not found in workspace: {order_id}")
             current_state = ExecutionState(row["state"])
-            if receipt.updated_at < datetime.fromisoformat(row["updated_at"]):
-                raise ExecutionIntegrityError("broker receipt timestamp cannot move backwards")
             if current_state not in {
                 ExecutionState.SUBMITTING,
                 ExecutionState.UNKNOWN,
@@ -565,9 +563,11 @@ class SQLiteExecutionRepository:
                 raise ExecutionIntegrityError("broker reported fills above requested quantity")
 
             prior_quantity = Decimal("0")
+            previous_receipt_at: datetime | None = None
             if row["receipt_json"] is not None:
                 previous_receipt = json.loads(row["receipt_json"])
                 prior_quantity = Decimal(previous_receipt["executed_quantity"])
+                previous_receipt_at = datetime.fromisoformat(previous_receipt["updated_at"])
                 prior_venue_id = previous_receipt.get("venue_order_id")
                 if (
                     prior_venue_id is not None
@@ -575,6 +575,14 @@ class SQLiteExecutionRepository:
                     and prior_venue_id != receipt.venue_order_id
                 ):
                     raise ExecutionIntegrityError("venue order ID changed during reconciliation")
+            # Compare venue event time only with the previous venue receipt. A timeout
+            # may update Atlas's local state after the venue already accepted the order.
+            if previous_receipt_at is not None and receipt.updated_at < previous_receipt_at:
+                raise ExecutionIntegrityError("broker receipt timestamp cannot move backwards")
+            local_updated_at = max(
+                receipt.updated_at,
+                datetime.fromisoformat(row["updated_at"]),
+            )
             if receipt.executed_quantity < prior_quantity:
                 raise ExecutionIntegrityError("broker executed quantity cannot move backwards")
             if receipt.status.value == "open" and receipt.executed_quantity != 0:
@@ -600,7 +608,7 @@ class SQLiteExecutionRepository:
                 WHERE order_id = ? AND workspace_id = ?
                 """,
                 (
-                    state.value, _iso(receipt.updated_at), receipt.venue_order_id,
+                    state.value, _iso(local_updated_at), receipt.venue_order_id,
                     _canonical(payload), order_id, workspace_id,
                 ),
             )
