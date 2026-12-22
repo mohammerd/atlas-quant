@@ -66,7 +66,7 @@ class PreTradeDecision:
     risk_decision: RiskDecision
     review: ShariahReview | None
     allowed: bool
-    intent_fingerprint: str = ""
+    intent_fingerprint: str
 
     def __post_init__(self) -> None:
         if not self.decision_id.strip() or any(c.isspace() for c in self.decision_id):
