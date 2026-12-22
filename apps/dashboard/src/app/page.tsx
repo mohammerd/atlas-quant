@@ -120,7 +120,7 @@ export default function OverviewPage() {
       </section>
 
       <p className="muted-text" role="note">
-        Capability inventory only: these values are derived from the repository's declared workflow and adapter lists.
+        Capability inventory only: these values are derived from the declared workflow and adapter lists.
         They do not report live connectivity, provider health, data rights, or actual research performance.
       </p>
       <section className="overview-metrics-grid" aria-label="Workspace capabilities">
