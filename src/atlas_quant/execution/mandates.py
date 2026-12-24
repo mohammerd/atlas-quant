@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from atlas_quant.compliance.policy import Side
-from atlas_quant.execution.contracts import ExecutionRequest
+from atlas_quant.execution.contracts import ExecutionRequest, OrderType, execution_fingerprint
 from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
 def _identifier(value: str, field_name: str) -> None:
@@ -59,6 +59,9 @@ class TradingMandate:
     strategy_id: str
     strategy_version: str
     instrument_ids: tuple[str, ...]
+    allowed_sides: tuple[Side, ...]
+    allowed_order_types: tuple[OrderType, ...]
+    allowed_time_in_force: tuple[str, ...]
     quote_currency: str
     max_order_notional: Decimal
     max_position_notional: Decimal
@@ -88,6 +91,24 @@ class TradingMandate:
             raise ValueError("instrument_ids must not contain duplicates")
         for instrument_id in self.instrument_ids:
             _identifier(instrument_id, "instrument_id")
+        if not isinstance(self.allowed_sides, tuple) or not self.allowed_sides:
+            raise ValueError("allowed_sides must be a non-empty tuple")
+        if len(set(self.allowed_sides)) != len(self.allowed_sides) or any(
+            not isinstance(side, Side) for side in self.allowed_sides
+        ):
+            raise ValueError("allowed_sides must contain unique Side values")
+        if not isinstance(self.allowed_order_types, tuple) or not self.allowed_order_types:
+            raise ValueError("allowed_order_types must be a non-empty tuple")
+        if len(set(self.allowed_order_types)) != len(self.allowed_order_types) or any(
+            not isinstance(order_type, OrderType) for order_type in self.allowed_order_types
+        ):
+            raise ValueError("allowed_order_types must contain unique OrderType values")
+        if not isinstance(self.allowed_time_in_force, tuple) or not self.allowed_time_in_force:
+            raise ValueError("allowed_time_in_force must be a non-empty tuple")
+        if len(set(self.allowed_time_in_force)) != len(self.allowed_time_in_force) or any(
+            value not in {"GTC", "IOC", "FOK"} for value in self.allowed_time_in_force
+        ):
+            raise ValueError("allowed_time_in_force must contain unique supported values")
         if (
             not isinstance(self.quote_currency, str)
             or not self.quote_currency.isalnum()
@@ -137,6 +158,9 @@ class TradingMandate:
             "strategy_id": self.strategy_id,
             "strategy_version": self.strategy_version,
             "instrument_ids": list(self.instrument_ids),
+            "allowed_sides": [side.value for side in self.allowed_sides],
+            "allowed_order_types": [order_type.value for order_type in self.allowed_order_types],
+            "allowed_time_in_force": list(self.allowed_time_in_force),
             "quote_currency": self.quote_currency,
             "max_order_notional": str(self.max_order_notional),
             "max_position_notional": str(self.max_position_notional),
@@ -205,6 +229,7 @@ class MandateAuthorization:
     mandate_id: str
     mandate_fingerprint: str
     intent_fingerprint: str
+    request_fingerprint: str
     evaluated_at: datetime
     allowed: bool
     rejection_codes: tuple[str, ...]
@@ -256,10 +281,23 @@ def authorize_mandated_order(
         rejections.append("INSTRUMENT_NOT_ALLOWED")
     if intent.quote_currency != mandate.quote_currency:
         rejections.append("QUOTE_CURRENCY_MISMATCH")
+    if proposal.side not in mandate.allowed_sides:
+        rejections.append("ORDER_SIDE_NOT_ALLOWED")
+    if request.order_type not in mandate.allowed_order_types:
+        rejections.append("ORDER_TYPE_NOT_ALLOWED")
+    if request.time_in_force not in mandate.allowed_time_in_force:
+        rejections.append("TIME_IN_FORCE_NOT_ALLOWED")
     if snapshot.quote_currency != mandate.quote_currency:
         rejections.append("ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
+    try:
+        request_fingerprint = execution_fingerprint(request, pretrade)
+    except ValueError:
+        request_fingerprint = hashlib.sha256(
+            json.dumps(request.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False)
+            .encode("utf-8")
+        ).hexdigest()
     if (
         pretrade.intent_id != intent.intent_id
         or pretrade.intent_fingerprint != expected_intent_fingerprint
@@ -317,6 +355,7 @@ def authorize_mandated_order(
         mandate_id=mandate.mandate_id,
         mandate_fingerprint=mandate.fingerprint,
         intent_fingerprint=expected_intent_fingerprint,
+        request_fingerprint=request_fingerprint,
         evaluated_at=evaluated_at,
         allowed=not rejections,
         rejection_codes=tuple(dict.fromkeys(rejections)),
