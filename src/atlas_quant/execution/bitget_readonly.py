@@ -119,7 +119,7 @@ class BitgetUTAReadOnlyClient:
             )
         if granted != {"uta_mgt"}:
             raise BitgetReadOnlyError(
-                "Bitget API key has extra permissions; allow UTA management read only"
+                "Bitget API key has non-read permissions; only UTA management read-only is allowed"
             )
         ip_whitelist = data.get("ips")
         if not isinstance(ip_whitelist, str) or not ip_whitelist.strip():
