@@ -21,12 +21,12 @@ There is no blockchain dependency. Custody, deposits, withdrawals, transfers, le
 - Market data adapters for public Binance Spot, public CCXT spot, and Alpha Vantage equity/FX data (with documented corporate-action and licensing limitations).
 - Provider-neutral live execution contracts: immutable order fingerprints, human approval per order, kill switch, idempotent submission, partial-fill reconciliation, cancellation and hash-chained audit evidence.
 - Workspace-scoped agent sessions and durable jobs with host-provided runtime factory.
-- A paginated Binance Spot historical downloader and a deterministic trading-mandate authorization policy contract are in this feature branch; they are not yet merged and do not enable real-money orders.
+- A paginated Binance Spot historical downloader, deterministic trading-mandate authorization policy, and Quidax read-only wallet/order-inspection client are in this feature branch; they are not yet merged and do not enable real-money orders.
 
 ### Not yet production-qualified
 
 - No US-equity market-data provider or commercial data rights has been approved. Stable point-in-time instrument reference, exchange calendar and complete corporate-action evidence remain required.
-- No concrete Quidax, Luno, IBKR or other live broker/exchange adapter has been implemented or connected.
+- A Quidax read-only GET client exists in the feature branch, but no account has been connected or verified. No order-submission adapter for Quidax, Luno, IBKR or another venue has been implemented.
 - No persistent mandate approval/revocation repository or order-automation worker is implemented.
 - No separate live-account ledger or broker account/position/fee reconciliation is implemented.
 - No production credential manager or server-side trade API is deployed.
