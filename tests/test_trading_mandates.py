@@ -29,6 +29,9 @@ def mandate(**overrides):
         "strategy_id": "moving-average",
         "strategy_version": "1.0",
         "instrument_ids": ("BTC/USDT",),
+        "allowed_sides": (Side.BUY, Side.SELL),
+        "allowed_order_types": (OrderType.MARKET,),
+        "allowed_time_in_force": ("GTC",),
         "quote_currency": "USDT",
         "max_order_notional": Decimal("500"),
         "max_position_notional": Decimal("1000"),
@@ -244,3 +247,16 @@ def test_mandate_rejects_account_snapshot_in_another_currency():
         now=NOW,
     )
     assert "ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH" in result.rejection_codes
+
+def test_mandate_rejects_order_semantics_not_in_approved_scope():
+    order = request()
+    disallowed_order = ExecutionRequest(order.intent, time_in_force="IOC")
+    result = authorize_mandated_order(
+        mandate(),
+        disallowed_order,
+        pretrade(disallowed_order),
+        snapshot(),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert "TIME_IN_FORCE_NOT_ALLOWED" in result.rejection_codes
