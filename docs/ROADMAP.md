@@ -21,12 +21,12 @@ There is no blockchain dependency. Custody, deposits, withdrawals, transfers, le
 - Market data adapters for public Binance Spot, public CCXT spot, and Alpha Vantage equity/FX data (with documented corporate-action and licensing limitations).
 - Provider-neutral live execution contracts: immutable order fingerprints, human approval per order, kill switch, idempotent submission, partial-fill reconciliation, cancellation and hash-chained audit evidence.
 - Workspace-scoped agent sessions and durable jobs with host-provided runtime factory.
-- A paginated Binance Spot historical downloader, deterministic trading-mandate authorization policy, and Quidax read-only wallet/order-inspection client are in this feature branch; they are not yet merged and do not enable real-money orders.
+- A paginated Binance Spot historical downloader, deterministic trading-mandate authorization policy, Binance Spot read-only account client, and Bitget UTA V3 read-only account client are in this feature branch; they are not yet merged and do not enable real-money orders.
 
 ### Not yet production-qualified
 
 - No US-equity market-data provider or commercial data rights has been approved. Stable point-in-time instrument reference, exchange calendar and complete corporate-action evidence remain required.
-- A Quidax read-only GET client exists in the feature branch, but no account has been connected or verified. No order-submission adapter for Quidax, Luno, IBKR or another venue has been implemented.
+- Binance Spot and Bitget UTA V3 read-only clients exist in the feature branch, but no account has been connected or verified. No order-submission adapter for either venue has been implemented.
 - No persistent mandate approval/revocation repository or order-automation worker is implemented.
 - No separate live-account ledger or broker account/position/fee reconciliation is implemented.
 - No production credential manager or server-side trade API is deployed.
@@ -42,7 +42,7 @@ The new downloader saves raw venue-specific Binance Spot candles locally under .
 1. Complete paginated BTC/USDT history capture; validate and verify its manifest; repeat for ETH/USDT only after BTC passes.
 2. Complete historical research acceptance using the same dataset checksum from ingestion through backtest, walk-forward evaluation and paper replay.
 3. Implement persistent human-approved trading mandates and integrate deterministic authorization into a separate automated submission path without weakening the current per-order approval path.
-4. Build a read-only connector for the user's selected venue, then a trade-only adapter with no withdrawal/transfer capability.
+4. Connect Binance Spot and Bitget UTA V3 in read-only mode, verify their API key scopes, then select one venue for a trade-only adapter with no withdrawal/transfer capability.
 5. Build a separate live ledger and reconcile actual orders, executions, fees and balances.
 6. Complete venue failure testing, kill-switch drills, controlled canary and operating procedures.
 7. Complete hosted security gates before inviting multiple users or exposing customer accounts.
