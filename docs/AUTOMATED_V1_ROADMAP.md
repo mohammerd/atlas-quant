@@ -74,7 +74,7 @@ Each order must pass all of the following independently:
 
 A mandate is not a guarantee that every order will fill or that a strategy will make money. Human revocation must stop new orders. Open venue orders require separate reconciliation and, when necessary, explicit cancellation.
 
-The initial policy implementation in src/atlas_quant/execution/mandates.py is a deterministic authorization contract only. It is not yet connected to persistent human-approved mandate storage, the execution state machine or a broker. The existing per-order human approval flow remains active until that integration is completed and audited.
+The initial policy implementation in src/atlas_quant/execution/mandates.py is a deterministic authorization contract only. The Quidax client in src/atlas_quant/execution/quidax_readonly.py is read-only and is not yet wired to production secret storage, account sync or an API service. It is not yet connected to persistent human-approved mandate storage, the execution state machine or a broker. The existing per-order human approval flow remains active until that integration is completed and audited.
 
 ## 5. Exchange/broker connection sequence
 
@@ -89,7 +89,7 @@ The initial policy implementation in src/atlas_quant/execution/mandates.py is a 
 
 ## 6. Proposed first venue
 
-Quidax is a reasonable first connector candidate for a Nigerian personal account, subject to the owner's selection and confirmation. Its current API reference documents authenticated wallet retrieval, order creation, order lookup and cancellation. Its terms permit API use for the owner's own personal/institutional trading and automated order execution, but prohibit operating a third-party exchange, reselling market data or acting as broker/dealer for others. Quidax strongly recommends IP restrictions and disabling withdrawal permissions on trading keys.
+Quidax is a reasonable first connector candidate for a Nigerian personal account, subject to the owner's selection and confirmation. A narrow read-only client now exists in src/atlas_quant/execution/quidax_readonly.py; it only fetches main-account wallets and individual order details by GET. Its current API reference documents authenticated wallet retrieval, order creation, order lookup and cancellation. Its terms permit API use for the owner's own personal/institutional trading and automated order execution, but prohibit operating a third-party exchange, reselling market data or acting as broker/dealer for others. Quidax strongly recommends IP restrictions and disabling withdrawal permissions on trading keys.
 
 SEC Nigeria's notice published 11 December 2026 lists Quidax, Luno and BC Access as fully registered Digital Asset Exchanges. This is a dated check, not a substitute for checking the live SEC register and the venue's current status at launch. Registration of a venue does not make every digital asset suitable, permissible or safe.
 
