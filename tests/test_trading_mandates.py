@@ -102,6 +102,7 @@ def pretrade(order_request, *, allowed=True, evaluated_at=NOW):
 
 def snapshot(**overrides):
     values = {
+        "quote_currency": "USDT",
         "current_price": Decimal("100"),
         "market_data_at": NOW - timedelta(seconds=5),
         "available_quote_balance": Decimal("1000"),
@@ -230,3 +231,15 @@ def test_mandate_rejects_sell_above_existing_position():
 def test_only_humans_can_approve_a_mandate():
     with pytest.raises(ValueError, match="human"):
         mandate(approved_actor_type="agent")
+
+def test_mandate_rejects_account_snapshot_in_another_currency():
+    order = request()
+    result = authorize_mandated_order(
+        mandate(),
+        order,
+        pretrade(order),
+        snapshot(quote_currency="USD"),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert "ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH" in result.rejection_codes
