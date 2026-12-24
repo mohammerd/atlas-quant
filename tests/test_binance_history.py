@@ -126,3 +126,19 @@ def test_fetch_binance_history_validates_range_and_timezone():
             start=START,
             end=START,
         )
+
+def test_fetch_binance_history_rejects_unsafe_symbol_and_interval():
+    with pytest.raises(ValueError, match="alphanumeric"):
+        fetch_binance_spot_history(
+            "../BTCUSDT",
+            start=START,
+            end=START + timedelta(days=1),
+        )
+
+    with pytest.raises(ValueError, match="unsupported Binance kline interval"):
+        fetch_binance_spot_history(
+            "BTCUSDT",
+            interval="5w",
+            start=START,
+            end=START + timedelta(days=1),
+        )
