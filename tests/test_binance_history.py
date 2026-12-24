@@ -38,7 +38,11 @@ def test_fetch_binance_history_paginates_and_is_chronological():
     def fake_urlopen(request, timeout):
         query = parse_qs(urlparse(request.full_url).query)
         calls.append(query)
-        return FakeResponse(first_page if len(calls) == 1 else second_page)
+        if len(calls) == 1:
+            return FakeResponse(first_page)
+        if len(calls) == 2:
+            return FakeResponse(second_page)
+        return FakeResponse([])
 
     with patch("atlas_quant.data.binance_history.urlopen", side_effect=fake_urlopen):
         bars = fetch_binance_spot_history(
