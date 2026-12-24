@@ -127,6 +127,7 @@ def test_fetch_binance_history_validates_range_and_timezone():
             end=START,
         )
 
+
 def test_fetch_binance_history_rejects_unsafe_symbol_and_interval():
     with pytest.raises(ValueError, match="alphanumeric"):
         fetch_binance_spot_history(
