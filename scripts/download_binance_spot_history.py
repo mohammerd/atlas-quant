@@ -24,11 +24,9 @@ def _parse_datetime(value: str, field_name: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(candidate)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(
-            f"{field_name} must be an ISO-8601 timestamp"
-        ) from exc
+        raise ValueError(f"{field_name} must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise argparse.ArgumentTypeError(f"{field_name} must include a timezone")
+        raise ValueError(f"{field_name} must include a timezone")
     return parsed.astimezone(UTC)
 
 
