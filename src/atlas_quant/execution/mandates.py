@@ -159,8 +159,9 @@ class TradingMandate:
 class MandateAccountSnapshot:
     """Fresh host-read account and market snapshot for one order evaluation.
 
-    All notional balances and exposures must be denominated in the mandate's
-    quote currency. The snapshot is read-only evidence, not a mutable account.
+    All notional balances, daily loss and exposures must be denominated in the
+    mandate's quote currency. daily_loss is the risk engine's current daily loss
+    measure, including the realised/unrealised components defined by that engine.
     """
 
     current_price: Decimal
@@ -168,7 +169,7 @@ class MandateAccountSnapshot:
     available_quote_balance: Decimal
     current_position_notional: Decimal
     current_gross_exposure: Decimal
-    daily_realized_loss: Decimal
+    daily_loss: Decimal
     orders_today: int
 
     def __post_init__(self) -> None:
@@ -177,15 +178,14 @@ class MandateAccountSnapshot:
             "available_quote_balance",
             "current_position_notional",
             "current_gross_exposure",
-            "daily_realized_loss",
+            "daily_loss",
         ):
             _decimal(getattr(self, field_name), field_name, allow_zero=True)
-        _utc(self.market_data_at, "market_data_at")
+        object.__setattr__(self, "market_data_at", _utc(self.market_data_at, "market_data_at"))
         if isinstance(self.orders_today, bool) or not isinstance(self.orders_today, int):
             raise TypeError("orders_today must be an integer")
         if self.orders_today < 0:
             raise ValueError("orders_today must not be negative")
-        object.__setattr__(self, "market_data_at", _utc(self.market_data_at, "market_data_at"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,7 +199,7 @@ class MandateAuthorization:
     allowed: bool
     rejection_codes: tuple[str, ...]
     order_notional: Decimal
-    estimated_slippage_bps: Decimal
+    estimated_slippage_bps: Decimal | None
 
 
 def authorize_mandated_order(
@@ -248,7 +248,10 @@ def authorize_mandated_order(
         rejections.append("QUOTE_CURRENCY_MISMATCH")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
-    if pretrade.intent_id != intent.intent_id or pretrade.intent_fingerprint != expected_intent_fingerprint:
+    if (
+        pretrade.intent_id != intent.intent_id
+        or pretrade.intent_fingerprint != expected_intent_fingerprint
+    ):
         rejections.append("PRETRADE_INTENT_MISMATCH")
     if not pretrade.allowed:
         rejections.append("PRETRADE_BLOCKED")
@@ -267,9 +270,10 @@ def authorize_mandated_order(
         rejections.append("MARKET_DATA_STALE")
 
     reference_price = intent.reference_price
+    estimated_slippage: Decimal | None
     if reference_price is None or not reference_price.is_finite() or reference_price <= 0:
         rejections.append("REFERENCE_PRICE_MISSING")
-        estimated_slippage = Decimal("Infinity")
+        estimated_slippage = None
     else:
         estimated_slippage = (
             abs(snapshot.current_price - reference_price) / reference_price * Decimal("10000")
@@ -280,30 +284,22 @@ def authorize_mandated_order(
     order_notional = intent.quantity * snapshot.current_price
     if order_notional > mandate.max_order_notional:
         rejections.append("MAX_ORDER_NOTIONAL_EXCEEDED")
-    if snapshot.daily_realized_loss >= mandate.max_daily_loss:
-        rejections.append("DAILY_LOSS_LIMIT_REACHED")
-    if snapshot.orders_today >= mandate.max_orders_per_day:
-        rejections.append("DAILY_ORDER_LIMIT_REACHED")
-
     if proposal.side is Side.BUY:
-        projected_position = snapshot.current_position_notional + order_notional
-        projected_gross = snapshot.current_gross_exposure + order_notional
+        if snapshot.daily_loss >= mandate.max_daily_loss:
+            rejections.append("DAILY_LOSS_LIMIT_REACHED")
+        if snapshot.orders_today >= mandate.max_orders_per_day:
+            rejections.append("DAILY_ORDER_LIMIT_REACHED")
         if snapshot.available_quote_balance < order_notional:
             rejections.append("INSUFFICIENT_AVAILABLE_BALANCE")
+        projected_position = snapshot.current_position_notional + order_notional
+        projected_gross = snapshot.current_gross_exposure + order_notional
+        if projected_position > mandate.max_position_notional:
+            rejections.append("MAX_POSITION_NOTIONAL_EXCEEDED")
+        if projected_gross > mandate.max_gross_exposure:
+            rejections.append("MAX_GROSS_EXPOSURE_EXCEEDED")
     else:
         if snapshot.current_position_notional < order_notional:
             rejections.append("SELL_EXCEEDS_CONFIRMED_POSITION")
-        projected_position = max(
-            Decimal("0"), snapshot.current_position_notional - order_notional
-        )
-        projected_gross = max(
-            Decimal("0"), snapshot.current_gross_exposure - order_notional
-        )
-
-    if projected_position > mandate.max_position_notional:
-        rejections.append("MAX_POSITION_NOTIONAL_EXCEEDED")
-    if projected_gross > mandate.max_gross_exposure:
-        rejections.append("MAX_GROSS_EXPOSURE_EXCEEDED")
 
     return MandateAuthorization(
         mandate_id=mandate.mandate_id,
