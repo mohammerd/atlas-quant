@@ -19,7 +19,7 @@ def test_bitget_uta_assets_uses_signed_get_and_expected_read_endpoint():
 
     def transport(request: Request, timeout: float) -> bytes:
         parsed = urlparse(request.full_url)
-        timestamp = request.get_header("ACCESS-TIMESTAMP")
+        timestamp = {key.casefold(): value for key, value in request.header_items()}["access-timestamp"]
         prehash = f"{timestamp}GET{parsed.path}"
         expected = base64.b64encode(
             hmac.new(b"private-secret", prehash.encode(), hashlib.sha256).digest()
@@ -27,9 +27,9 @@ def test_bitget_uta_assets_uses_signed_get_and_expected_read_endpoint():
         seen.update({
             "method": request.method,
             "path": parsed.path,
-            "key": request.get_header("ACCESS-KEY"),
-            "passphrase": request.get_header("ACCESS-PASSPHRASE"),
-            "signature_valid": hmac.compare_digest(request.get_header("ACCESS-SIGN"), expected),
+            "key": {key.casefold(): value for key, value in request.header_items()}["access-key"],
+            "passphrase": {key.casefold(): value for key, value in request.header_items()}["access-passphrase"],
+            "signature_valid": hmac.compare_digest({key.casefold(): value for key, value in request.header_items()}["access-sign"], expected),
             "timeout": timeout,
         })
         return json.dumps({
