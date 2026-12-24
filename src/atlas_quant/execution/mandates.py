@@ -88,27 +88,30 @@ class TradingMandate:
             raise ValueError("only a verified human can approve a trading mandate")
         if not isinstance(self.instrument_ids, tuple) or not self.instrument_ids:
             raise ValueError("instrument_ids must be a non-empty tuple")
-        if len(set(self.instrument_ids)) != len(self.instrument_ids):
-            raise ValueError("instrument_ids must not contain duplicates")
         for instrument_id in self.instrument_ids:
             _identifier(instrument_id, "instrument_id")
+        if len(set(self.instrument_ids)) != len(self.instrument_ids):
+            raise ValueError("instrument_ids must not contain duplicates")
         if not isinstance(self.allowed_sides, tuple) or not self.allowed_sides:
             raise ValueError("allowed_sides must be a non-empty tuple")
-        if len(set(self.allowed_sides)) != len(self.allowed_sides) or any(
-            not isinstance(side, Side) for side in self.allowed_sides
-        ):
+        if any(not isinstance(side, Side) for side in self.allowed_sides):
+            raise ValueError("allowed_sides must contain unique Side values")
+        if len(set(self.allowed_sides)) != len(self.allowed_sides):
             raise ValueError("allowed_sides must contain unique Side values")
         if not isinstance(self.allowed_order_types, tuple) or not self.allowed_order_types:
             raise ValueError("allowed_order_types must be a non-empty tuple")
-        if len(set(self.allowed_order_types)) != len(self.allowed_order_types) or any(
-            not isinstance(order_type, OrderType) for order_type in self.allowed_order_types
-        ):
+        if any(not isinstance(order_type, OrderType) for order_type in self.allowed_order_types):
+            raise ValueError("allowed_order_types must contain unique OrderType values")
+        if len(set(self.allowed_order_types)) != len(self.allowed_order_types):
             raise ValueError("allowed_order_types must contain unique OrderType values")
         if not isinstance(self.allowed_time_in_force, tuple) or not self.allowed_time_in_force:
             raise ValueError("allowed_time_in_force must be a non-empty tuple")
-        if len(set(self.allowed_time_in_force)) != len(self.allowed_time_in_force) or any(
-            value not in {"GTC", "IOC", "FOK"} for value in self.allowed_time_in_force
+        if any(
+            not isinstance(value, str) or value not in {"GTC", "IOC", "FOK"}
+            for value in self.allowed_time_in_force
         ):
+            raise ValueError("allowed_time_in_force must contain unique supported values")
+        if len(set(self.allowed_time_in_force)) != len(self.allowed_time_in_force):
             raise ValueError("allowed_time_in_force must contain unique supported values")
         if (
             not isinstance(self.quote_currency, str)
@@ -331,7 +334,20 @@ def authorize_mandated_order(
         if estimated_slippage > mandate.max_slippage_bps:
             rejections.append("PRICE_DEVIATION_EXCEEDED")
 
-    order_notional = intent.quantity * snapshot.current_price
+    execution_reference = (
+        request.limit_price
+        if request.order_type is OrderType.LIMIT
+        else snapshot.current_price
+    )
+    order_notional = intent.quantity * execution_reference
+    if request.order_type is OrderType.LIMIT and request.limit_price is not None:
+        limit_deviation = (
+            abs(request.limit_price - snapshot.current_price)
+            / snapshot.current_price
+            * Decimal("10000")
+        )
+        if limit_deviation > mandate.max_slippage_bps:
+            rejections.append("LIMIT_PRICE_DEVIATION_EXCEEDED")
     if order_notional > mandate.max_order_notional:
         rejections.append("MAX_ORDER_NOTIONAL_EXCEEDED")
     if proposal.side is Side.BUY:
