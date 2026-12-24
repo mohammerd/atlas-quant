@@ -16,6 +16,7 @@ from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import ExecutionRequest, OrderType, execution_fingerprint
 from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
+
 def _identifier(value: str, field_name: str) -> None:
     if (
         not isinstance(value, str)
@@ -175,7 +176,6 @@ class TradingMandate:
             "approved_by": self.approved_by,
             "approved_actor_type": self.approved_actor_type,
             "approved_at": self.approved_at.isoformat(),
-            "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
