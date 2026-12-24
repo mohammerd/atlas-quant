@@ -41,10 +41,16 @@ def main() -> int:
         print(f"Bitget UTA read-only verification failed: {exc}", file=sys.stderr)
         return 1
 
-    settings_data = settings["data"]
-    assets_data = assets["data"]
-    asset_rows = assets_data["assets"]
-    account_mode = settings_data["accountMode"]
+    settings_data = settings.get("data")
+    assets_data = assets.get("data")
+    if not isinstance(settings_data, dict) or not isinstance(assets_data, dict):
+        print("Bitget returned an unexpected account data structure.", file=sys.stderr)
+        return 1
+    asset_rows = assets_data.get("assets")
+    account_mode = settings_data.get("accountMode")
+    if not isinstance(asset_rows, list) or not isinstance(account_mode, str):
+        print("Bitget returned incomplete UTA account data.", file=sys.stderr)
+        return 1
 
     print("Bitget UTA read-only verification passed.")
     print(f"Account mode: {account_mode}")
