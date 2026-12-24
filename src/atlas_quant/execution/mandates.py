@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,12 +16,15 @@ from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import ExecutionRequest
 from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 
-_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-
-
 def _identifier(value: str, field_name: str) -> None:
-    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
-        raise ValueError(f"{field_name} must be a non-empty identifier")
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 128
+        or not value.isprintable()
+        or any(character.isspace() for character in value)
+    ):
+        raise ValueError(f"{field_name} must be a non-empty identifier without whitespace")
 
 
 def _utc(value: datetime, field_name: str) -> datetime:
