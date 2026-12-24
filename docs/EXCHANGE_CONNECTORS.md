@@ -31,6 +31,7 @@ Implementation: `src/atlas_quant/execution/bitget_readonly.py`
 
 The first Bitget client targets the current UTA V3 API:
 - `GET /api/v3/account/info` — key permission type, enabled permission groups and IP whitelist.
+- `GET /api/v3/account/settings` — confirms the account is in an active UTA mode (`unified` or `hybrid`).
 - `GET /api/v3/account/assets` — UTA assets and available/locked/equity information.
 
 Private requests use Bitget's HMAC-SHA256 + Base64 signature and the `ACCESS-KEY`, `ACCESS-SIGN`, `ACCESS-PASSPHRASE` and `ACCESS-TIMESTAMP` headers. Only the two explicit GET paths are allowlisted.
@@ -41,16 +42,29 @@ Bitget maintains separate Classic and Unified Trading Account APIs. This client 
 
 For a Bitget UTA key:
 1. Create a separate API key for Atlas.
-2. Grant UTA management read-only access only.
-3. Do not grant UTA trading, transfer, withdrawal or copy-trading permissions.
-4. Bind a trusted IP address where possible.
+2. Grant UTA management read-only access only. Do not grant UTA trade read/write or management write scopes.
+3. Do not grant UTA trading, transfer, withdrawal or copy-trading permissions. Atlas requires the permission list to contain only `uta_mgt`.
+4. Bind a trusted, stable IP address. Atlas fails closed when the key has no IP whitelist.
 5. Keep the API key, secret and passphrase in server-side secret storage. These are separate credentials; never disclose them in chat or source control.
 
-`verify_read_only_permissions()` checks that Bitget reports `permType=read-only` and rejects keys with UTA trading or withdrawal permissions. It also returns the configured IP whitelist for review.
+`verify_read_only_permissions()` requires `permType=read-only`, exactly the UTA management read scope, and a non-empty IP whitelist. The report exposes only whether an IP whitelist is configured; it does not return the address values. `fetch_account_settings()` separately confirms an active UTA mode before reading balances.
+
+### Verify a local UTA connection
+
+Run the verifier from a trusted local terminal:
+
+~~~bash
+python -m scripts.verify_bitget_uta_readonly
+~~~
+
+When the three `BITGET_API_KEY`, `BITGET_API_SECRET` and `BITGET_API_PASSPHRASE` environment variables are not already supplied by a local secret manager, the script prompts for them without echoing the input. It prints permission and connectivity results only; it does not print balances, account IDs, IP addresses or save account data.
+
+The UTA asset endpoint can return unified-account assets across product categories. A successful read does not prove that every reported balance is available for spot orders, nor does it qualify any trading strategy.
 
 ## Shared safety boundary
 
 - Both adapters are read-only. They cannot submit/cancel orders or move funds.
+- The Bitget local verifier checks key scopes, the configured IP whitelist, UTA account mode and read-only asset retrieval. It does not create an authenticated hosted account connection.
 - No key is required for the historical Binance public-data downloader.
 - Account reads prove connectivity and return exchange-reported data; they do not prove that balances are spot-only, settled, owned free of restrictions, or safe to trade.
 - Atlas must separately reconcile available spot balances, locked assets, open orders, fills, fees and account mode before any trading capability is considered.

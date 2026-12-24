@@ -87,6 +87,18 @@ class BitgetUTAReadOnlyClient:
             raise BitgetReadOnlyError("Bitget returned an unexpected UTA assets response")
         return payload
 
+    def fetch_account_settings(self) -> dict[str, object]:
+        """Read and verify that Bitget reports an active Unified account mode."""
+        payload = self._get("/api/v3/account/settings")
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            raise BitgetReadOnlyError("Bitget returned an unexpected UTA settings response")
+        if data.get("accountMode") not in {"unified", "hybrid"}:
+            raise BitgetReadOnlyError(
+                "Bitget account is not in an active UTA mode or is switching accounts"
+            )
+        return payload
+
     def verify_read_only_permissions(self) -> dict[str, object]:
         """Fail closed unless key metadata confirms read-only and no trade/withdraw scope."""
         payload = self.fetch_account_info()
@@ -100,16 +112,24 @@ class BitgetUTAReadOnlyClient:
         permissions = data.get("permissions")
         if not isinstance(permissions, list) or any(not isinstance(item, str) for item in permissions):
             raise BitgetReadOnlyError("Bitget API key permissions are missing or malformed")
-        forbidden = {"uta_trade", "withdraw", "copy_futures_order", "copy_futures_position"}
-        enabled_forbidden = sorted(forbidden.intersection(permissions))
-        if enabled_forbidden:
+        granted = set(permissions)
+        if "uta_mgt" not in granted:
             raise BitgetReadOnlyError(
-                "Bitget API key has non-read permissions; disable them before connecting Atlas"
+                "Bitget API key is missing UTA management read permission"
+            )
+        if granted != {"uta_mgt"}:
+            raise BitgetReadOnlyError(
+                "Bitget API key has non-read permissions; only UTA management read-only is allowed"
+            )
+        ip_whitelist = data.get("ips")
+        if not isinstance(ip_whitelist, str) or not ip_whitelist.strip():
+            raise BitgetReadOnlyError(
+                "Bitget API key must have an IP whitelist before Atlas can connect it"
             )
         return {
             "permType": data["permType"],
-            "permissions": list(permissions),
-            "ipWhitelist": data.get("ips", ""),
+            "permissions": ["uta_mgt"],
+            "ip_whitelist_configured": True,
             "withdraw_permission": False,
             "trade_permission": False,
         }
@@ -120,7 +140,11 @@ class BitgetUTAReadOnlyClient:
         *,
         params: Sequence[tuple[str, str]] = (),
     ) -> dict[str, object]:
-        if path not in {"/api/v3/account/info", "/api/v3/account/assets"}:
+        if path not in {
+            "/api/v3/account/info",
+            "/api/v3/account/assets",
+            "/api/v3/account/settings",
+        }:
             raise ValueError("unsupported Bitget UTA read-only path")
         query = urlencode(sorted(params, key=lambda item: item[0]))
         timestamp = str(self._clock_ms())

@@ -79,8 +79,56 @@ def test_bitget_account_info_verifies_read_only_permissions_and_ip_whitelist():
     report = client.verify_read_only_permissions()
     assert report["trade_permission"] is False
     assert report["withdraw_permission"] is False
-    assert report["ipWhitelist"] == "203.0.113.10"
+    assert report["ip_whitelist_configured"] is True
     assert calls == ["GET"]
+
+
+def test_bitget_account_settings_verifies_unified_or_hybrid_mode():
+    seen = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        seen.append((request.method, urlparse(request.full_url).path))
+        return json.dumps({
+            "code": "00000",
+            "msg": "success",
+            "data": {"accountMode": "hybrid", "assetMode": "multi_assets"},
+        }).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    payload = client.fetch_account_settings()
+    assert payload["data"]["accountMode"] == "hybrid"
+    assert seen == [("GET", "/api/v3/account/settings")]
+
+
+def test_bitget_account_settings_rejects_classic_or_transition_modes():
+    for mode in ("upgrading", "switching", "classic", None):
+        payload = {
+            "code": "00000",
+            "msg": "success",
+            "data": {"accountMode": mode},
+        }
+        client = BitgetUTAReadOnlyClient(
+            "key", "secret", "passphrase",
+            transport=lambda request, timeout, body=payload: json.dumps(body).encode(),
+        )
+        with pytest.raises(BitgetReadOnlyError, match="active UTA mode"):
+            client.fetch_account_settings()
+
+
+def test_bitget_permission_verification_requires_management_scope_and_ip_whitelist():
+    cases = [
+        {"permType": "read-only", "permissions": ["uta_trade"], "ips": "203.0.113.10"},
+        {"permType": "read-only", "permissions": ["uta_mgt"], "ips": ""},
+        {"permType": "read-only", "permissions": ["uta_mgt"], "ips": None},
+    ]
+    for data in cases:
+        payload = {"code": "00000", "msg": "success", "data": data}
+        client = BitgetUTAReadOnlyClient(
+            "key", "secret", "passphrase",
+            transport=lambda request, timeout, body=payload: json.dumps(body).encode(),
+        )
+        with pytest.raises(BitgetReadOnlyError, match="UTA management|IP whitelist"):
+            client.verify_read_only_permissions()
 
 
 @pytest.mark.parametrize("perm_type,permissions", [
