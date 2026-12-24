@@ -12,7 +12,6 @@ import json
 import re
 import time
 from collections.abc import Callable, Sequence
-from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -86,6 +85,42 @@ class BinanceSpotReadOnlyClient:
         self._time_offset_ms = payload["serverTime"] - self._clock_ms()
         return payload
 
+    def fetch_api_restrictions(self) -> dict[str, object]:
+        """Read this API key's enabled permissions and IP restriction status."""
+        payload = self._get("/sapi/v1/account/apiRestrictions", signed=True)
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned unexpected API key permission metadata")
+        return payload
+
+    def verify_read_only_permissions(self) -> dict[str, object]:
+        """Fail closed if the API key has trading, transfer, or withdrawal scopes."""
+        payload = self.fetch_api_restrictions()
+        if payload.get("enableReading") is not True:
+            raise BinanceReadOnlyError("Binance API key does not have reading permission enabled")
+        restricted = (
+            "enableWithdrawals",
+            "enableInternalTransfer",
+            "permitsUniversalTransfer",
+            "enableMargin",
+            "enableFutures",
+            "enableVanillaOptions",
+            "enableSpotAndMarginTrading",
+            "enablePortfolioMarginTrading",
+            "enableFixApiTrade",
+        )
+        enabled = [field for field in restricted if payload.get(field) is True]
+        if enabled:
+            raise BinanceReadOnlyError(
+                "Binance API key has non-read permissions enabled: " + ", ".join(enabled)
+            )
+        return {
+            "reading": True,
+            "ip_restricted": payload.get("ipRestrict") is True,
+            "withdrawals": False,
+            "transfers": False,
+            "trading": False,
+        }
+
     def fetch_account(self) -> dict[str, object]:
         """Read Spot balances and account flags through GET /api/v3/account."""
         payload = self._get("/api/v3/account", signed=True)
@@ -124,8 +159,15 @@ class BinanceSpotReadOnlyClient:
         signed: bool,
         params: Sequence[tuple[str, str]] = (),
     ) -> object:
-        if not path.startswith("/api/v3/") or "?" in path or "#" in path:
-            raise ValueError("unsupported Binance Spot read-only path")
+        allowed_paths = {
+            "/api/v3/time",
+            "/api/v3/account",
+            "/api/v3/openOrders",
+            "/api/v3/myTrades",
+            "/sapi/v1/account/apiRestrictions",
+        }
+        if path not in allowed_paths:
+            raise ValueError("unsupported Binance read-only path")
         query_params = list(params)
         headers = {
             "Accept": "application/json",
