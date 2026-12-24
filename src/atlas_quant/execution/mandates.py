@@ -1,0 +1,317 @@
+"""Deterministic constraints for human-approved strategy trading mandates.
+
+This module authorizes an order against an already approved mandate. It does
+not persist approvals, connect to a venue, or submit orders. A trusted host must
+supply the verified human approval and current account/risk snapshot.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from atlas_quant.compliance.policy import Side
+from atlas_quant.execution.contracts import ExecutionRequest
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
+
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _identifier(value: str, field_name: str) -> None:
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        raise ValueError(f"{field_name} must be a non-empty identifier")
+
+
+def _utc(value: datetime, field_name: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
+    return value.astimezone(UTC)
+
+
+def _decimal(
+    value: Decimal,
+    field_name: str,
+    *,
+    allow_zero: bool = False,
+) -> None:
+    if not isinstance(value, Decimal):
+        raise TypeError(f"{field_name} must be Decimal")
+    if not value.is_finite() or value < 0 or (not allow_zero and value == 0):
+        qualifier = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"{field_name} must be finite and {qualifier}")
+
+
+@dataclass(frozen=True, slots=True)
+class TradingMandate:
+    """A bounded authority approved by one identified human operator.
+
+    Notional and loss limits use the mandate's single quote_currency. A mandate
+    is immutable: changing any field requires a new mandate and human approval.
+    """
+
+    mandate_id: str
+    workspace_id: str
+    strategy_id: str
+    strategy_version: str
+    instrument_ids: tuple[str, ...]
+    quote_currency: str
+    max_order_notional: Decimal
+    max_position_notional: Decimal
+    max_gross_exposure: Decimal
+    max_daily_loss: Decimal
+    max_slippage_bps: Decimal
+    max_orders_per_day: int
+    max_market_data_age_seconds: int
+    max_pretrade_age_seconds: int
+    valid_from: datetime
+    expires_at: datetime
+    approved_by: str
+    approved_at: datetime
+    approved_actor_type: str = "human"
+    revoked_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "mandate_id", "workspace_id", "strategy_id", "strategy_version", "approved_by"
+        ):
+            _identifier(getattr(self, field_name), field_name)
+        if self.approved_actor_type != "human":
+            raise ValueError("only a verified human can approve a trading mandate")
+        if not isinstance(self.instrument_ids, tuple) or not self.instrument_ids:
+            raise ValueError("instrument_ids must be a non-empty tuple")
+        if len(set(self.instrument_ids)) != len(self.instrument_ids):
+            raise ValueError("instrument_ids must not contain duplicates")
+        for instrument_id in self.instrument_ids:
+            _identifier(instrument_id, "instrument_id")
+        if (
+            not isinstance(self.quote_currency, str)
+            or not self.quote_currency.isalnum()
+            or self.quote_currency != self.quote_currency.upper()
+            or not 2 <= len(self.quote_currency) <= 12
+        ):
+            raise ValueError("quote_currency must be an uppercase currency or asset code")
+        for field_name in (
+            "max_order_notional",
+            "max_position_notional",
+            "max_gross_exposure",
+            "max_daily_loss",
+        ):
+            _decimal(getattr(self, field_name), field_name)
+        _decimal(self.max_slippage_bps, "max_slippage_bps", allow_zero=True)
+        for field_name in (
+            "max_orders_per_day",
+            "max_market_data_age_seconds",
+            "max_pretrade_age_seconds",
+        ):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{field_name} must be a positive integer")
+
+        valid_from = _utc(self.valid_from, "valid_from")
+        expires_at = _utc(self.expires_at, "expires_at")
+        approved_at = _utc(self.approved_at, "approved_at")
+        if expires_at <= valid_from:
+            raise ValueError("expires_at must be later than valid_from")
+        if approved_at < valid_from or approved_at >= expires_at:
+            raise ValueError("approved_at must be inside the mandate validity window")
+        object.__setattr__(self, "valid_from", valid_from)
+        object.__setattr__(self, "expires_at", expires_at)
+        object.__setattr__(self, "approved_at", approved_at)
+        if self.revoked_at is not None:
+            revoked_at = _utc(self.revoked_at, "revoked_at")
+            if revoked_at < approved_at:
+                raise ValueError("revoked_at cannot precede approval")
+            object.__setattr__(self, "revoked_at", revoked_at)
+
+    @property
+    def fingerprint(self) -> str:
+        """Return the stable SHA-256 identity of all mandate terms and approval."""
+        payload = {
+            "mandate_id": self.mandate_id,
+            "workspace_id": self.workspace_id,
+            "strategy_id": self.strategy_id,
+            "strategy_version": self.strategy_version,
+            "instrument_ids": list(self.instrument_ids),
+            "quote_currency": self.quote_currency,
+            "max_order_notional": str(self.max_order_notional),
+            "max_position_notional": str(self.max_position_notional),
+            "max_gross_exposure": str(self.max_gross_exposure),
+            "max_daily_loss": str(self.max_daily_loss),
+            "max_slippage_bps": str(self.max_slippage_bps),
+            "max_orders_per_day": self.max_orders_per_day,
+            "max_market_data_age_seconds": self.max_market_data_age_seconds,
+            "max_pretrade_age_seconds": self.max_pretrade_age_seconds,
+            "valid_from": self.valid_from.isoformat(),
+            "expires_at": self.expires_at.isoformat(),
+            "approved_by": self.approved_by,
+            "approved_actor_type": self.approved_actor_type,
+            "approved_at": self.approved_at.isoformat(),
+            "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class MandateAccountSnapshot:
+    """Fresh host-read account and market snapshot for one order evaluation.
+
+    All notional balances and exposures must be denominated in the mandate's
+    quote currency. The snapshot is read-only evidence, not a mutable account.
+    """
+
+    current_price: Decimal
+    market_data_at: datetime
+    available_quote_balance: Decimal
+    current_position_notional: Decimal
+    current_gross_exposure: Decimal
+    daily_realized_loss: Decimal
+    orders_today: int
+
+    def __post_init__(self) -> None:
+        _decimal(self.current_price, "current_price")
+        for field_name in (
+            "available_quote_balance",
+            "current_position_notional",
+            "current_gross_exposure",
+            "daily_realized_loss",
+        ):
+            _decimal(getattr(self, field_name), field_name, allow_zero=True)
+        _utc(self.market_data_at, "market_data_at")
+        if isinstance(self.orders_today, bool) or not isinstance(self.orders_today, int):
+            raise TypeError("orders_today must be an integer")
+        if self.orders_today < 0:
+            raise ValueError("orders_today must not be negative")
+        object.__setattr__(self, "market_data_at", _utc(self.market_data_at, "market_data_at"))
+
+
+@dataclass(frozen=True, slots=True)
+class MandateAuthorization:
+    """Auditable deterministic result of checking one proposed order."""
+
+    mandate_id: str
+    mandate_fingerprint: str
+    intent_fingerprint: str
+    evaluated_at: datetime
+    allowed: bool
+    rejection_codes: tuple[str, ...]
+    order_notional: Decimal
+    estimated_slippage_bps: Decimal
+
+
+def authorize_mandated_order(
+    mandate: TradingMandate,
+    request: ExecutionRequest,
+    pretrade: PreTradeDecision,
+    snapshot: MandateAccountSnapshot,
+    *,
+    workspace_id: str,
+    now: datetime,
+) -> MandateAuthorization:
+    """Authorize one strategy order within a human-approved mandate.
+
+    This is a policy decision only. It is intentionally separate from the
+    existing per-order human-approval execution service until persistent
+    mandate storage, approval audit, venue reconciliation and live accounting
+    are implemented.
+    """
+    if not isinstance(mandate, TradingMandate):
+        raise TypeError("mandate must be a TradingMandate")
+    if not isinstance(request, ExecutionRequest):
+        raise TypeError("request must be an ExecutionRequest")
+    if not isinstance(pretrade, PreTradeDecision):
+        raise TypeError("pretrade must be a PreTradeDecision")
+    if not isinstance(snapshot, MandateAccountSnapshot):
+        raise TypeError("snapshot must be a MandateAccountSnapshot")
+    _identifier(workspace_id, "workspace_id")
+    evaluated_at = _utc(now, "now")
+    intent = request.intent
+    proposal = intent.proposal
+    rejections: list[str] = []
+
+    if workspace_id != mandate.workspace_id:
+        rejections.append("WORKSPACE_MISMATCH")
+    if mandate.revoked_at is not None and mandate.revoked_at <= evaluated_at:
+        rejections.append("MANDATE_REVOKED")
+    if evaluated_at < mandate.valid_from or evaluated_at >= mandate.expires_at:
+        rejections.append("MANDATE_OUTSIDE_VALIDITY")
+    if intent.strategy_id != mandate.strategy_id:
+        rejections.append("STRATEGY_MISMATCH")
+    if intent.strategy_version != mandate.strategy_version:
+        rejections.append("STRATEGY_VERSION_MISMATCH")
+    if proposal.instrument_id not in mandate.instrument_ids:
+        rejections.append("INSTRUMENT_NOT_ALLOWED")
+    if intent.quote_currency != mandate.quote_currency:
+        rejections.append("QUOTE_CURRENCY_MISMATCH")
+
+    expected_intent_fingerprint = order_intent_fingerprint(intent)
+    if pretrade.intent_id != intent.intent_id or pretrade.intent_fingerprint != expected_intent_fingerprint:
+        rejections.append("PRETRADE_INTENT_MISMATCH")
+    if not pretrade.allowed:
+        rejections.append("PRETRADE_BLOCKED")
+    pretrade_age = evaluated_at - pretrade.evaluated_at
+    if (
+        pretrade_age.total_seconds() < 0
+        or pretrade_age.total_seconds() > mandate.max_pretrade_age_seconds
+    ):
+        rejections.append("PRETRADE_STALE")
+
+    data_age = evaluated_at - snapshot.market_data_at
+    if (
+        data_age.total_seconds() < 0
+        or data_age.total_seconds() > mandate.max_market_data_age_seconds
+    ):
+        rejections.append("MARKET_DATA_STALE")
+
+    reference_price = intent.reference_price
+    if reference_price is None or not reference_price.is_finite() or reference_price <= 0:
+        rejections.append("REFERENCE_PRICE_MISSING")
+        estimated_slippage = Decimal("Infinity")
+    else:
+        estimated_slippage = (
+            abs(snapshot.current_price - reference_price) / reference_price * Decimal("10000")
+        )
+        if estimated_slippage > mandate.max_slippage_bps:
+            rejections.append("PRICE_DEVIATION_EXCEEDED")
+
+    order_notional = intent.quantity * snapshot.current_price
+    if order_notional > mandate.max_order_notional:
+        rejections.append("MAX_ORDER_NOTIONAL_EXCEEDED")
+    if snapshot.daily_realized_loss >= mandate.max_daily_loss:
+        rejections.append("DAILY_LOSS_LIMIT_REACHED")
+    if snapshot.orders_today >= mandate.max_orders_per_day:
+        rejections.append("DAILY_ORDER_LIMIT_REACHED")
+
+    if proposal.side is Side.BUY:
+        projected_position = snapshot.current_position_notional + order_notional
+        projected_gross = snapshot.current_gross_exposure + order_notional
+        if snapshot.available_quote_balance < order_notional:
+            rejections.append("INSUFFICIENT_AVAILABLE_BALANCE")
+    else:
+        if snapshot.current_position_notional < order_notional:
+            rejections.append("SELL_EXCEEDS_CONFIRMED_POSITION")
+        projected_position = max(
+            Decimal("0"), snapshot.current_position_notional - order_notional
+        )
+        projected_gross = max(
+            Decimal("0"), snapshot.current_gross_exposure - order_notional
+        )
+
+    if projected_position > mandate.max_position_notional:
+        rejections.append("MAX_POSITION_NOTIONAL_EXCEEDED")
+    if projected_gross > mandate.max_gross_exposure:
+        rejections.append("MAX_GROSS_EXPOSURE_EXCEEDED")
+
+    return MandateAuthorization(
+        mandate_id=mandate.mandate_id,
+        mandate_fingerprint=mandate.fingerprint,
+        intent_fingerprint=expected_intent_fingerprint,
+        evaluated_at=evaluated_at,
+        allowed=not rejections,
+        rejection_codes=tuple(dict.fromkeys(rejections)),
+        order_notional=order_notional,
+        estimated_slippage_bps=estimated_slippage,
+    )
