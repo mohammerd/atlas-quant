@@ -232,6 +232,7 @@ def test_only_humans_can_approve_a_mandate():
     with pytest.raises(ValueError, match="human"):
         mandate(approved_actor_type="agent")
 
+
 def test_mandate_rejects_account_snapshot_in_another_currency():
     order = request()
     result = authorize_mandated_order(
