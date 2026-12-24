@@ -1,0 +1,121 @@
+import hashlib
+import hmac
+import json
+from urllib.parse import parse_qs, urlparse
+from urllib.error import HTTPError
+from urllib.request import Request
+
+import pytest
+
+from atlas_quant.execution.binance_readonly import (
+    BinanceReadOnlyError,
+    BinanceSpotReadOnlyClient,
+)
+
+
+def test_binance_account_uses_signed_user_data_get_request():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        params = parse_qs(parsed.query)
+        signature = params.pop("signature")[0]
+        unsigned_query = request.full_url.split("?", 1)[1].rsplit("&signature=", 1)[0]
+        expected = hmac.new(b"private-secret", unsigned_query.encode(), hashlib.sha256).hexdigest()
+        seen.update({
+            "method": request.method,
+            "path": parsed.path,
+            "key": request.get_header("X-mbx-apikey"),
+            "signature_valid": hmac.compare_digest(signature, expected),
+            "timestamp": params["timestamp"][0],
+            "recv_window": params["recvWindow"][0],
+            "timeout": timeout,
+        })
+        return json.dumps({"balances": [{"asset": "USDT", "free": "12.3"}]}).encode()
+
+    client = BinanceSpotReadOnlyClient(
+        "public-key",
+        "private-secret",
+        clock_ms=lambda: 1_777_000_000_000,
+        transport=transport,
+    )
+    account = client.fetch_account()
+
+    assert account["balances"][0]["asset"] == "USDT"
+    assert seen == {
+        "method": "GET",
+        "path": "/api/v3/account",
+        "key": "public-key",
+        "signature_valid": True,
+        "timestamp": "1777000000000",
+        "recv_window": "5000",
+        "timeout": 15.0,
+    }
+    assert "public-key" not in repr(client)
+    assert "private-secret" not in repr(client)
+    assert not hasattr(client, "create_order")
+    assert not hasattr(client, "submit_order")
+    assert not hasattr(client, "withdraw")
+
+
+def test_binance_server_time_sync_adjusts_signed_request_timestamp():
+    seen = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        path = urlparse(request.full_url).path
+        if path.endswith("/time"):
+            return b'{"serverTime":1777000000100}'
+        seen.append(parse_qs(urlparse(request.full_url).query)["timestamp"][0])
+        return b'{"balances":[]}'
+
+    client = BinanceSpotReadOnlyClient(
+        "key", "secret", clock_ms=lambda: 1_777_000_000_000, transport=transport
+    )
+    client.sync_server_time()
+    client.fetch_account()
+    assert seen == ["1777000000100"]
+
+
+def test_binance_open_orders_and_my_trades_are_get_only_and_validate_symbols():
+    calls = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        calls.append(request)
+        if urlparse(request.full_url).path.endswith("/openOrders"):
+            return b'[{"symbol":"BTCUSDT","status":"NEW"}]'
+        return b'[{"symbol":"BTCUSDT","qty":"0.1"}]'
+
+    client = BinanceSpotReadOnlyClient("key", "secret", transport=transport)
+    assert client.fetch_open_orders("btcusdt")[0]["status"] == "NEW"
+    assert client.fetch_my_trades("BTCUSDT", limit=10)[0]["qty"] == "0.1"
+    assert all(request.method == "GET" for request in calls)
+    with pytest.raises(ValueError, match="symbol"):
+        client.fetch_open_orders("../BTCUSDT")
+
+
+def test_binance_read_only_client_sanitizes_http_and_api_errors():
+    def http_failure(request: Request, timeout: float) -> bytes:
+        raise HTTPError(request.full_url, 401, "unauthorized", {}, None)
+
+    client = BinanceSpotReadOnlyClient("key", "private-secret", transport=http_failure)
+    with pytest.raises(BinanceReadOnlyError, match="HTTP status 401") as exc:
+        client.fetch_account()
+    assert "private-secret" not in str(exc.value)
+
+    client = BinanceSpotReadOnlyClient(
+        "key", "secret", transport=lambda request, timeout: b'{"code":-1022,"msg":"invalid"}'
+    )
+    with pytest.raises(BinanceReadOnlyError, match="error code -1022"):
+        client.fetch_account()
+
+
+def test_binance_read_only_client_validates_credentials_timeout_and_trade_limit():
+    with pytest.raises(ValueError, match="API key"):
+        BinanceSpotReadOnlyClient("", "secret")
+    with pytest.raises(ValueError, match="API secret"):
+        BinanceSpotReadOnlyClient("key", "")
+    with pytest.raises(ValueError, match="positive"):
+        BinanceSpotReadOnlyClient("key", "secret", timeout=0)
+    client = BinanceSpotReadOnlyClient("key", "secret", transport=lambda request, timeout: b"[]")
+    with pytest.raises(ValueError, match="limit"):
+        client.fetch_my_trades("BTCUSDT", limit=1001)
