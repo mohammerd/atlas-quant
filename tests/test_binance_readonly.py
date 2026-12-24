@@ -25,7 +25,7 @@ def test_binance_account_uses_signed_user_data_get_request():
         seen.update({
             "method": request.method,
             "path": parsed.path,
-            "key": request.get_header("X-mbx-apikey"),
+            "key": {key.casefold(): value for key, value in request.header_items()}["x-mbx-apikey"],
             "signature_valid": hmac.compare_digest(signature, expected),
             "timestamp": params["timestamp"][0],
             "recv_window": params["recvWindow"][0],
@@ -119,3 +119,40 @@ def test_binance_read_only_client_validates_credentials_timeout_and_trade_limit(
     client = BinanceSpotReadOnlyClient("key", "secret", transport=lambda request, timeout: b"[]")
     with pytest.raises(ValueError, match="limit"):
         client.fetch_my_trades("BTCUSDT", limit=1001)
+
+def test_binance_api_restrictions_fail_closed_for_trade_transfer_or_withdrawal():
+    base = {
+        "enableReading": True,
+        "enableWithdrawals": False,
+        "enableInternalTransfer": False,
+        "permitsUniversalTransfer": False,
+        "enableMargin": False,
+        "enableFutures": False,
+        "enableVanillaOptions": False,
+        "enableSpotAndMarginTrading": False,
+        "enablePortfolioMarginTrading": False,
+        "enableFixApiTrade": False,
+        "ipRestrict": True,
+    }
+
+    def transport(request: Request, timeout: float) -> bytes:
+        assert urlparse(request.full_url).path == "/sapi/v1/account/apiRestrictions"
+        return json.dumps(base).encode()
+
+    client = BinanceSpotReadOnlyClient("key", "secret", transport=transport)
+    assert client.verify_read_only_permissions() == {
+        "reading": True,
+        "ip_restricted": True,
+        "withdrawals": False,
+        "transfers": False,
+        "trading": False,
+    }
+
+    for unsafe_field in ("enableWithdrawals", "enableInternalTransfer", "enableSpotAndMarginTrading"):
+        unsafe = dict(base)
+        unsafe[unsafe_field] = True
+        client = BinanceSpotReadOnlyClient(
+            "key", "secret", transport=lambda request, timeout, payload=unsafe: json.dumps(payload).encode()
+        )
+        with pytest.raises(BinanceReadOnlyError, match="non-read permissions"):
+            client.verify_read_only_permissions()
