@@ -260,3 +260,48 @@ def test_mandate_rejects_order_semantics_not_in_approved_scope():
         now=NOW,
     )
     assert "TIME_IN_FORCE_NOT_ALLOWED" in result.rejection_codes
+
+def test_limit_order_price_is_inside_mandate_deviation_and_notional_caps():
+    order = request(quantity=Decimal("2"))
+    limit_order = ExecutionRequest(
+        order.intent,
+        order_type=OrderType.LIMIT,
+        limit_price=Decimal("200"),
+    )
+    result = authorize_mandated_order(
+        mandate(
+            allowed_order_types=(OrderType.LIMIT,),
+            max_order_notional=Decimal("500"),
+            max_slippage_bps=Decimal("100"),
+        ),
+        limit_order,
+        pretrade(limit_order),
+        snapshot(),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert result.order_notional == Decimal("400")
+    assert "LIMIT_PRICE_DEVIATION_EXCEEDED" in result.rejection_codes
+
+
+def test_limit_order_uses_limit_price_for_maximum_order_notional():
+    order = request(quantity=Decimal("2"))
+    limit_order = ExecutionRequest(
+        order.intent,
+        order_type=OrderType.LIMIT,
+        limit_price=Decimal("300"),
+    )
+    result = authorize_mandated_order(
+        mandate(
+            allowed_order_types=(OrderType.LIMIT,),
+            max_order_notional=Decimal("500"),
+            max_slippage_bps=Decimal("25000"),
+        ),
+        limit_order,
+        pretrade(limit_order),
+        snapshot(),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert result.order_notional == Decimal("600")
+    assert "MAX_ORDER_NOTIONAL_EXCEEDED" in result.rejection_codes
