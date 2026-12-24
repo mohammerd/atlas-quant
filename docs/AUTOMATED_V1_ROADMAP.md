@@ -16,7 +16,7 @@ LLMs may inspect research, explain evidence, and propose strategy or configurati
 ## 2. V1 market and account scope
 
 - Preserve US equities as the primary research market. No equity provider is approved yet; data rights, stable instrument history, exchange calendars and complete corporate-action records remain release gates.
-- A Nigerian SEC-registered digital-asset exchange may be used as the first personal-account connector candidate if the owner confirms that this is the account they use. Quidax is a candidate, not a connected or approved Atlas integration. Luno and other brokers remain alternatives.
+- The owner already uses Binance and Bitget. Atlas will implement both read-only account connectors first: Binance Spot and Bitget UTA V3. No account has been connected yet; the exact Binance product and Bitget account mode must be verified.
 - The first connector is restricted to a single human-owned account and a documented instrument allowlist. It must not accept credentials for another person's account.
 - Transactions remain cash-funded, spot, long-only and unleveraged. No margin, borrowing, short sales, forwards, futures, options, perpetuals, CFDs, swaps or interest-bearing products.
 - Deposits, withdrawals, transfers, wallet address creation, signing, custody and client-fund handling are not part of V1. Atlas must not expose endpoints or tools for them.
@@ -74,7 +74,7 @@ Each order must pass all of the following independently:
 
 A mandate is not a guarantee that every order will fill or that a strategy will make money. Human revocation must stop new orders. Open venue orders require separate reconciliation and, when necessary, explicit cancellation.
 
-The initial policy implementation in src/atlas_quant/execution/mandates.py is a deterministic authorization contract only. The Quidax client in src/atlas_quant/execution/quidax_readonly.py is read-only and is not yet wired to production secret storage, account sync or an API service. It is not yet connected to persistent human-approved mandate storage, the execution state machine or a broker. The existing per-order human approval flow remains active until that integration is completed and audited.
+The initial policy implementation in src/atlas_quant/execution/mandates.py is a deterministic authorization contract only. The Binance Spot and Bitget UTA V3 clients are read-only and are not yet wired to production secret storage, account sync or an authenticated API service. It is not yet connected to persistent human-approved mandate storage, the execution state machine or a broker. The existing per-order human approval flow remains active until that integration is completed and audited.
 
 ## 5. Exchange/broker connection sequence
 
@@ -87,17 +87,23 @@ The initial policy implementation in src/atlas_quant/execution/mandates.py is a 
 7. **Canary release.** The owner explicitly enables a small, bounded live mandate after all preceding gates pass. Each order is automatic only inside that mandate. The owner can halt immediately; no automatic increase in risk or capital is permitted.
 8. **Operational review.** Reconcile every venue order and fill, measure actual fees and slippage, and publish only evidence-backed results. No profitability or performance claim is allowed without robust out-of-sample and live evidence.
 
-## 6. Proposed first venue
+## 6. Exchange connector sequence
 
-Quidax is a reasonable first connector candidate for a Nigerian personal account, subject to the owner's selection and confirmation. A narrow read-only client now exists in src/atlas_quant/execution/quidax_readonly.py; it only fetches main-account wallets and individual order details by GET. Its current API reference documents authenticated wallet retrieval, order creation, order lookup and cancellation. Its terms permit API use for the owner's own personal/institutional trading and automated order execution, but prohibit operating a third-party exchange, reselling market data or acting as broker/dealer for others. Quidax strongly recommends IP restrictions and disabling withdrawal permissions on trading keys.
+Binance Spot and Bitget UTA V3 are the selected first account connectors because the owner already uses these services. Start with separate API keys that grant account reading only. Do not reuse keys belonging to another bot or application. Neither account is connected yet.
 
-SEC Nigeria's notice published 11 December 2026 lists Quidax, Luno and BC Access as fully registered Digital Asset Exchanges. This is a dated check, not a substitute for checking the live SEC register and the venue's current status at launch. Registration of a venue does not make every digital asset suitable, permissible or safe.
+- **Binance Spot:** signed USER_DATA reads for account balances, open orders and recent fills, plus an API-key restrictions endpoint. Atlas verifies that reading is enabled and rejects keys with trading, transfer, margin, futures, options or withdrawal permissions. See [EXCHANGE_CONNECTORS.md](EXCHANGE_CONNECTORS.md).
+- **Bitget:** the initial implementation targets UTA V3, not Classic. It reads UTA account assets and key permission metadata. Atlas requires permType=read-only and rejects UTA trade and withdrawal permissions. The account mode must be confirmed before using the returned account assets for spot trading.
+- Both keys should be IP-restricted where supported and stored only in server-side secret storage. Never put API secrets in source control, browser variables or LLM context.
+- If the Bitget account is still Classic, stop at read-only qualification and confirm the account mode before implementing a Classic compatibility adapter. Do not silently fall back between account types.
 
 Official references:
-- SEC Nigeria approval notice: https://www.sec.gov.ng/for-investors/keep-track-of-circulars/sec-nigeria-grants-approvals-to-digital-asset-exchanges-and-other-virtual-asset-service-providers/
-- Quidax API reference: https://docs.quidax.io/reference
-- Quidax API terms: https://quidax.io/legal/terms-of-use
-- Binance Public Data repository and data terms: https://github.com/binance/binance-public-data
+- Binance Spot REST API: https://developers.binance.com/en/docs/products/spot/rest-api
+- Binance API key permissions: https://developers.binance.com/en/docs/products/spot/rest-api
+- Bitget UTA REST API: https://www.bitget.com/docs/uta/rest-api
+- Bitget UTA account assets: https://www.bitget.com/legacy-docs/uta/account/Get-Account
+- Bitget UTA signing and key permissions: https://www.bitget.com/docs/uta/quick-start
+
+See [EXCHANGE_CONNECTORS.md](EXCHANGE_CONNECTORS.md) for key setup and exact read-only boundaries.
 
 ## 7. Release gates and sequence
 
