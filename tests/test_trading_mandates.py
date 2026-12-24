@@ -107,7 +107,7 @@ def snapshot(**overrides):
         "available_quote_balance": Decimal("1000"),
         "current_position_notional": Decimal("100"),
         "current_gross_exposure": Decimal("200"),
-        "daily_realized_loss": Decimal("10"),
+        "daily_loss": Decimal("10"),
         "orders_today": 1,
     }
     values.update(overrides)
