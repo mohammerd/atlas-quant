@@ -164,6 +164,7 @@ class MandateAccountSnapshot:
     measure, including the realised/unrealised components defined by that engine.
     """
 
+    quote_currency: str
     current_price: Decimal
     market_data_at: datetime
     available_quote_balance: Decimal
@@ -173,6 +174,13 @@ class MandateAccountSnapshot:
     orders_today: int
 
     def __post_init__(self) -> None:
+        if (
+            not isinstance(self.quote_currency, str)
+            or not self.quote_currency.isalnum()
+            or self.quote_currency != self.quote_currency.upper()
+            or not 2 <= len(self.quote_currency) <= 12
+        ):
+            raise ValueError("snapshot quote_currency must be an uppercase currency or asset code")
         _decimal(self.current_price, "current_price")
         for field_name in (
             "available_quote_balance",
@@ -246,6 +254,8 @@ def authorize_mandated_order(
         rejections.append("INSTRUMENT_NOT_ALLOWED")
     if intent.quote_currency != mandate.quote_currency:
         rejections.append("QUOTE_CURRENCY_MISMATCH")
+    if snapshot.quote_currency != mandate.quote_currency:
+        rejections.append("ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
     if (
