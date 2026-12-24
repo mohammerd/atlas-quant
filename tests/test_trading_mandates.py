@@ -5,8 +5,6 @@ import pytest
 
 from atlas_quant.compliance.policy import (
     ComplianceDecision,
-    ReviewStatus,
-    ShariahReview,
     Side,
     TransactionKind,
 )
@@ -184,7 +182,7 @@ def test_mandate_rejects_exposure_daily_loss_and_order_count_limits():
         order,
         pretrade(order),
         snapshot(
-            daily_realized_loss=Decimal("50"),
+            daily_loss=Decimal("50"),
             orders_today=2,
         ),
         workspace_id=WORKSPACE,
