@@ -6,6 +6,7 @@ not authenticate data rights, create live account access, or submit orders.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -14,6 +15,7 @@ from urllib.request import Request, urlopen
 from atlas_quant.models import AssetClass, MarketBar, VolumeType
 
 BASE_URL = "https://data-api.binance.vision/api/v3/klines"
+_SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{2,32}$")
 _SUPPORTED_INTERVALS = frozenset({
     "1s", "1m", "3m", "5m", "15m", "30m",
     "1h", "2h", "4h", "6h", "8h", "12h",
@@ -58,8 +60,13 @@ def fetch_binance_spot_history(
     """
     ticker = symbol.strip().upper()
     quote = quote_asset.strip().upper()
-    if not ticker or not quote or len(ticker) <= len(quote) or not ticker.endswith(quote):
-        raise ValueError("symbol must end with quote_asset and include a base asset")
+    if (
+        not _SYMBOL_PATTERN.fullmatch(ticker)
+        or not _SYMBOL_PATTERN.fullmatch(quote)
+        or len(ticker) <= len(quote)
+        or not ticker.endswith(quote)
+    ):
+        raise ValueError("symbol and quote_asset must be alphanumeric; symbol must end with quote_asset")
     if interval not in _SUPPORTED_INTERVALS:
         raise ValueError(f"unsupported Binance kline interval: {interval}")
     if not 1 <= page_limit <= 1000:
