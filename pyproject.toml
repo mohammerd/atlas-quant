@@ -24,7 +24,7 @@ api = [
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.58.0",
 ]
-dev = ["httpx>=0.28", "pytest>=8.0", "ruff>=0.8", "mypy>=1.13"]
+dev = ["httpx>=0.28", "pytest>=8.0", "ruff>=0.17.8", "mypy>=1.13"]
 
 [project.scripts]
 atlas = "atlas_quant.cli:main"
