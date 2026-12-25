@@ -21,12 +21,12 @@ There is no blockchain dependency. Custody, deposits, withdrawals, transfers, le
 - Market data adapters for public Binance Spot, public CCXT spot, and Alpha Vantage equity/FX data (with documented corporate-action and licensing limitations).
 - Provider-neutral live execution contracts: immutable order fingerprints, human approval per order, kill switch, idempotent submission, partial-fill reconciliation, cancellation and hash-chained audit evidence.
 - Workspace-scoped agent sessions and durable jobs with host-provided runtime factory.
-- A paginated Binance Spot historical downloader, deterministic trading-mandate authorization policy, Binance Spot read-only account client, and Bitget UTA V3 read-only account client are in this feature branch; they are not yet merged and do not enable real-money orders.
+- The paginated Binance Spot historical downloader, deterministic trading-mandate authorization contract, and read-only Binance Spot / Bitget UTA V3 account clients are present on `main`. The clients use signed GET requests for account and key-permission reads only; they do not create or cancel orders or transfer funds.
 
 ### Not yet production-qualified
 
 - No US-equity market-data provider or commercial data rights has been approved. Stable point-in-time instrument reference, exchange calendar and complete corporate-action evidence remain required.
-- Binance Spot and Bitget UTA V3 read-only clients exist in the feature branch, but no account has been connected or verified. No order-submission adapter for either venue has been implemented.
+- Binance Spot and Bitget UTA V3 read-only clients are present on `main`, but no real account has been connected or verified by Atlas. No venue-specific order-submission adapter for either venue has been implemented.
 - No persistent mandate approval/revocation repository or order-automation worker is implemented.
 - No separate live-account ledger or broker account/position/fee reconciliation is implemented.
 - No production credential manager or server-side trade API is deployed.
