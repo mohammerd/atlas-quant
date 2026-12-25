@@ -288,6 +288,7 @@ The dashboard is currently a local preview. It does not connect to live market f
 - src/atlas_quant/compliance/policy.py — configured instrument and transaction eligibility rules.
 - src/atlas_quant/research/ — baseline strategies, portfolio research, and model evaluation.
 - src/atlas_quant/paper/ — paper contracts, local ledger, order-level cash reservations, pre-trade checks, and single-/multi-market historical paper runners.
+- src/atlas_quant/execution/ — human-approved execution contracts, deterministic mandate checks, broker adapter interface, and read-only Binance/Bitget account clients; not production-enabled.
 - src/atlas_quant/agents/ — specialised agent profiles, permissions, tool registry, and provider-neutral orchestration runtime.
 - apps/dashboard/ — responsive research interface.
 - docs/ — architecture, agent boundaries, research protocol, data contracts, paper-ledger rules, and release gates.
