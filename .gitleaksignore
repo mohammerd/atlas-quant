@@ -1,0 +1,6 @@
+# Narrow historical false-positive allowlist.
+# These fingerprints identify the synthetic "fx-idempotency-001" value in
+# tests/test_paper_settlement.py. It is a deterministic test identifier, not a
+# credential, token, password, or provider secret.
+8c9adc924a46274eec5abbac5eea9cd81769b628:tests/test_paper_settlement.py:generic-api-key:23
+843f3a83c854d8931ab7771f4f05d234661f16f4:tests/test_paper_settlement.py:generic-api-key:23
