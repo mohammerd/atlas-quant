@@ -6,7 +6,6 @@ Atlas is a local-first quantitative research and paper-portfolio platform. It he
 
 The product is designed for disciplined research rather than casino-style trading mechanics: no borrowing, margin, leverage, short selling, or derivatives. It separates research from execution and keeps missing or uncertain evidence visible instead of silently treating it as verified.
 
-> **Research software only.** The repository includes optional read-only exchange-account verification clients, but it does not submit live orders, transfer or withdraw funds, operate wallets, provide personalised investment advice, or guarantee results. All portfolio fills are simulated. Software eligibility checks are limited to the evidence and rules configured in the project; they are not a blanket approval of an asset, token, exchange, venue, or contract.
 
 ## Product principles
 
