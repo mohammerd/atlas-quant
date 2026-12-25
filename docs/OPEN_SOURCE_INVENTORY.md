@@ -4,7 +4,7 @@ Atlas Quant's original project source code and documentation are licensed under 
 
 **Data-rights boundary:** the Apache license applies to Atlas-authored code and documentation only. It does not grant rights to market data, exchange data, provider responses, datasets, model weights, pretrained checkpoints or third-party indicators. Data source and redistribution terms must be reviewed independently for every dataset and release. The repository intentionally excludes local/private research datasets.
 
-# Open-source inventory — Atlas V1
+## Current Atlas V1 inventory
 
 This file tracks what Atlas uses, what it has adopted for a narrow purpose, and what remains an evaluated candidate. Re-check the exact release, transitive dependency tree, licence files and data terms before every adoption or distribution.
 
