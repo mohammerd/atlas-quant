@@ -27,6 +27,15 @@ The product is designed for disciplined research rather than casino-style tradin
 
 Data availability does not establish trading suitability, ownership, settlement, or permission to redistribute provider data.
 
+
+## License and community
+
+Atlas Quant's original project code and documentation are licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party dependencies remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [dependency inventory](docs/OPEN_SOURCE_INVENTORY.md).
+
+Atlas software licensing does not grant rights to market data, provider APIs, exchange content, model weights, or other third-party materials. Check the exact provider and dataset terms before downloading, using, publishing, or redistributing data. The sample bars in examples/sample_bars.csv are illustrative test fixtures, not market history.
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues using [SECURITY.md](SECURITY.md).
+
 ## Quick start
 
 Requires Python 3.12 or newer.
