@@ -1,3 +1,9 @@
+# Open-source inventory — Atlas Quant
+
+Atlas Quant's original project source code and documentation are licensed under Apache-2.0; see the repository-root LICENSE and NOTICE. This inventory records known direct dependencies, evaluated projects and data-rights boundaries. It is not a substitute for release-time software-composition analysis: re-check exact resolved versions, transitive dependencies, package metadata, bundled license files and notices before every distribution.
+
+**Data-rights boundary:** the Apache license applies to Atlas-authored code and documentation only. It does not grant rights to market data, exchange data, provider responses, datasets, model weights, pretrained checkpoints or third-party indicators. Data source and redistribution terms must be reviewed independently for every dataset and release. The repository intentionally excludes local/private research datasets.
+
 # Open-source inventory — Atlas V1
 
 This file tracks what Atlas uses, what it has adopted for a narrow purpose, and what remains an evaluated candidate. Re-check the exact release, transitive dependency tree, licence files and data terms before every adoption or distribution.

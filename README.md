@@ -6,7 +6,7 @@ Atlas is a local-first quantitative research and paper-portfolio platform. It he
 
 The product is designed for disciplined research rather than casino-style trading mechanics: no borrowing, margin, leverage, short selling, or derivatives. It separates research from execution and keeps missing or uncertain evidence visible instead of silently treating it as verified.
 
-> **Research software only.** Atlas does not connect to broker accounts, place live orders, move funds, provide personalised investment advice, or guarantee results. All portfolio fills are simulated. Software eligibility checks are limited to the evidence and rules configured in the project; they are not a blanket approval of an asset, token, exchange, venue, or contract.
+> **Research software only.** The repository includes optional read-only exchange-account verification clients, but it does not submit live orders, transfer or withdraw funds, operate wallets, provide personalised investment advice, or guarantee results. All portfolio fills are simulated. Software eligibility checks are limited to the evidence and rules configured in the project; they are not a blanket approval of an asset, token, exchange, venue, or contract.
 
 ## Product principles
 
@@ -26,6 +26,15 @@ The product is designed for disciplined research rather than casino-style tradin
 | Derivatives | Not supported | No margin, leverage, short selling, futures, forwards, options, perpetuals, CFDs, or spread betting. |
 
 Data availability does not establish trading suitability, ownership, settlement, or permission to redistribute provider data.
+
+
+## License and community
+
+Atlas Quant's original project code and documentation are licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party dependencies remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the [dependency inventory](docs/OPEN_SOURCE_INVENTORY.md).
+
+Atlas software licensing does not grant rights to market data, provider APIs, exchange content, model weights, or other third-party materials. Check the exact provider and dataset terms before downloading, using, publishing, or redistributing data. The sample bars in examples/sample_bars.csv are illustrative test fixtures, not market history.
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues using [SECURITY.md](SECURITY.md).
 
 ## Quick start
 

@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use Atlas Quant in research, software or publications, please cite this project."
+type: software
+title: "Atlas Quant"
+authors:
+  - family-names: Zakari
+    given-names: Muhammad
+version: 0.1.0
+date-released: 2026-12-25
+license: Apache-2.0
+repository-code: "https://github.com/mohammerd/atlas-quant"
+url: "https://github.com/mohammerd/atlas-quant"

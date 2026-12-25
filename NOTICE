@@ -1,0 +1,12 @@
+Atlas Quant
+Copyright 2026 Muhammad Zakari
+
+The Atlas Quant project source code and documentation are licensed under the Apache License,
+Version 2.0. See the LICENSE file.
+
+This notice applies to original Atlas Quant project materials. Third-party dependencies retain
+their own copyright, license, patent, trademark, and attribution notices. See
+THIRD_PARTY_NOTICES.md and the dependency inventory in docs/OPEN_SOURCE_INVENTORY.md.
+
+Atlas Quant does not include or grant redistribution rights to third-party market data, exchange
+data, provider responses, model weights, pretrained checkpoints, or other external datasets.
