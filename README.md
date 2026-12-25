@@ -13,7 +13,8 @@ The product is designed for disciplined research rather than casino-style tradin
 - **Spot markets only:** futures, forwards, options, perpetuals, CFDs, spread bets, and other derivatives are outside the supported transaction scope.
 - **Evidence before conclusions:** stale, missing, mismatched, unauthenticated, or incomplete inputs are reported or blocked by the relevant gate.
 - **Reproducible research:** runs preserve dataset identity, checksums, configuration, evaluation windows, and code revision when available.
-- **No live execution:** the project uses public read-only market-data access and a local paper ledger. There are no private exchange or broker order APIs.
+- **No production live-order route:** Atlas has a provider-neutral, human-approved execution foundation, but no production venue order adapter, persistent mandate store, live-account ledger, production credential manager, or authenticated trade API is deployed. The agent runtime cannot submit live orders.
+- **Read-only account verification:** Binance Spot and Bitget UTA V3 clients use signed GET requests only. Binance can read Spot balances, open orders, recent fills and key-permission metadata; Bitget UTA can read account assets, settings and key permissions. Neither client can submit or cancel orders or move funds, and Atlas has not connected a real account.
 
 ## Current market coverage
 
@@ -34,6 +35,10 @@ Atlas Quant's original project code and documentation are licensed under the Apa
 Atlas software licensing does not grant rights to market data, provider APIs, exchange content, model weights, or other third-party materials. Check the exact provider and dataset terms before downloading, using, publishing, or redistributing data. The sample bars in examples/sample_bars.csv are illustrative test fixtures, not market history.
 
 Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md), follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security issues using [SECURITY.md](SECURITY.md).
+
+## Review guide
+
+External reviewers can start with the [review guide](docs/REVIEW_GUIDE.md) for the architecture map, trust boundaries, current implementation limits, and commands to reproduce the repository checks.
 
 ## Quick start
 
@@ -225,7 +230,7 @@ python -m pip install -e ".[api]"
 uvicorn atlas_quant.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-The repository includes PostgreSQL-compatible identity/workspace/session/job schemas, Alembic migrations, workspace-scoped agent-session and durable-job route implementations, and a separate worker entrypoint. The health endpoints are public; private session/job routes fail closed with HTTP 401 unless trusted OIDC/JWT verification middleware installs an internal authenticated principal.
+The repository includes PostgreSQL-compatible identity/workspace/session/job schemas, Alembic migrations, workspace-scoped agent-session and durable-job route implementations, and a separate worker entrypoint. The health endpoints are public; private session/job routes fail closed with HTTP 401 unless trusted OIDC/JWT verification middleware installs an internal authenticated principal. The job worker is a separate process and requires an operator-provided `ATLAS_AGENT_RUNTIME_FACTORY`; the API does not start it automatically.
 
 This is not yet a hosted multi-user product. No production OIDC/JWT verifier is shipped, no deployment/runtime factory is configured in this repository, no worker is shown as deployed, and dataset/experiment/paper APIs are not available as authenticated hosted workflows. The dashboard's dataset and experiment file APIs remain localhost-only and must not be exposed remotely. See [API backend requirements](docs/API_BACKEND.md).
 
@@ -237,7 +242,7 @@ The current delivery plan and January 2027 private-beta scope are maintained in 
 
 Atlas is introducing a provider-independent agent runtime with specialised Scout, Quant, Research, Trader, Portfolio and Audit roles. Agents receive only explicitly registered tools and role-specific capabilities.
 
-The Trader role is designed to request historical paper simulations through the existing paper engine. The existing deterministic risk and Shariah policy gates remain authoritative. No agent can access live order routing, exchange-private APIs, wallets, signing keys, deposits or withdrawals.
+The Trader role is designed to request historical paper simulations through the existing paper engine. The existing deterministic risk and instrument-eligibility policy gates remain authoritative. No agent can access live order routing, exchange-private APIs, wallets, signing keys, deposits or withdrawals.
 
 There is no blockchain dependency or wallet integration in the current product. Research datasets, experiment records and audit evidence remain off-chain. See [Agent architecture](docs/AGENTS.md).
 
@@ -258,7 +263,7 @@ atlas agent run \
 
 The CLI registers direct CSV/Parquet files in the selected host-managed directory by filename stem. Agent tool calls receive dataset IDs, never filesystem paths. ATLAS_AGENT_BASE_URL must use HTTPS; HTTP is allowed only for a local development endpoint such as localhost. Keep credentials in environment secrets, never in source control.
 
-The Trader role currently supports historical crypto spot paper simulations only. It uses host-defined cash, fee, slippage and risk settings, and requires trusted exact-instrument Shariah review evidence by default. Supply that evidence through the operator-managed --shariah-reviews file; the agent cannot create or modify approvals. Equities remain on their existing readiness-gated paper workflow until the dedicated agent adapter supports those evidence requirements.
+The Trader role currently supports historical crypto spot paper simulations only. It uses host-defined cash, fee, slippage and risk settings, and requires trusted, operator-managed exact-instrument eligibility review evidence by default. Supply that evidence through the operator-managed --shariah-reviews file; the agent cannot create or modify approvals. Equities remain on their existing readiness-gated paper workflow until the dedicated agent adapter supports those evidence requirements.
 
 Agent portfolio and audit reads are scoped to the AgentToolServices instance that created the simulation. Create one instance per user/workspace. These local tools are not yet exposed through the hosted API or dashboard.
 
@@ -283,6 +288,7 @@ The dashboard is currently a local preview. It does not connect to live market f
 - src/atlas_quant/compliance/policy.py — configured instrument and transaction eligibility rules.
 - src/atlas_quant/research/ — baseline strategies, portfolio research, and model evaluation.
 - src/atlas_quant/paper/ — paper contracts, local ledger, order-level cash reservations, pre-trade checks, and single-/multi-market historical paper runners.
+- src/atlas_quant/execution/ — human-approved execution contracts, deterministic mandate checks, broker adapter interface, and read-only Binance/Bitget account clients; not production-enabled.
 - src/atlas_quant/agents/ — specialised agent profiles, permissions, tool registry, and provider-neutral orchestration runtime.
 - apps/dashboard/ — responsive research interface.
 - docs/ — architecture, agent boundaries, research protocol, data contracts, paper-ledger rules, and release gates.
@@ -293,8 +299,3 @@ The dashboard is currently a local preview. It does not connect to live market f
 Atlas is a local research and paper-simulation foundation, not a production financial service. Before any external or multi-user deployment, the project still needs licensed and correctly adjusted operational data, independently verified provider and instrument evidence, supervised forward observation, secure authentication and authorization, durable shared storage, backup and recovery, and access-controlled audit infrastructure.
 
 Never commit credentials or private datasets. Never treat historical performance, model output, or a software policy pass as proof of future results.
-
-
-## Backend progress
-
-The API currently exposes health checks plus protected workspace agent-session and durable-job endpoints. Those private routes are deliberately unusable until a trusted token-verification adapter is configured. The job worker is a separate process and requires an operator-owned `ATLAS_AGENT_RUNTIME_FACTORY`; the API does not start it automatically. Production PostgreSQL, identity middleware, private object storage, worker supervision, backups, monitoring and authenticated data/research/paper routes remain release work. See [API backend requirements](docs/API_BACKEND.md) and the [one-week research release plan](docs/RESEARCH_RELEASE_PLAN_2026-12-27.md).
