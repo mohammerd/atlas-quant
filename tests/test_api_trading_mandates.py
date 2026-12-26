@@ -20,13 +20,12 @@ from atlas_quant.api.models import (
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.trading_mandate_store import (
     TradingMandateAlreadyRevoked,
-    TradingMandateNotFound,
     create_trading_mandate,
     get_trading_mandate,
     revoke_trading_mandate,
     verify_trading_mandate_audit,
 )
-from atlas_quant.api.workspaces import create_workspace
+from atlas_quant.api.workspaces import WorkspacePermissionDenied, create_workspace
 from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import OrderType
 from atlas_quant.execution.mandates import TradingMandate
@@ -186,7 +185,7 @@ def test_non_admin_cannot_approve_mandates_but_can_read(db_session):
     ))
     db_session.flush()
     mandate = make_mandate(viewer.id, workspace.id)
-    with pytest.raises(Exception):
+    with pytest.raises(WorkspacePermissionDenied):
         create_trading_mandate(
             db_session,
             user_id=viewer.id,
@@ -203,7 +202,7 @@ def test_non_admin_cannot_approve_mandates_but_can_read(db_session):
         workspace_id=workspace.id,
         mandate_id=approved.mandate_id,
     ).id == record.id
-    with pytest.raises(Exception):
+    with pytest.raises(WorkspacePermissionDenied):
         revoke_trading_mandate(
             db_session,
             user_id=viewer.id,
