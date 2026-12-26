@@ -127,6 +127,8 @@ def test_quidax_execution_capabilities_fail_closed_on_current_documented_api():
     assert "quidax_api_key_permission_introspection_not_documented" in capabilities.blocking_reasons
     with pytest.raises(QuidaxLiveExecutionNotQualified, match="not qualified"):
         capabilities.require_live_execution_qualified()
+    with pytest.raises(QuidaxLiveExecutionNotQualified, match="not qualified"):
+        capabilities.require_order_type_supported("limit")
 
 
 def test_quidax_execution_can_only_be_qualified_after_vendor_capability_evidence():
