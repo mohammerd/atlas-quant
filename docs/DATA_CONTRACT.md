@@ -30,4 +30,4 @@ Each fetched CSV has a companion `.csv.manifest.json` sidecar. It records the CS
 - FX tick volume is never represented as centralized traded volume.
 - Equity corporate-action adjustment policy is retained.
 
-Daily date-only provider labels at 00:00 UTC are date labels, not precise bar-close instants. Calendar-aware gap detection is deferred.
+Daily date-only provider labels at 00:00 UTC are date labels, not precise bar-close instants. General exchange-calendar gap detection for equities remains deferred and requires a versioned trading calendar. For fixed-interval Binance Spot history, `atlas data check-binance-history` compares the complete expected candle sequence from the verified manifest's requested range and reports missing, extra or unfinished candles. This is a technical completeness check only; it does not authenticate the provider or verify data rights.
