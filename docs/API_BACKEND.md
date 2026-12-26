@@ -1,3 +1,38 @@
+# Vercel deployment and Neon environment
+
+## Deployment topology
+
+The repository deploys as one Vercel Services project:
+
+- `apps/dashboard`: Next.js dashboard and Neon Managed Better Auth proxy/UI.
+- `apps/api`: FastAPI entrypoint importing the existing `src/atlas_quant/api` application.
+- `/api/v1/*`: routed to FastAPI.
+- Other paths, including `/api/auth/*`: routed to Next.js.
+
+The two services ship as one deployment. The API keeps the original `/api/v1` route prefix. Vercel Services is currently a Beta feature.
+
+## Preview and Development environment
+
+Use the isolated Neon branch `atlas-quant-backend-dev` for Preview and Development only. Vercel environment variables are stored as Secrets:
+
+- `ATLAS_DATABASE_URL`: pooled PostgreSQL connection using the restricted `atlas_api` role. It has read/write access to the Atlas `public` schema and SELECT access to `neon_auth."user"`.
+- `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`: URLs for that same Neon branch.
+- `NEON_AUTH_COOKIE_SECRET`: a random secret for the Next.js Auth cookie.
+- `ATLAS_ALLOWED_USER_EMAILS`: must be set to the owner's verified email before `GET /api/v1/me` can provision an Atlas user.
+- `ATLAS_CORS_ORIGINS=[]`: the UI and API use the same origin; no cross-origin browser access is required.
+- `ATLAS_ENV=development`: Preview and Development keep the non-production settings.
+
+The allowlist is intentionally empty until the owner supplies the verified email to approve. The API returns a not-ready response when the allowlist is missing.
+
+## Production remains separate
+
+Do not copy the development branch's database URL or Auth endpoints into Production. Before Production is enabled, create and migrate a dedicated production Neon branch/database, configure production Auth email delivery and the exact production trusted domain, and set a deliberate account allowlist. The production environment must have its own values for all connection and Auth variables.
+
+## Local development
+
+Install the dashboard and API dependencies from the monorepo root as appropriate. The local app uses `http://localhost:3000`; Neon Auth already permits localhost on the development branch. Start the two applications separately unless Vercel Services local development is being used.
+
+
 # API identity, workspace, sessions and durable agent jobs
 
 ## Authentication with Neon Managed Better Auth
