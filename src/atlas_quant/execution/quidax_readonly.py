@@ -62,7 +62,11 @@ def _currency(value: str) -> str:
 
 
 def _order_id(value: str) -> str:
-    if not isinstance(value, str) or not _ORDER_ID.fullmatch(value):
+    if (
+        not isinstance(value, str)
+        or value in {".", ".."}
+        or not _ORDER_ID.fullmatch(value)
+    ):
         raise ValueError("order_id must be a non-empty venue identifier")
     return value
 
