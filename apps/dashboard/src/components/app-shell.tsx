@@ -16,6 +16,7 @@ import {
   X
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { AtlasAccount } from "@/components/atlas-account";
 
 const navigation = [
   {
@@ -82,7 +83,7 @@ function Sidebar({
         <span className="workspace-avatar">AQ</span>
         <span className="workspace-switcher-copy">
           <span className="workspace-switcher-name">Atlas Quant</span>
-          <span className="workspace-switcher-meta">Local research workspace</span>
+          <span className="workspace-switcher-meta">Connected workspace</span>
         </span>
       </div>
 
@@ -126,13 +127,7 @@ function Sidebar({
         </p>
       </section>
 
-      <div className="sidebar-footer">
-        <div className="avatar" aria-hidden="true">AT</div>
-        <div className="sidebar-user-copy">
-          <div className="sidebar-user-name">Atlas workspace</div>
-          <div className="sidebar-user-role">Local research instance</div>
-        </div>
-      </div>
+      <AtlasAccount />
     </aside>
   );
 }
@@ -214,6 +209,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/")
     )?.label ?? "Workspace";
 
+  if (pathname.startsWith("/auth/")) {
+    return <>{children}</>;
+  }
+
   return (
     <div className="app-frame">
       <a className="skip-link" href="#main-content" inert={menuOpen}>Skip to main content</a>
@@ -253,7 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="topbar-right">
             <span className="environment-label" role="status">
               <span className="environment-dot" />
-              Local preview
+              Preview environment
             </span>
             <ThemeToggle />
           </div>
