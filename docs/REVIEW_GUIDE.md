@@ -23,6 +23,7 @@ This guide maps the current Atlas Quant implementation and identifies the bounda
 | Human-approved execution foundation | `src/atlas_quant/execution/` | Immutable proposal fingerprints, approval expiry, kill switch, idempotency and unknown-order reconciliation. |
 | Human-approved mandate persistence | `src/atlas_quant/api/trading_mandate_store.py`, `src/atlas_quant/api/trading_mandates.py` | Owner/admin approval, immutable mandate fingerprint, permanent revocation and hash-chained approval history. |
 | Exchange account readers | `src/atlas_quant/execution/binance_readonly.py`, `src/atlas_quant/execution/bitget_readonly.py`, `src/atlas_quant/execution/quidax_readonly.py` | GET-only account reads, permission checks where the provider exposes them, response validation and secret-safe errors. Quidax bearer-key scopes are not introspectable through the documented endpoints. |
+| Quidax wallet qualification | `src/atlas_quant/execution/quidax_account.py` | Preserve raw wallet balances without deriving spendable funds; fail-closed live-order capability gate for missing documented idempotency and client-ID reconciliation. |
 | Hosted API and worker | `src/atlas_quant/api/`, `migrations/` | Trusted-principal boundary, workspace membership checks, job leasing, cancellation and transcript ordering. |
 | Dashboard | `apps/dashboard/` | Local-only APIs, type safety, responsive navigation and browser regressions. |
 
