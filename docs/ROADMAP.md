@@ -30,7 +30,7 @@ There is no blockchain dependency. Custody, deposits, withdrawals, transfers, le
 - Persistent mandate approval/revocation records now exist, but they are not yet consumed by the order-authorization/submission path. No order-automation worker is implemented.
 - No separate live-account ledger or broker account/position/fee reconciliation is implemented.
 - No production credential manager or server-side trade API is deployed.
-- OIDC/JWT verification middleware, hosted PostgreSQL deployment, private object storage, authenticated dataset/research/execution APIs, worker supervision and production dashboard integration remain open.
+- Neon Managed Better Auth JWT verification and allowlisted Atlas identity provisioning are implemented in source. Hosted PostgreSQL deployment, private object storage, authenticated dataset/research/execution APIs, worker supervision and production dashboard integration remain open; the Auth verifier still needs branch-specific deployment configuration.
 - No autonomous LLM agent can reach live execution. The Trader agent remains a paper-simulation tool.
 
 ## Immediate data workflow
