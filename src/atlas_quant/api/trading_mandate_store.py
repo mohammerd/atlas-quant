@@ -120,16 +120,10 @@ def _domain_mandate(record: StoredTradingMandate) -> TradingMandate:
             max_order_notional=Decimal(
                 str(payload["max_order_notional"])
             ),
-            max_position_notional=__import__("decimal").Decimal(
-                str(payload["max_position_notional"])
-            ),
-            max_gross_exposure=__import__("decimal").Decimal(
-                str(payload["max_gross_exposure"])
-            ),
+            max_position_notional=Decimal(str(payload["max_position_notional"])),
+            max_gross_exposure=Decimal(str(payload["max_gross_exposure"])),
             max_daily_loss=__import__("decimal").Decimal(str(payload["max_daily_loss"])),
-            max_slippage_bps=__import__("decimal").Decimal(
-                str(payload["max_slippage_bps"])
-            ),
+            max_slippage_bps=Decimal(str(payload["max_slippage_bps"])),
             max_orders_per_day=int(payload["max_orders_per_day"]),
             max_market_data_age_seconds=int(payload["max_market_data_age_seconds"]),
             max_pretrade_age_seconds=int(payload["max_pretrade_age_seconds"]),
