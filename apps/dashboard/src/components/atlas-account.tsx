@@ -16,12 +16,13 @@ export function AtlasAccount() {
   const [workspaceName, setWorkspaceName] = useState("Atlas Quant");
   const [apiMessage, setApiMessage] = useState("Connecting workspace…");
   const [signingOut, setSigningOut] = useState(false);
+  const userId = session?.user?.id;
 
   useEffect(() => {
     let active = true;
 
     async function loadWorkspace() {
-      if (!session?.user) return;
+      if (!userId) return;
 
       try {
         const tokenResult = await authClient.token();
@@ -60,14 +61,14 @@ export function AtlasAccount() {
       }
     }
 
-    if (!isPending && session?.user?.id) {
+    if (!isPending && userId) {
       void loadWorkspace();
     }
 
     return () => {
       active = false;
     };
-  }, [isPending, session?.user?.id]);
+  }, [isPending, userId]);
 
   async function signOut() {
     setSigningOut(true);
