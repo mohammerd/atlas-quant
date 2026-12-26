@@ -21,13 +21,13 @@ There is no blockchain dependency. Custody, deposits, withdrawals, transfers, le
 - Market data adapters for public Binance Spot, public CCXT spot, and Alpha Vantage equity/FX data (with documented corporate-action and licensing limitations).
 - Provider-neutral live execution contracts: immutable order fingerprints, human approval per order, kill switch, idempotent submission, partial-fill reconciliation, cancellation and hash-chained audit evidence.
 - Workspace-scoped agent sessions and durable jobs with host-provided runtime factory.
-- The paginated Binance Spot historical downloader, deterministic trading-mandate authorization contract, and read-only Binance Spot / Bitget UTA V3 account clients are present on `main`. The clients use signed GET requests for account and key-permission reads only; they do not create or cancel orders or transfer funds.
+- The paginated Binance Spot historical downloader, deterministic trading-mandate authorization contract, persistent workspace-scoped mandate approval/revocation API, and read-only Binance Spot / Bitget UTA V3 account clients are present on `main`. Mandates are explicitly approved by an authenticated workspace owner/admin, fingerprinted, and recorded in a hash-chained event history. The exchange clients use signed GET requests for account and key-permission reads only; they do not create or cancel orders or transfer funds.
 
 ### Not yet production-qualified
 
 - No US-equity market-data provider or commercial data rights has been approved. Stable point-in-time instrument reference, exchange calendar and complete corporate-action evidence remain required.
 - Binance Spot and Bitget UTA V3 read-only clients are present on `main`, but no real account has been connected or verified by Atlas. No venue-specific order-submission adapter for either venue has been implemented.
-- No persistent mandate approval/revocation repository or order-automation worker is implemented.
+- Persistent mandate approval/revocation records now exist, but they are not yet consumed by the order-authorization/submission path. No order-automation worker is implemented.
 - No separate live-account ledger or broker account/position/fee reconciliation is implemented.
 - No production credential manager or server-side trade API is deployed.
 - OIDC/JWT verification middleware, hosted PostgreSQL deployment, private object storage, authenticated dataset/research/execution APIs, worker supervision and production dashboard integration remain open.
@@ -41,7 +41,7 @@ The new downloader saves raw venue-specific Binance Spot candles locally under .
 
 1. Complete paginated BTC/USDT history capture; validate and verify its manifest; repeat for ETH/USDT only after BTC passes.
 2. Complete historical research acceptance using the same dataset checksum from ingestion through backtest, walk-forward evaluation and paper replay.
-3. Implement persistent human-approved trading mandates and integrate deterministic authorization into a separate automated submission path without weakening the current per-order approval path.
+3. Integrate the persistent human-approved mandate repository with deterministic order authorization and a separate automated submission path without weakening the current per-order approval path.
 4. Connect Binance Spot and Bitget UTA V3 in read-only mode, verify their API key scopes, then select one venue for a trade-only adapter with no withdrawal/transfer capability.
 5. Build a separate live ledger and reconcile actual orders, executions, fees and balances.
 6. Complete venue failure testing, kill-switch drills, controlled canary and operating procedures.
