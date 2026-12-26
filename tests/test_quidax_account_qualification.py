@@ -67,7 +67,9 @@ def test_wallet_inventory_preserves_raw_balances_without_spendable_inference():
     assert not hasattr(usdt, "destination_tag")
 
 
-def test_wallet_inventory_requires_documented_response_fields():
+def test_wallet_inventory_accepts_client_extracted_list_and_requires_list_shape():
+    direct = parse_quidax_wallet_inventory([wallet()], retrieved_at=NOW)
+    assert direct.wallet("usdt") is not None
     with pytest.raises(QuidaxAccountDataError, match="wallet data must be a list"):
         parse_quidax_wallet_inventory({"status": "success", "data": {"wallet": []}}, retrieved_at=NOW)
 
@@ -119,6 +121,7 @@ def test_quidax_execution_capabilities_fail_closed_on_current_documented_api():
     assert capabilities.market_order_cancel_documented is False
     assert capabilities.api_key_permission_introspection_documented is False
     assert capabilities.live_execution_qualified is False
+    assert capabilities.eligible_live_order_types == ("limit",)
     assert "quidax_client_order_id_not_documented" in capabilities.blocking_reasons
     assert "quidax_idempotency_contract_not_documented" in capabilities.blocking_reasons
     assert "quidax_api_key_permission_introspection_not_documented" in capabilities.blocking_reasons
@@ -135,3 +138,13 @@ def test_quidax_execution_can_only_be_qualified_after_vendor_capability_evidence
     )
     assert hypothetical_verified.live_execution_qualified is True
     hypothetical_verified.require_live_execution_qualified()
+    hypothetical_verified.require_order_type_supported("limit")
+    with pytest.raises(QuidaxLiveExecutionNotQualified, match="not qualified"):
+        hypothetical_verified.require_order_type_supported("market")
+
+
+def test_quidax_capability_evidence_fields_are_strict_booleans():
+    with pytest.raises(TypeError, match="must be a boolean"):
+        QuidaxOrderExecutionCapabilities(
+            client_order_id_parameter_documented="yes",
+        )
