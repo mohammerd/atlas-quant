@@ -74,7 +74,7 @@ Each order must pass all of the following independently:
 
 A mandate is not a guarantee that every order will fill or that a strategy will make money. Human revocation must stop new orders. Open venue orders require separate reconciliation and, when necessary, explicit cancellation.
 
-The initial policy implementation in src/atlas_quant/execution/mandates.py is a deterministic authorization contract only. The Binance Spot and Bitget UTA V3 clients are read-only and are not yet wired to production secret storage, account sync or an authenticated API service. It is not yet connected to persistent human-approved mandate storage, the execution state machine or a broker. The existing per-order human approval flow remains active until that integration is completed and audited.
+The deterministic authorization contract in `src/atlas_quant/execution/mandates.py` now has persistent workspace-scoped approval and revocation records through `src/atlas_quant/api/trading_mandate_store.py` and the `/trading-mandates` API. Owner/admin actions bind approval to the exact immutable mandate fingerprint; each approval and revocation is recorded in a hash-chained event history. The API still requires a trusted principal installed by upstream identity-verification middleware, which is not shipped as a production OIDC/JWT adapter. Mandates are not yet connected to the order execution state machine, live account snapshots or a broker. The existing per-order human approval flow remains the only execution path until the mandate integration and all later release gates are completed and audited.
 
 ## 5. Exchange/broker connection sequence
 
