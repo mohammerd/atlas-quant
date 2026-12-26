@@ -92,7 +92,7 @@ class QuidaxReadOnlyClient:
         self._transport = transport or _urlopen_bytes
 
     @classmethod
-    def from_environment(cls, *, timeout: float = 15.0) -> "QuidaxReadOnlyClient":
+    def from_environment(cls, *, timeout: float = 15.0) -> QuidaxReadOnlyClient:
         """Load the token from QUIDAX_API_KEY without printing or persisting it."""
         api_key = os.environ.get("QUIDAX_API_KEY", "")
         if not api_key.strip():
