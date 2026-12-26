@@ -16,6 +16,7 @@ import {
   X
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { AtlasAccount } from "@/components/atlas-account";
 
 const navigation = [
   {
@@ -126,13 +127,7 @@ function Sidebar({
         </p>
       </section>
 
-      <div className="sidebar-footer">
-        <div className="avatar" aria-hidden="true">AT</div>
-        <div className="sidebar-user-copy">
-          <div className="sidebar-user-name">Atlas workspace</div>
-          <div className="sidebar-user-role">Local research instance</div>
-        </div>
-      </div>
+      <AtlasAccount />
     </aside>
   );
 }
@@ -213,6 +208,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigation.flatMap((group) => group.items).find((item) =>
       item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/")
     )?.label ?? "Workspace";
+
+  if (pathname.startsWith("/auth/")) {
+    return <>{children}</>;
+  }
 
   return (
     <div className="app-frame">
