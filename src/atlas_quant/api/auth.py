@@ -159,7 +159,7 @@ def provision_verified_identity(
     if existing is not None:
         identity, user = existing
         if not user.is_active:
-            raise IdentityAccessDenied
+            raise IdentityAccessDenied from None
         user.email = email
         user.display_name = display_name
         identity.email = email
