@@ -194,6 +194,7 @@ class QuidaxOrderExecutionCapabilities:
         ))
 
     def require_order_type_supported(self, order_type: str) -> None:
+        self.require_live_execution_qualified()
         if order_type not in self.eligible_live_order_types:
             raise QuidaxLiveExecutionNotQualified(
                 f"Quidax order type {order_type!r} is not qualified for Atlas live execution"
