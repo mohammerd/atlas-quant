@@ -192,7 +192,7 @@ def provision_verified_identity(
             raise
         identity, user = existing
         if not user.is_active:
-            raise IdentityAccessDenied
+            raise IdentityAccessDenied from None
         return AuthenticatedPrincipal(user.id, identity.provider, identity.subject)
 
 
