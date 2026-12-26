@@ -18,7 +18,6 @@ from atlas_quant.api.models import StoredTradingMandate, TradingMandateEvent
 from atlas_quant.api.workspaces import (
     ADMIN_ROLES,
     READ_ROLES,
-    WorkspaceNotFound,
     require_workspace_role,
 )
 from atlas_quant.compliance.policy import Side
