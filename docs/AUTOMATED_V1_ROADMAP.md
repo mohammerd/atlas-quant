@@ -38,7 +38,7 @@ python -m scripts.download_binance_spot_history \
   --end 2026-12-24T00:00:00Z
 ~~~
 
-The end timestamp is exclusive. After download, run manifest verification, canonical validation, DuckDB/Parquet profiling, baseline backtests, walk-forward evaluation, a benchmark comparison and the existing historical paper replay. Retain the exact CSV checksum, retrieval time, provider endpoint, range, parameters and limitations with each experiment.
+The end timestamp is exclusive. After download, run `atlas data check-binance-history --input .atlas/datasets/BTCUSDT-1d.csv` before analysis. This technical gate verifies the manifest-backed candle sequence and blocks missing, extra or unfinished fixed-interval candles; it does not establish data rights or instrument suitability. Then run DuckDB/Parquet profiling, baseline backtests, walk-forward evaluation, a benchmark comparison and the existing historical paper replay. Retain the exact CSV checksum, retrieval time, provider endpoint, range, parameters and limitations with each experiment.
 
 **Rights boundary:** Binance Public Data terms are not the same as the MIT license on helper code. The current data terms provide a limited non-commercial/personal-trading permission for use on the owner's own account and exclude customer-facing or other commercial data services absent separate written permission. Atlas leaves data_rights_status=unverified; a manifest checksum does not create a data licence. Do not publish or commit the downloaded data, redistribute it, expose it to customers, train third-party models on it, or use it for commercial Atlas features without the required written rights.
 
