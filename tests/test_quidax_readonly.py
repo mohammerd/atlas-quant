@@ -114,6 +114,8 @@ def test_quidax_rejects_path_injection_and_unsupported_private_routes():
         client.fetch_wallet("../withdraw")
     with pytest.raises(ValueError, match="order_id"):
         client.fetch_order("../withdraw")
+    with pytest.raises(ValueError, match="order_id"):
+        client.fetch_order("..")
     with pytest.raises(ValueError, match="unsupported Quidax read-only path"):
         client._get("/users/me/withdraws", authenticated=True)
     assert not hasattr(client, "create_order")
@@ -162,6 +164,7 @@ def test_quidax_client_validates_api_key_and_timeout_and_loads_environment(monke
         QuidaxReadOnlyClient("")
     with pytest.raises(ValueError, match="positive"):
         QuidaxReadOnlyClient("token", timeout=0)
+    monkeypatch.delenv("QUIDAX_API_KEY", raising=False)
     with pytest.raises(ValueError, match="QUIDAX_API_KEY"):
         QuidaxReadOnlyClient.from_environment()
 
