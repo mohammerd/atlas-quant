@@ -15,7 +15,7 @@ This guide maps the current Atlas Quant implementation and identifies the bounda
 
 | Area | Main location | Review focus |
 | --- | --- | --- |
-| Canonical market data and validation | `src/atlas_quant/models.py`, `src/atlas_quant/data/` | Timezones, decimal precision, duplicate handling, provenance, rights metadata and corporate actions. |
+| Canonical market data and validation | `src/atlas_quant/models.py`, `src/atlas_quant/data/` | Timezones, decimal precision, duplicate handling, provenance, Binance fixed-interval gap checks, rights metadata and corporate actions. |
 | Research and backtesting | `src/atlas_quant/research/` | Look-ahead prevention, chronological splits, fees/slippage, benchmark comparisons and reproducibility. |
 | Paper simulation and accounting | `src/atlas_quant/paper/` | Cash reservations, fill ordering, settlement, ledger invariants and audit-chain behavior. |
 | Risk and instrument policy | `src/atlas_quant/compliance/`, `src/atlas_quant/paper/pretrade.py`, `src/atlas_quant/paper/risk.py` | Fail-closed handling, current evidence, limits and separation from model output. |
