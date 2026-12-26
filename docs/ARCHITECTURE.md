@@ -2,7 +2,7 @@
 
 ## Operating mode
 
-Local-first quantitative research and paper-investment preparation. V1 has no broker credentials, exchange-private API access, live order router, custody, deposits, withdrawals or investment-advice functionality. The dashboard's file-backed APIs are enabled only for local development.
+Local-first quantitative research and paper-investment preparation. V1 has no production live-order route, custody, deposits, withdrawals or investment-advice functionality. Read-only, signed account-inspection clients exist for Binance Spot and Bitget UTA V3, but no real account is connected or verified by Atlas, and these clients cannot submit/cancel orders or move funds. The dashboard's file-backed APIs are enabled only for local development.
 
 ## Implemented layers
 
