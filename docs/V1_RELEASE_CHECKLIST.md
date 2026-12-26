@@ -46,6 +46,19 @@ atlas data verify-manifest --input datasets/your-equity.csv
 atlas data inventory --root datasets --output .atlas/dataset-inventory.json
 ```
 
+For a date-bounded Binance Spot snapshot, run the downloader and then require the technical completeness report to pass:
+
+```bash
+python -m scripts.download_binance_spot_history \
+  --symbol BTCUSDT --quote USDT --interval 1d \
+  --start 2020-01-01T00:00:00Z \
+  --end 2026-12-24T00:00:00Z
+
+atlas data check-binance-history --input .atlas/datasets/BTCUSDT-1d.csv
+```
+
+The check uses the verified manifest's requested time range and detects missing, extra and unfinished fixed-interval candles. It does not verify data rights or suitability. The dataset and manifest stay in ignored local storage; do not commit or redistribute the raw data.
+
 For a CSV you already have, create a manifest only with truthful provider and retrieval information:
 
 ```bash
