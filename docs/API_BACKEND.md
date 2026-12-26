@@ -52,6 +52,20 @@ alembic upgrade head
 
 A runtime factory might create an `OpenAICompatibleProvider` from operator environment settings and return a callable that uses the supplied workspace ID to resolve only operator-managed datasets, a workspace-specific PaperLedger, and trusted compliance settings. The factory module is deployment code; it is not loaded from user-supplied job data.
 
+## Human-approved trading mandates
+
+The API includes persistent mandate approval and revocation records:
+
+- `POST /api/v1/workspaces/{workspace_id}/trading-mandates` stores a new mandate only when the request includes `approval_confirmation: true` and the authenticated actor is a workspace owner or admin. The request contains the complete immutable terms: exact strategy/version, instrument allowlist, side/order/time-in-force scope, quote currency, order/position/gross-exposure and daily-loss caps, slippage, freshness windows and validity dates.
+- `GET /api/v1/workspaces/{workspace_id}/trading-mandates` and `GET .../{mandate_id}` expose the mandate and its approval/revocation state to active workspace members.
+- `POST .../{mandate_id}/revoke` allows a workspace owner or admin to permanently revoke the mandate with a reason. A revoked mandate cannot be reactivated; a new approval requires a new mandate.
+
+The database stores the exact mandate JSON plus its SHA-256 fingerprint, authenticated approving user, approval time, revocation state and an append-only hash-chained event record. The API verifies the stored terms and event chain before returning a mandate. This detects ordinary data changes but is not tamper-proof against an administrator who can rewrite the database and its event history.
+
+These routes create authority records only. They are not wired into `authorize_mandated_order`, `ExecutionService` or a broker adapter and cannot submit orders. An "active" mandate means only that its stored terms are within their date window and it has not been revoked; it does not prove account connectivity, available funds, current market evidence, strategy approval or trading readiness.
+
+All routes depend on `require_authenticated_principal`. The repository still does not ship a production OIDC/JWT verification middleware adapter, so they return HTTP 401 until a trusted deployment adapter verifies the token and installs the internal principal. Only active owner/admin membership can approve or revoke; agents cannot approve, modify or revoke mandates.
+
 ## Operational boundaries
 
 This milestone adds a durable queue and worker execution interface, not live trading. Trader tools remain historical crypto spot paper simulations only, using the existing cash-only engine, deterministic risk controls and configured Shariah review policy. There are no exchange trading credentials, live order, wallet, signing, deposit or withdrawal capabilities.

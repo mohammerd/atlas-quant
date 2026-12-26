@@ -13,6 +13,7 @@ from atlas_quant.api.agent_jobs import router as agent_jobs_router
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.health import router as health_router
 from atlas_quant.api.settings import Settings
+from atlas_quant.api.trading_mandates import router as trading_mandates_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_jobs_router)
+    app.include_router(trading_mandates_router)
 
     if config.cors_origins:
         app.add_middleware(

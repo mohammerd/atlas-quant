@@ -271,3 +271,83 @@ class AgentMessage(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+
+class StoredTradingMandate(Base):
+    """Immutable, workspace-owned human-approved mandate terms and revocation state."""
+
+    __tablename__ = "trading_mandates"
+    __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_trading_mandates_id_workspace"),
+        UniqueConstraint("workspace_id", "mandate_id", name="uq_trading_mandates_workspace_mandate"),
+        CheckConstraint("length(mandate_id) BETWEEN 1 AND 128", name="ck_trading_mandates_id"),
+        CheckConstraint("length(fingerprint) = 64", name="ck_trading_mandates_fingerprint"),
+        CheckConstraint(
+            "(revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL) "
+            "OR (revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL "
+            "AND revocation_reason IS NOT NULL)",
+            name="ck_trading_mandates_revocation_consistent",
+        ),
+        Index("ix_trading_mandates_workspace_created", "workspace_id", "created_at"),
+        Index("ix_trading_mandates_workspace_revoked", "workspace_id", "revoked_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    mandate_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    terms_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    approved_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TradingMandateEvent(Base):
+    """Hash-chained approval/revocation evidence for one stored mandate."""
+
+    __tablename__ = "trading_mandate_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["mandate_record_id", "workspace_id"],
+            ["trading_mandates.id", "trading_mandates.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_trading_mandate_events_mandate_workspace",
+        ),
+        UniqueConstraint(
+            "mandate_record_id", "sequence_number",
+            name="uq_trading_mandate_events_sequence",
+        ),
+        CheckConstraint(
+            "event_type IN ('approved', 'revoked')",
+            name="ck_trading_mandate_events_type",
+        ),
+        CheckConstraint("sequence_number >= 1", name="ck_trading_mandate_events_sequence"),
+        CheckConstraint("length(previous_hash) = 64", name="ck_trading_mandate_events_previous_hash"),
+        CheckConstraint("length(event_hash) = 64", name="ck_trading_mandate_events_hash"),
+        Index("ix_trading_mandate_events_workspace_time", "workspace_id", "occurred_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    mandate_record_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)

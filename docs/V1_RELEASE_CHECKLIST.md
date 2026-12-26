@@ -6,7 +6,7 @@ Atlas V1 is a local-first quantitative research and historical paper-simulation 
 
 The current paper strategy runner handles one instrument per simulation. The multi-asset portfolio command is a separate fixed-weight historical research benchmark; it is not multi-asset paper execution.
 
-The dashboard's dataset and run-artifact APIs are local-development-only. Do not expose the local dashboard or its file-backed APIs to a network or public deployment. There is no authenticated multi-user service in V1.
+The dashboard's dataset and run-artifact APIs are local-development-only. Do not expose the local dashboard or its file-backed APIs to a network or public deployment. There is no authenticated multi-user service in V1. The API has authenticated workspace-scoped mandate management routes, but these remain inaccessible until a trusted OIDC/JWT adapter is configured; they do not create or submit orders.
 
 ## 1. Clean environment and automated checks
 
