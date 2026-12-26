@@ -1,5 +1,38 @@
 # Exchange connectors — Binance Spot and Bitget UTA
 
+## Quidax Digital Assets Exchange
+
+Implementation: `src/atlas_quant/execution/quidax_readonly.py`
+
+This connector is an account/market read client only. It uses the documented Quidax Exchange Open API:
+- `GET /api/v1/markets` and `GET /api/v1/markets/tickers` — public market metadata and tickers.
+- `GET /api/v1/users/me/wallets` and `GET /api/v1/users/me/wallets/{currency}` — authenticated wallet reads.
+- `GET /api/v1/users/me/orders?market=...&state=...&order_by=...` — one market/state order-list response.
+- `GET /api/v1/users/me/orders/{order_id}` — order details by Quidax-assigned ID.
+
+The client sends `Authorization: Bearer ...` on private GET requests and has no POST, PUT or DELETE method. It does not create orders, cancel orders, initiate transfers, deposits, withdrawals, wallet addresses or other writes. The order-list documentation describes pagination; `fetch_orders_page` returns the provider response unchanged and must not be treated as a complete order history until the documented page sequence is followed.
+
+### Important credential boundary
+
+Quidax's public developer-key guide currently describes creating an API key from a **merchant account**. It shows an optional IP address at key creation. The published API pages used by this client do not document a key-permission introspection endpoint comparable to Binance's API restrictions or Bitget's permission metadata. Therefore:
+
+- The Atlas client is GET-only, but that does **not** prove the Bearer token itself is restricted to read-only access.
+- Quidax's terms recommend IP restrictions and disabling withdrawal permissions on trading keys. Verify these controls in the account/merchant dashboard or directly with Quidax before connecting a token.
+- Keep the token in host-side secret storage as `QUIDAX_API_KEY`; never place it in browser variables, source control, model context or chat.
+- Do not connect a general-purpose token to a hosted service until its effective permissions, ownership and account type have been confirmed.
+- The wallet response exposes separate `balance`, `locked` and `staked` values. Atlas preserves these raw values and does not assume a spendable-balance formula. A reconciliation layer must establish the exact orderable balance before a mandate snapshot can use it.
+
+The SEC Nigeria public operator register lists Quidax Technologies Limited as a Digital Assets Exchange with approved status and a December 8, 2026 registration date. That is an operator-registration fact, not approval of an Atlas strategy, account, token or transaction. Re-check the live register before enabling any real order route:
+- SEC registered operator record: https://sec.gov.ng/for-investors/find-a-registered-operator/?query=Quidax
+- SEC registration announcement: https://www.sec.gov.ng/for-investors/keep-track-of-circulars/sec-nigeria-grants-approvals-to-digital-asset-exchanges-and-other-virtual-asset-service-providers/
+- Quidax developer key guide: https://docs.quidax.io/docs/getting-your-developer-key
+- Quidax wallet API: https://docs.quidax.io/reference/fetch-user-wallets
+- Quidax order list: https://docs.quidax.io/reference/get-all-orders
+- Quidax order details: https://docs.quidax.io/reference/get-an-order-details
+- Quidax terms: https://quidax.io/legal/terms-of-use
+
+**Current status:** no Quidax account is connected, no API key has been supplied to Atlas, and no order can be submitted through this client. The adapter is a first read-only qualification step only.
+
 **Current scope:** read-only account connection only. No real account has been connected by Atlas yet, and neither client can create or cancel orders.
 
 ## Binance Spot

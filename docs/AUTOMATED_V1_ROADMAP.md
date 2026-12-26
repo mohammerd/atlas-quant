@@ -16,7 +16,7 @@ LLMs may inspect research, explain evidence, and propose strategy or configurati
 ## 2. V1 market and account scope
 
 - Preserve US equities as the primary research market. No equity provider is approved yet; data rights, stable instrument history, exchange calendars and complete corporate-action records remain release gates.
-- The owner already uses Binance and Bitget. Atlas will implement both read-only account connectors first: Binance Spot and Bitget UTA V3. No account has been connected yet; the exact Binance product and Bitget account mode must be verified.
+- The owner already uses Binance and Bitget; Quidax is also being evaluated as a Nigeria-registered venue. Atlas has GET-only account readers for Quidax, Binance Spot and Bitget UTA V3. No account has been connected yet. The Quidax developer key guide requires a merchant account, and its documented endpoints do not expose key-scope introspection; confirm account access, IP restriction and withdrawal controls before connecting a key. The exact Binance product and Bitget account mode also require verification.
 - The first connector is restricted to a single human-owned account and a documented instrument allowlist. It must not accept credentials for another person's account.
 - Transactions remain cash-funded, spot, long-only and unleveraged. No margin, borrowing, short sales, forwards, futures, options, perpetuals, CFDs, swaps or interest-bearing products.
 - Deposits, withdrawals, transfers, wallet address creation, signing, custody and client-fund handling are not part of V1. Atlas must not expose endpoints or tools for them.
@@ -89,7 +89,7 @@ The deterministic authorization contract in `src/atlas_quant/execution/mandates.
 
 ## 6. Exchange connector sequence
 
-Binance Spot and Bitget UTA V3 are the selected first account connectors because the owner already uses these services. Start with separate API keys that grant account reading only. Do not reuse keys belonging to another bot or application. Neither account is connected yet.
+Quidax, Binance Spot and Bitget UTA V3 have read-only account readers. Quidax is the first venue under local regulatory evaluation: the SEC Nigeria register lists Quidax Technologies Limited as an approved Digital Assets Exchange, but the API key must still be confirmed as available for the owner's account and restricted appropriately. The Quidax reader only performs GET requests; it cannot verify the bearer token's permissions. Binance and Bitget account/product modes also remain unverified. No account is connected yet.
 
 - **Binance Spot:** signed USER_DATA reads for account balances, open orders and recent fills, plus an API-key restrictions endpoint. Atlas verifies that reading is enabled and rejects keys with trading, transfer, margin, futures, options or withdrawal permissions. See [EXCHANGE_CONNECTORS.md](EXCHANGE_CONNECTORS.md).
 - **Bitget:** the initial implementation targets UTA V3, not Classic. It reads UTA account assets, account mode and key permission metadata. Atlas requires permType=read-only, exactly the UTA management read scope, a configured IP whitelist, and an active unified/hybrid account mode. UTA assets remain account-wide and are not treated as a spot-only spendable balance. A local verifier is available at `python -m scripts.verify_bitget_uta_readonly`.
