@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from uuid import UUID
 
 from sqlalchemy import select
@@ -142,7 +141,7 @@ def _domain_mandate(record: StoredTradingMandate) -> TradingMandate:
             approved_actor_type=str(payload["approved_actor_type"]),
             revoked_at=_db_utc(record.revoked_at) if record.revoked_at is not None else None,
         )
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, DecimalException) as exc:
         if isinstance(exc, TradingMandateIntegrityError):
             raise
         raise TradingMandateIntegrityError("stored mandate terms failed validation") from exc
@@ -403,6 +402,8 @@ def verify_trading_mandate_audit(
             return False
         previous_hash = "0" * 64
         for expected_sequence, event in enumerate(events, start=1):
+            if not isinstance(event.payload, dict):
+                return False
             if event.sequence_number != expected_sequence or event.previous_hash != previous_hash:
                 return False
             material = _event_material(
