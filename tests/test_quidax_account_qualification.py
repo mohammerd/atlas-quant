@@ -106,7 +106,7 @@ def test_wallet_inventory_rejects_bad_timestamp_and_failed_provider_response():
     with pytest.raises(QuidaxAccountDataError, match="timezone"):
         parse_quidax_wallet_inventory({"status": "success", "data": [row]}, retrieved_at=NOW)
 
-    with pytest.raises(QuidaxAccountDataError, match="not a successful"):
+    with pytest.raises(QuidaxAccountDataError, match="not successful"):
         parse_quidax_wallet_inventory({"status": "error", "data": []}, retrieved_at=NOW)
 
 
