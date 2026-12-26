@@ -6,7 +6,7 @@
       "framework": "nextjs"
     },
     "backend": {
-      "root": "apps/api",
+      "root": ".",
       "framework": "fastapi",
       "entrypoint": "main:app"
     }
@@ -14,11 +14,15 @@
   "rewrites": [
     {
       "source": "/api/v1/(.*)",
-      "destination": { "service": "backend" }
+      "destination": {
+        "service": "backend"
+      }
     },
     {
       "source": "/(.*)",
-      "destination": { "service": "frontend" }
+      "destination": {
+        "service": "frontend"
+      }
     }
   ]
 }
