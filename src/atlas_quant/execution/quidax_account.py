@@ -152,22 +152,52 @@ class QuidaxOrderExecutionCapabilities:
     """Explicit record of documented (not assumed) Quidax order semantics."""
 
     create_order_documented: bool = True
+    limit_order_cancel_documented: bool = True
+    market_order_cancel_documented: bool = False
     client_order_id_parameter_documented: bool = False
     idempotency_key_documented: bool = False
     lookup_by_client_order_id_documented: bool = False
-    limit_order_cancel_documented: bool = True
-    market_order_cancel_documented: bool = False
     api_key_permission_introspection_documented: bool = False
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "create_order_documented",
+            "limit_order_cancel_documented",
+            "market_order_cancel_documented",
+            "client_order_id_parameter_documented",
+            "idempotency_key_documented",
+            "lookup_by_client_order_id_documented",
+            "api_key_permission_introspection_documented",
+        ):
+            if not isinstance(getattr(self, field_name), bool):
+                raise TypeError(f"{field_name} must be a boolean")
+
+    @property
+    def eligible_live_order_types(self) -> tuple[str, ...]:
+        eligible: list[str] = []
+        if self.create_order_documented and self.limit_order_cancel_documented:
+            eligible.append("limit")
+        # Market orders cannot be cancelled through the documented API.
+        if self.create_order_documented and self.market_order_cancel_documented:
+            eligible.append("market")
+        return tuple(eligible)
 
     @property
     def live_execution_qualified(self) -> bool:
         return all((
             self.create_order_documented,
+            bool(self.eligible_live_order_types),
             self.client_order_id_parameter_documented,
             self.idempotency_key_documented,
             self.lookup_by_client_order_id_documented,
             self.api_key_permission_introspection_documented,
         ))
+
+    def require_order_type_supported(self, order_type: str) -> None:
+        if order_type not in self.eligible_live_order_types:
+            raise QuidaxLiveExecutionNotQualified(
+                f"Quidax order type {order_type!r} is not qualified for Atlas live execution"
+            )
 
     @property
     def blocking_reasons(self) -> tuple[str, ...]:
@@ -206,9 +236,13 @@ def parse_quidax_wallet_inventory(
     excluded from the normalized account snapshot.
     """
     instant = _timestamp(retrieved_at, "retrieved_at")
-    if not isinstance(payload, Mapping) or payload.get("status") not in {None, "success"}:
-        raise QuidaxAccountDataError("Quidax wallet response is not a successful object")
-    raw_wallets = payload.get("data")
+    if isinstance(payload, Mapping):
+        if payload.get("status") not in {None, "success"}:
+            raise QuidaxAccountDataError("Quidax wallet response is not successful")
+        raw_wallets = payload.get("data")
+    else:
+        # QuidaxReadOnlyClient.fetch_wallets() returns the extracted data list.
+        raw_wallets = payload
     if not isinstance(raw_wallets, Sequence) or isinstance(raw_wallets, (str, bytes)):
         raise QuidaxAccountDataError("Quidax wallet data must be a list")
     wallets: list[QuidaxWalletBalance] = []
