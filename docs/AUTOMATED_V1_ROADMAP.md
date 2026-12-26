@@ -3,7 +3,7 @@
 **Direction approved by the project owner:** 24 December 2026  
 **Scope:** one verified human owner, one connected broker or exchange account, and deterministic strategy automation under an explicit human-approved mandate.
 
-This document supersedes the older roadmap statements that categorically exclude live trading. It does not declare Atlas ready for real-money execution. The current repository still has a human-approval-per-order execution foundation, no live venue adapter, no live-account ledger, no production credential manager, and no trusted production identity middleware.
+This document supersedes the older roadmap statements that categorically exclude live trading. It does not declare Atlas ready for real-money execution. The current repository still has a human-approval-per-order execution foundation, no live venue adapter, no live-account ledger or production credential manager. Neon Managed Better Auth JWT verification and allowlisted Atlas identity provisioning are now implemented in source, but are not yet configured in a production deployment.
 
 ## 1. Product boundary
 
@@ -74,7 +74,7 @@ Each order must pass all of the following independently:
 
 A mandate is not a guarantee that every order will fill or that a strategy will make money. Human revocation must stop new orders. Open venue orders require separate reconciliation and, when necessary, explicit cancellation.
 
-The deterministic authorization contract in `src/atlas_quant/execution/mandates.py` now has persistent workspace-scoped approval and revocation records through `src/atlas_quant/api/trading_mandate_store.py` and the `/trading-mandates` API. Owner/admin actions bind approval to the exact immutable mandate fingerprint; each approval and revocation is recorded in a hash-chained event history. The API still requires a trusted principal installed by upstream identity-verification middleware, which is not shipped as a production OIDC/JWT adapter. A trusted host-side authorization bridge in `src/atlas_quant/api/mandate_authorization.py` now verifies the stored approval/revocation audit and applies the deterministic mandate policy to a host-derived request, pre-trade result and account snapshot. It returns an authorization decision only; it is not exposed as an API tool, agent tool or broker route and does not submit orders. It is not yet connected to `ExecutionService`, a venue adapter, a reconciled live-account snapshot provider or a separate live ledger. The existing per-order human approval flow remains the only execution path until those integrations and all later release gates are completed and audited.
+The deterministic authorization contract in `src/atlas_quant/execution/mandates.py` now has persistent workspace-scoped approval and revocation records through `src/atlas_quant/api/trading_mandate_store.py` and the `/trading-mandates` API. Owner/admin actions bind approval to the exact immutable mandate fingerprint; each approval and revocation is recorded in a hash-chained event history. The API now verifies Neon Managed Better Auth JWTs against the branch-specific JWKS and resolves the verified account into Atlas identity/workspace records. Production use still requires the correct branch Auth/database environment and the owner's explicit email allowlist. A trusted host-side authorization bridge in `src/atlas_quant/api/mandate_authorization.py` now verifies the stored approval/revocation audit and applies the deterministic mandate policy to a host-derived request, pre-trade result and account snapshot. It returns an authorization decision only; it is not exposed as an API tool, agent tool or broker route and does not submit orders. It is not yet connected to `ExecutionService`, a venue adapter, a reconciled live-account snapshot provider or a separate live ledger. The existing per-order human approval flow remains the only execution path until those integrations and all later release gates are completed and audited.
 
 ## 5. Exchange/broker connection sequence
 
@@ -116,7 +116,7 @@ See [EXCHANGE_CONNECTORS.md](EXCHANGE_CONNECTORS.md) for key setup and exact rea
 | E3: venue adapter | Spot orders, idempotency, cancel/status reconciliation, precision/fees/partial fills, contract and failure tests | Sandbox/canary |
 | E4: live controls | Separate ledger, live RiskContext, hard caps, persistent kill switch, monitoring, backups and recovery drill | Real-money canary |
 | E5: personal V1 canary | One owner, one venue/account, explicitly approved bounded mandate, small risk budget and measured order evidence | Wider personal use |
-| M1: multi-user security | OIDC/JWT, tenant isolation, hosted PostgreSQL, private artefacts, operational and legal review | Any external user |
+| M1: multi-user security | Neon Auth deployment configuration, tenant isolation, hosted PostgreSQL, private artefacts, operational and legal review | Any external user |
 | M2: commercial data rights | Written provider rights for storage, derived outputs, display and redistribution as applicable | Customer-facing data features |
 
 The old 9 January private-beta date is not authority to skip these gates. Dates should be reset after D1/E1 scope and venue choice are verified. If a gate is incomplete, keep the relevant feature disabled.

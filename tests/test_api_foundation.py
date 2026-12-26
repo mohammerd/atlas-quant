@@ -73,5 +73,10 @@ def test_production_rejects_non_https_cors_origins():
         Settings(
             environment="production",
             database_url="postgresql+psycopg://atlas:password@db.example/atlas",
+            neon_auth_base_url="https://auth.example.com/neondb/auth",
+            neon_auth_jwks_url=(
+                "https://auth.example.com/neondb/auth/.well-known/jwks.json"
+            ),
+            allowed_user_emails="owner@example.com",
             cors_origins=("http://app.example",),
         )

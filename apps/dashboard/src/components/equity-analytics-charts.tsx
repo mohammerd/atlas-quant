@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useTheme } from "next-themes";
 import type { CSSProperties } from "react";
 import type { IChartApi, UTCTimestamp } from "lightweight-charts";
 
@@ -41,6 +42,8 @@ export function EquityAnalyticsCharts({
   const equityContainer = useRef<HTMLDivElement>(null);
   const drawdownContainer = useRef<HTMLDivElement>(null);
   const [chartError, setChartError] = useState(false);
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
 
   useEffect(() => {
     const equityElement = equityContainer.current;
@@ -57,18 +60,31 @@ export function EquityAnalyticsCharts({
     void import("lightweight-charts").then((library) => {
       if (disposed) return;
 
+      const palette = isDark
+        ? {
+            text: "#bdc7cd",
+            background: "#111a20",
+            grid: "#26343d",
+            border: "#34444e"
+          }
+        : {
+            text: "#637581",
+            background: "#ffffff",
+            grid: "#edf1f3",
+            border: "#dfe6e9"
+          };
       const baseOptions = {
         layout: {
-          textColor: "#637581",
-          background: { type: library.ColorType.Solid, color: "#ffffff" }
+          textColor: palette.text,
+          background: { type: library.ColorType.Solid, color: palette.background }
         },
         grid: {
-          vertLines: { color: "#edf1f3" },
-          horzLines: { color: "#edf1f3" }
+          vertLines: { color: palette.grid },
+          horzLines: { color: palette.grid }
         },
-        rightPriceScale: { borderColor: "#dfe6e9" },
+        rightPriceScale: { borderColor: palette.border },
         timeScale: {
-          borderColor: "#dfe6e9",
+          borderColor: palette.border,
           timeVisible: true,
           secondsVisible: false
         },
@@ -94,7 +110,7 @@ export function EquityAnalyticsCharts({
         title: "Strategy"
       });
       const benchmarkEquity = equityChart.addSeries(library.LineSeries, {
-        color: "#8b9aa4",
+        color: isDark ? "#a9bac4" : "#8b9aa4",
         lineWidth: 2,
         title: "Buy and hold"
       });
@@ -116,7 +132,7 @@ export function EquityAnalyticsCharts({
         title: "Strategy drawdown"
       });
       const benchmarkDrawdown = drawdownChart.addSeries(library.LineSeries, {
-        color: "#8b9aa4",
+        color: isDark ? "#a9bac4" : "#8b9aa4",
         lineWidth: 2,
         title: "Buy-and-hold drawdown"
       });
@@ -145,7 +161,7 @@ export function EquityAnalyticsCharts({
       equityChart?.remove();
       drawdownChart?.remove();
     };
-  }, [strategy, buyAndHold, currency]);
+  }, [strategy, buyAndHold, currency, isDark]);
 
   return (
     <section className="experiment-analytics">
@@ -160,7 +176,7 @@ export function EquityAnalyticsCharts({
       </div>
       <div className="experiment-chart-legend">
         <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#176b63" } as CSSProperties} />Strategy</span>
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as CSSProperties} />Buy and hold</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": isDark ? "#a9bac4" : "#8b9aa4" } as CSSProperties} />Buy and hold</span>
       </div>
       <div ref={equityContainer} className="experiment-equity-chart" aria-label="Strategy and buy-and-hold equity curves" />
       <div className="experiment-analytics-heading experiment-drawdown-heading">
@@ -171,7 +187,7 @@ export function EquityAnalyticsCharts({
       </div>
       <div className="experiment-chart-legend">
         <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#b36d45" } as CSSProperties} />Strategy drawdown</span>
-        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": "#8b9aa4" } as CSSProperties} />Buy-and-hold drawdown</span>
+        <span><i className="experiment-chart-swatch" style={{ "--swatch-color": isDark ? "#a9bac4" : "#8b9aa4" } as CSSProperties} />Buy-and-hold drawdown</span>
       </div>
       <div ref={drawdownContainer} className="experiment-drawdown-chart" aria-label="Strategy and buy-and-hold drawdown series" />
       {chartError ? (

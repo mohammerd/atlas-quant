@@ -10,8 +10,10 @@ from sqlalchemy import Engine
 
 from atlas_quant.api.agent_sessions import router as agent_sessions_router
 from atlas_quant.api.agent_jobs import router as agent_jobs_router
+from atlas_quant.api.auth import NeonAuthTokenVerifier
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.health import router as health_router
+from atlas_quant.api.profile import router as profile_router
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.trading_mandates import router as trading_mandates_router
 
@@ -41,7 +43,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = config
     app.state.database_engine = engine
     app.state.session_factory = create_session_factory(engine) if engine is not None else None
+    app.state.neon_auth_verifier = (
+        NeonAuthTokenVerifier(
+            jwks_url=config.neon_auth_jwks_url,
+            issuer=config.neon_auth_issuer,
+        )
+        if config.neon_auth_jwks_url and config.neon_auth_issuer
+        else None
+    )
     app.include_router(health_router)
+    app.include_router(profile_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_jobs_router)
     app.include_router(trading_mandates_router)

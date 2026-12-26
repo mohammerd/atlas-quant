@@ -1,5 +1,34 @@
 # API identity, workspace, sessions and durable agent jobs
 
+## Authentication with Neon Managed Better Auth
+
+The dashboard uses Neon Managed Better Auth for sign-in. The FastAPI API verifies
+short-lived EdDSA bearer JWTs against the branch-specific
+`NEON_AUTH_JWKS_URL` and checks the issuer against the origin of
+`NEON_AUTH_BASE_URL`. The API never trusts an email, user ID, or role supplied
+in a request body or custom header.
+
+After token verification, the API reads the matching account from
+`neon_auth."user"` on the same Neon branch. It requires a verified email,
+rejects banned accounts, and checks the normalized email against
+`ATLAS_ALLOWED_USER_EMAILS`. The single-owner V1 deployment must configure this
+allowlist with the owner's verified email. An empty allowlist fails closed.
+Email/name profile fields are taken from the trusted Neon Auth database record,
+not browser-supplied values.
+
+The first authenticated request provisions the internal Atlas user and
+`user_identities` mapping. `GET /api/v1/me` returns the profile and active
+workspace memberships, creating the initial `Atlas Quant` owner workspace when
+none exists. Workspace roles and per-object authorization remain enforced by
+the API on every operation. Neon Auth users and Atlas users are distinct
+records; deleting or banning an auth account does not silently transfer its
+Atlas workspace ownership.
+
+Local development can use a test identity adapter in tests. Do not add a
+development header-based identity shortcut to a deployed API. Production
+settings require the Neon Auth base URL, JWKS URL, PostgreSQL connection, and
+an explicit account allowlist.
+
 ## Identity and tenant model
 
 - `users` and `user_identities` map verified external subjects to active Atlas accounts.
@@ -12,9 +41,13 @@ Legacy messages migrated before sequence numbers were introduced may share the s
 
 ## Identity and authorization
 
-Every private API endpoint requires an internal `AuthenticatedPrincipal` installed by trusted middleware after cryptographic identity verification. Client headers and request-body user IDs are not trusted. The current repository includes identity resolution but does not ship a production OIDC/JWT middleware adapter. Until one is configured, protected routes return HTTP 401. Do not expose the API publicly without that adapter.
+Every private API endpoint requires an internal `AuthenticatedPrincipal` installed by trusted middleware after cryptographic identity verification. Client headers and request-body user IDs are not trusted. The production adapter verifies Neon Managed Better Auth tokens and resolves the verified account through the branch-local `neon_auth` schema.
 
 Every operation re-checks current workspace membership. Job submission and cancellation require owner, admin or researcher role. Viewers and reviewers may read jobs if they have active workspace membership. A workspace ID or job UUID is never proof of access.
+
+## Current-user endpoint
+
+- `GET /api/v1/me`: provision or resolve the verified, allowlisted Atlas identity and return the account plus active workspaces. The first request creates the default owner workspace if needed.
 
 ## Agent job endpoints
 
@@ -36,6 +69,9 @@ Example deployment configuration:
 
 ```bash
 ATLAS_DATABASE_URL=postgresql+psycopg://...
+NEON_AUTH_BASE_URL=https://.../neondb/auth
+NEON_AUTH_JWKS_URL=https://.../neondb/auth/.well-known/jwks.json
+ATLAS_ALLOWED_USER_EMAILS=owner@example.com
 ATLAS_AGENT_BASE_URL=https://your-openai-compatible-provider/v1
 ATLAS_AGENT_MODEL=your-configured-model
 ATLAS_AGENT_API_KEY=...
@@ -50,8 +86,6 @@ python -m pip install -e ".[api]"
 alembic upgrade head
 ```
 
-A runtime factory might create an `OpenAICompatibleProvider` from operator environment settings and return a callable that uses the supplied workspace ID to resolve only operator-managed datasets, a workspace-specific PaperLedger, and trusted compliance settings. The factory module is deployment code; it is not loaded from user-supplied job data.
-
 ## Human-approved trading mandates
 
 The API includes persistent mandate approval and revocation records:
@@ -64,7 +98,7 @@ The database stores the exact mandate JSON plus its SHA-256 fingerprint, authent
 
 These routes create authority records only. The trusted host-side function `authorize_persisted_mandate` in `src/atlas_quant/api/mandate_authorization.py` now loads the mandate, verifies the full persisted approval/revocation chain, and calls the deterministic `authorize_mandated_order` policy with a host-derived order, pre-trade decision and account snapshot. It returns an allow/block decision only: it does not create an execution proposal, call `ExecutionService`, submit an order or contact a broker. The function is not exposed as a browser or agent tool. An "active" mandate means only that its stored terms are within their date window and it has not been revoked; it does not prove account connectivity, available funds, current market evidence, strategy approval or trading readiness.
 
-All routes depend on `require_authenticated_principal`. The repository still does not ship a production OIDC/JWT verification middleware adapter, so they return HTTP 401 until a trusted deployment adapter verifies the token and installs the internal principal. Only active owner/admin membership can approve or revoke; agents cannot approve, modify or revoke mandates.
+All routes depend on `require_authenticated_principal`. The API verifies Neon Auth tokens, checks the corresponding verified Auth user, then maps that identity into Atlas's internal user/workspace model. Only active owner/admin membership can approve or revoke; agents cannot approve, modify or revoke mandates.
 
 ## Operational boundaries
 

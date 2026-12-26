@@ -148,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (!menuOpen) return;
 
     const sidebar = sidebarRef.current;
+    const menuButton = menuButtonRef.current;
     if (!sidebar) return;
 
     const previousOverflow = document.body.style.overflow;
@@ -203,7 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       document.body.style.overflow = previousOverflow;
 
       if (window.matchMedia("(max-width: 760px)").matches) {
-        menuButtonRef.current?.focus();
+        menuButton?.focus();
       }
     };
   }, [menuOpen]);

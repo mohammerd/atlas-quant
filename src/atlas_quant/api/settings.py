@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Settings loaded from ATLAS_* environment variables or a local .env file."""
+    """Settings loaded from ATLAS_* variables and Neon-managed auth variables."""
 
     model_config = SettingsConfigDict(
         env_prefix="ATLAS_",
@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     )
     database_url: SecretStr | None = None
     cors_origins: tuple[str, ...] = ()
+    neon_auth_base_url: str | None = Field(
+        default=None,
+        validation_alias="NEON_AUTH_BASE_URL",
+    )
+    neon_auth_jwks_url: str | None = Field(
+        default=None,
+        validation_alias="NEON_AUTH_JWKS_URL",
+    )
+    allowed_user_emails: str = ""
 
     @field_validator("cors_origins")
     @classmethod
@@ -49,6 +58,31 @@ class Settings(BaseSettings):
                 normalized.append(candidate)
         return tuple(normalized)
 
+    @field_validator("neon_auth_base_url", "neon_auth_jwks_url")
+    @classmethod
+    def validate_neon_auth_urls(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        candidate = value.strip()
+        parsed = urlparse(candidate)
+        if (
+            not candidate
+            or parsed.scheme != "https"
+            or not parsed.netloc
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("Neon Auth URLs must be absolute HTTPS URLs")
+        return candidate.rstrip("/")
+
+    @field_validator("allowed_user_emails")
+    @classmethod
+    def normalize_allowed_user_emails(cls, value: str) -> str:
+        addresses = [item.strip().lower() for item in value.split(",") if item.strip()]
+        if any("@" not in item or item.startswith("@") or item.endswith("@") for item in addresses):
+            raise ValueError("ATLAS_ALLOWED_USER_EMAILS must contain valid email addresses")
+        return ",".join(dict.fromkeys(addresses))
+
     @model_validator(mode="after")
     def validate_production_configuration(self) -> Settings:
         if self.environment == "production":
@@ -56,10 +90,37 @@ class Settings(BaseSettings):
                 raise ValueError("ATLAS_DATABASE_URL is required in production")
             if not self.database_url.get_secret_value().startswith("postgresql"):
                 raise ValueError("production database must use PostgreSQL")
+            if not self.neon_auth_base_url or not self.neon_auth_jwks_url:
+                raise ValueError(
+                    "NEON_AUTH_BASE_URL and NEON_AUTH_JWKS_URL are required in production"
+                )
+            if not self.allowed_user_email_set:
+                raise ValueError(
+                    "ATLAS_ALLOWED_USER_EMAILS must contain at least one approved account"
+                )
             for origin in self.cors_origins:
                 if not origin.startswith("https://"):
                     raise ValueError("production CORS origins must use HTTPS")
         return self
+
+    @property
+    def allowed_user_email_set(self) -> frozenset[str]:
+        """Return the explicitly approved account emails in normalized form."""
+        return frozenset(
+            item.strip().lower()
+            for item in self.allowed_user_emails.split(",")
+            if item.strip()
+        )
+
+    @property
+    def neon_auth_issuer(self) -> str | None:
+        """Return the origin Neon Auth uses as the JWT issuer."""
+        if self.neon_auth_base_url is None:
+            return None
+        parsed = urlparse(self.neon_auth_base_url)
+        if not parsed.scheme or not parsed.netloc:
+            return None
+        return f"{parsed.scheme}://{parsed.netloc}"
 
     @property
     def database_url_value(self) -> str | None:
