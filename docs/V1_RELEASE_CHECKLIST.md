@@ -2,7 +2,7 @@
 
 ## Release contract
 
-Atlas V1 is a local-first quantitative research and historical paper-simulation demo. It does not place real orders, connect to broker accounts, hold funds, use exchange-private APIs or provide investment advice.
+Atlas V1 is a local-first quantitative research and historical paper-simulation demo. It does not place real orders, hold funds or provide investment advice. It includes read-only Binance Spot and Bitget UTA V3 account-inspection clients, but no real account has been connected by Atlas and neither client can place/cancel orders or move funds.
 
 The current paper strategy runner handles one instrument per simulation. The multi-asset portfolio command is a separate fixed-weight historical research benchmark; it is not multi-asset paper execution.
 
