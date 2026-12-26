@@ -35,7 +35,7 @@ atlas-agent-worker = "atlas_quant.api.worker_entrypoint:main"
 packages = ["src/atlas_quant", "benchmarks"]
 
 [tool.vercel.scripts]
-build = "python -m pip install -e '.[api]'"
+build = "python -m pip install '.[api]'"
 
 [tool.pytest.ini_options]
 addopts = "-q"
