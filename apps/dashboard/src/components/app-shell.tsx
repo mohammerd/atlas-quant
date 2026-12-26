@@ -83,7 +83,7 @@ function Sidebar({
         <span className="workspace-avatar">AQ</span>
         <span className="workspace-switcher-copy">
           <span className="workspace-switcher-name">Atlas Quant</span>
-          <span className="workspace-switcher-meta">Local research workspace</span>
+          <span className="workspace-switcher-meta">Connected workspace</span>
         </span>
       </div>
 
@@ -252,7 +252,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="topbar-right">
             <span className="environment-label" role="status">
               <span className="environment-dot" />
-              Local preview
+              Preview environment
             </span>
             <ThemeToggle />
           </div>
