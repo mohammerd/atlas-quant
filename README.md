@@ -13,7 +13,7 @@ The product is designed for disciplined research rather than casino-style tradin
 - **Spot markets only:** futures, forwards, options, perpetuals, CFDs, spread bets, and other derivatives are outside the supported transaction scope.
 - **Evidence before conclusions:** stale, missing, mismatched, unauthenticated, or incomplete inputs are reported or blocked by the relevant gate.
 - **Reproducible research:** runs preserve dataset identity, checksums, configuration, evaluation windows, and code revision when available.
-- **No production live-order route:** Atlas has a provider-neutral, human-approved execution foundation, but no production venue order adapter, persistent mandate store, live-account ledger, production credential manager, or authenticated trade API is deployed. The agent runtime cannot submit live orders.
+- **No production live-order route:** Atlas now persists immutable, human-approved trading mandates with owner/admin approval, revocation and hash-chained audit events. They are not yet wired into the execution submission path. There is still no production venue order adapter, live-account ledger, production credential manager, trusted production identity middleware or authenticated trade API. The agent runtime cannot submit live orders.
 - **Read-only account verification:** Binance Spot and Bitget UTA V3 clients use signed GET requests only. Binance can read Spot balances, open orders, recent fills and key-permission metadata; Bitget UTA can read account assets, settings and key permissions. Neither client can submit or cancel orders or move funds, and Atlas has not connected a real account.
 
 ## Current market coverage
