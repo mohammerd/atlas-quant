@@ -9,6 +9,7 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -118,7 +119,7 @@ def _domain_mandate(record: StoredTradingMandate) -> TradingMandate:
                 str(item) for item in payload["allowed_time_in_force"]
             ),
             quote_currency=str(payload["quote_currency"]),
-            max_order_notional=__import__("decimal").Decimal(
+            max_order_notional=Decimal(
                 str(payload["max_order_notional"])
             ),
             max_position_notional=__import__("decimal").Decimal(
@@ -397,10 +398,8 @@ def verify_trading_mandate_audit(
             )
             .order_by(TradingMandateEvent.sequence_number.asc())
         ).all())
-        if not events or events[0].event_type != "approved":
-            return False
-        expected_event_count = 2 if record.revoked_at is not None else 1
-        if len(events) != expected_event_count:
+        expected_types = ["approved", "revoked"] if record.revoked_at is not None else ["approved"]
+        if [event.event_type for event in events] != expected_types:
             return False
         previous_hash = "0" * 64
         for expected_sequence, event in enumerate(events, start=1):
@@ -422,6 +421,8 @@ def verify_trading_mandate_audit(
             if event.event_type == "approved":
                 if (
                     event.actor_user_id != record.approved_by_user_id
+                    or _db_utc(event.occurred_at) != _db_utc(record.approved_at)
+                    or event.payload.get("mandate_id") != record.mandate_id
                     or event.payload.get("fingerprint") != mandate.fingerprint
                 ):
                     return False
