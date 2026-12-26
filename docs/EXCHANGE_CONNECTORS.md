@@ -33,6 +33,18 @@ The SEC Nigeria public operator register lists Quidax Technologies Limited as a 
 
 **Current status:** no Quidax account is connected, no API key has been supplied to Atlas, and no order can be submitted through this client. The adapter is a first read-only qualification step only.
 
+### Wallet normalization and live-order qualification
+
+The normalizer in `src/atlas_quant/execution/quidax_account.py` preserves Quidax's raw `balance`, `locked`, `staked` and `converted_balance` values. It intentionally does not derive an available/spendable amount, and the resulting inventory cannot be passed to the mandate account-snapshot gate. Quidax's wallet response documents these raw fields, but not a balance field with the exact spendable semantics Atlas needs.
+
+The same module exposes `QuidaxOrderExecutionCapabilities`. With the current public API documentation the live gate fails closed because:
+- The create-order request lists market, side, order type, price and volume, but no documented Atlas client-order identifier or idempotency key.
+- Order detail lookup uses Quidax's venue-generated order ID, not an Atlas client-order ID.
+- API-key permission introspection is not documented for this merchant Bearer-key API.
+- Cancellation is documented for limit orders; market-order cancellation is not documented. A future adapter profile is therefore limit-only unless Quidax documents more.
+
+This matters for timeouts: Atlas must never repeat a POST just because it did not receive a response. Without a provider-supported idempotency key or safe lookup by the same client ID, an accepted-but-timed-out order can become ambiguous. Do not implement or enable a Quidax `BrokerAdapter` until Quidax confirms an idempotency/reconciliation mechanism and permission controls in writing. The current code contains no Quidax POST order method.
+
 **Current scope:** read-only account connection only. No real account has been connected by Atlas yet, and neither client can create or cancel orders.
 
 ## Binance Spot
