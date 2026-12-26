@@ -24,6 +24,16 @@ Establish whether a strategy contains a reproducible statistical edge after real
 10. Record dataset version, code commit, parameters, random seeds and evaluation window.
 11. Report negative results, failed experiments and uncertainty; avoid selecting the best run from a large search without multiple-testing controls.
 
+## Binance Spot history completeness
+
+The date-bounded downloader records its inclusive start and exclusive end in the verified CSV manifest. Before using a downloaded fixed-interval Binance Spot series, run:
+
+```bash
+atlas data check-binance-history --input .atlas/datasets/BTCUSDT-1d.csv
+```
+
+The command verifies the CSV checksum and canonical data, compares every expected interval open time with the actual series, and blocks missing, out-of-range or unfinished candles. The first implementation supports fixed-duration Binance intervals such as minutes, hours and days; calendar-month and weekly interval inference is deliberately unsupported. Its result is technical integrity evidence only. It does not authenticate Binance, establish data rights, or approve an instrument for trading. Equity gap detection remains dependent on a versioned exchange calendar.
+
 ## Multi-asset fixed-weight portfolio benchmark
 
 - Use one validated dataset per exact instrument identifier. Each input must represent one instrument, venue, timeframe and quote currency.

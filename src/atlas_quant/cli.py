@@ -32,6 +32,7 @@ from atlas_quant.data.dataset_manifest import (
     verify_dataset_manifest,
 )
 from atlas_quant.data.reporting import build_market_report
+from atlas_quant.data.spot_history_quality import evaluate_binance_spot_history
 from atlas_quant.data.readiness import evaluate_us_daily_equity_readiness
 from atlas_quant.data.readiness_evidence import read_us_equity_readiness_evidence
 from atlas_quant.data.validation import validate_bars
@@ -157,6 +158,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify-manifest", help="Verify the CSV against its provenance sidecar checksum"
     )
     verify_manifest.add_argument("--input", required=True)
+
+    spot_history = commands.add_parser(
+        "check-binance-history",
+        help="Check fixed-interval Binance Spot history coverage against its verified manifest",
+    )
+    spot_history.add_argument("--input", required=True, help="Date-bounded Binance Spot CSV")
+    spot_history.add_argument(
+        "--as-of", help="Evaluation timestamp; defaults to current UTC time"
+    )
 
     us_readiness = commands.add_parser(
         "check-us-equity-readiness",
@@ -970,6 +980,35 @@ def _run_verify_manifest(args: argparse.Namespace) -> int:
 
 
 
+def _run_check_binance_spot_history(args: argparse.Namespace) -> int:
+    """Check one downloaded Binance Spot CSV for complete requested candle coverage."""
+    input_path = Path(args.input)
+    if input_path.suffix.casefold() != ".csv":
+        raise ValueError("Binance Spot history completeness requires a CSV with a verified manifest")
+
+    bars, source_sha256 = read_bars_with_checksum(input_path)
+    manifest = verify_dataset_manifest(input_path)
+    if manifest.sha256 != source_sha256:
+        raise ValueError("CSV bytes loaded for completeness differ from the verified manifest snapshot")
+
+    as_of = _parse_optional_timestamp(args.as_of, "--as-of") or datetime.now(UTC)
+    report = evaluate_binance_spot_history(bars, manifest, as_of=as_of)
+    payload = asdict(report)
+    payload.update({
+        "dataset_file": input_path.as_posix(),
+        "dataset_file_sha256": source_sha256,
+        "manifest_sidecar": default_manifest_path(input_path).as_posix(),
+        "evaluated_at": as_of.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "notice": (
+            "This report checks technical integrity and fixed-interval candle coverage only. "
+            "It does not verify data rights, provider authenticity, Shariah eligibility, "
+            "investment suitability, paper promotion or live execution permission."
+        ),
+    })
+    print(json.dumps(payload, indent=2, allow_nan=False))
+    return 0 if report.technically_complete else 1
+
+
 def _equity_curve_chart_points(
     points: Sequence[EquityPoint],
     initial_cash: float,
@@ -1357,6 +1396,8 @@ def main() -> int:
             return _run_create_manifest(args)
         if args.data_command == "verify-manifest":
             return _run_verify_manifest(args)
+        if args.data_command == "check-binance-history":
+            return _run_check_binance_spot_history(args)
         if args.data_command == "check-us-equity-readiness":
             return _run_check_us_equity_readiness(args)
         if args.data_command == "inventory":

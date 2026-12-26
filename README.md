@@ -159,6 +159,8 @@ atlas data fetch-binance \
 
 The generic spot adapters use public market data only. They do not accept exchange credentials or call private account, order, margin, futures, or withdrawal methods.
 
+For a date-bounded Binance history snapshot, use the paginated downloader in `scripts/download_binance_spot_history.py`, then check interval completeness with `atlas data check-binance-history --input PATH_TO_CSV`. The command verifies the manifest and detects missing, extra or unfinished fixed-interval candles. It does not verify market-data rights.
+
 To run a historical paper simulation, use real, appropriately licensed data and the evidence required for that instrument:
 
 ~~~bash
