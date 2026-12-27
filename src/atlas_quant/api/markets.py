@@ -152,7 +152,11 @@ def _normalize_candles(
         low_price = _number(row[3], "low price")
         close_price = _number(row[4], "close price")
         base_volume = _number(row[5], "base volume")
-        quote_volume = _number(row[6], "quote volume") if len(row) > 6 else None
+        quote_volume_index = 7 if exchange == "binance" else 6
+        quote_volume = (
+            _number(row[quote_volume_index], "quote volume")
+            if len(row) > quote_volume_index else None
+        )
 
         if timestamp_ms <= 0 or min(open_price, high_price, low_price, close_price) <= 0 or base_volume < 0:
             raise ValueError("Exchange returned invalid OHLCV values")
