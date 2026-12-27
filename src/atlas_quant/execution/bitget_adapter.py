@@ -10,7 +10,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderReceipt,
     BrokerOrderStatus,
     ExecutionRequest,
@@ -121,3 +124,81 @@ class BitgetUTASpotBrokerAdapter:
         self._client.cancel_order_by_client_id(client_order_id=client_order_id)
         payload = self._client.fetch_order_by_client_id(client_order_id=client_order_id)
         return _receipt(payload, client_order_id=client_order_id)
+
+    def fetch_fills(
+        self,
+        *,
+        client_order_id: str,
+        venue_order_id: str,
+        symbol: str,
+    ) -> tuple[BrokerFill, ...]:
+        """Read all Bitget UTA Spot fill pages for one order; fail if pagination is incomplete."""
+        collected: list[BrokerFill] = []
+        seen_cursors: set[str] = set()
+        cursor: str | None = None
+        instrument_id = symbol.replace("-", "/").upper()
+        for page_number in range(20):
+            payload = self._client.fetch_fills(
+                symbol=_symbol(symbol),
+                order_id=venue_order_id,
+                cursor=cursor,
+                limit=100,
+            )
+            data = payload.get("data")
+            if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+                raise ValueError("Bitget returned an invalid fill page")
+            rows = data["list"]
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("Bitget returned a malformed fill")
+                if str(row.get("orderId")) != venue_order_id:
+                    raise ValueError("Bitget returned a fill for a different order")
+                returned_client_id = row.get("clientOid")
+                if returned_client_id is not None and str(returned_client_id) != client_order_id:
+                    raise ValueError("Bitget fill client order ID does not match the Atlas order")
+                if str(row.get("category", "SPOT")).upper() != "SPOT":
+                    raise ValueError("Bitget returned a non-Spot fill")
+                try:
+                    quantity = Decimal(str(row["execQty"]))
+                    price = Decimal(str(row["execPrice"]))
+                    timestamp_ms = int(row["createdTime"])
+                    fill_id = str(row["execId"])
+                    side = Side(str(row["side"]).lower())
+                except (KeyError, InvalidOperation, TypeError, ValueError):
+                    raise ValueError("Bitget returned an invalid fill record") from None
+                raw_fees = row.get("feeDetail", [])
+                if not isinstance(raw_fees, list):
+                    raise ValueError("Bitget returned an invalid fee detail list")
+                fees: list[BrokerFee] = []
+                for fee in raw_fees:
+                    if not isinstance(fee, dict):
+                        raise ValueError("Bitget returned a malformed fee record")
+                    try:
+                        fees.append(BrokerFee(
+                            currency=str(fee["feeCoin"]).upper(),
+                            amount=Decimal(str(fee["fee"])),
+                        ))
+                    except (KeyError, InvalidOperation, TypeError, ValueError):
+                        raise ValueError("Bitget returned an invalid fee record") from None
+                collected.append(BrokerFill(
+                    provider="bitget_uta",
+                    provider_fill_id=fill_id,
+                    venue_order_id=venue_order_id,
+                    client_order_id=client_order_id,
+                    instrument_id=instrument_id,
+                    side=side,
+                    quantity=quantity,
+                    price=price,
+                    fees=tuple(fees),
+                    executed_at=datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC),
+                ))
+            next_cursor = data.get("cursor") or payload.get("cursor")
+            if not isinstance(next_cursor, str) or not next_cursor:
+                return tuple(collected)
+            if next_cursor in seen_cursors or next_cursor == cursor:
+                raise ValueError("Bitget fill pagination returned a repeated cursor")
+            if not rows:
+                raise ValueError("Bitget returned an empty fill page with more pages available")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        raise ValueError("Bitget fill history exceeded the 20-page reconciliation limit")
