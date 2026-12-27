@@ -13,7 +13,7 @@ authors = [{ name = "Muhammad Zakari" }]
 dependencies = []
 
 [project.optional-dependencies]
-data = ["polars>=1.0", "duckdb>=1.0", "pyarrow>=27.0.0"]
+data = ["polars>=2.2.0", "duckdb>=1.0", "pyarrow>=27.0.0"]
 crypto = ["ccxt>=4.5.99"]
 research = ["numpy>=2.0", "lightgbm>=4.7,<5"]
 api = [
