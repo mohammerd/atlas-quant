@@ -2,35 +2,40 @@
 
 ## Deployment topology
 
-The repository deploys as one Vercel Services project:
+The FastAPI backend is deployed as its own Vercel project from the root of this repository. The repository-root `main.py` exports `atlas_quant.api.main:app`; the quantitative package and its API dependencies are installed from `pyproject.toml`.
 
-- `apps/dashboard`: Next.js dashboard and Neon Managed Better Auth proxy/UI.
-- `apps/api`: FastAPI entrypoint importing the existing `src/atlas_quant/api` application.
-- `/api/v1/*`: routed to FastAPI.
-- Other paths, including `/api/auth/*`: routed to Next.js.
+The Next.js application is maintained separately in [mohammerd/atlas-quant-web](https://github.com/mohammerd/atlas-quant-web) and has its own Vercel project. It calls this backend using the public API base origin configured in its `NEXT_PUBLIC_ATLAS_API_URL` environment variable. The value is an origin only (for example `https://atlas-quant-mu.vercel.app`); the frontend adds the versioned `/api/v1` path. The backend does not host Next.js pages or the Neon Auth browser proxy.
 
-The two services ship as one deployment. The API keeps the original `/api/v1` route prefix. Vercel Services is currently a Beta feature.
+The API exposes health and application routes under `/api/v1`. The backend is not a public database endpoint: identity is verified from Neon Auth bearer JWTs and workspace permissions are checked by the API.
 
 ## Preview and Development environment
 
-Use the isolated Neon branch `atlas-quant-backend-dev` for Preview and Development only. Vercel environment variables are stored as Secrets:
+Use the isolated Neon branch `atlas-quant-backend-dev` for Preview and Development only. Configure these variables on the backend Vercel project:
 
-- `ATLAS_DATABASE_URL`: pooled PostgreSQL connection using the restricted `atlas_api` role. It has read/write access to the Atlas `public` schema and SELECT access to `neon_auth."user"`.
-- `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`: URLs for that same Neon branch.
-- `NEON_AUTH_COOKIE_SECRET`: a random secret for the Next.js Auth cookie.
-- `ATLAS_ALLOWED_USER_EMAILS`: must be set to the owner's verified email before `GET /api/v1/me` can provision an Atlas user.
-- `ATLAS_CORS_ORIGINS=[]`: the UI and API use the same origin; no cross-origin browser access is required.
-- `ATLAS_ENV=development`: Preview and Development keep the non-production settings.
+- `ATLAS_DATABASE_URL`: pooled PostgreSQL connection using the restricted `atlas_api` role. It has read/write access only to the Atlas `public` schema and read-only access to `neon_auth."user"`.
+- `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`: exact branch-specific URLs from the same Neon Auth configuration.
+- `ATLAS_ALLOWED_USER_EMAILS`: verified email addresses explicitly approved for Atlas API access. An empty allowlist fails closed.
+- `ATLAS_CORS_ORIGINS`: JSON array of exact web origins, for example `["https://atlas-quant-web.vercel.app","http://localhost:3000"]`. Wildcards are rejected.
+- `ATLAS_ENV=development`: keep Preview and Development on development-safe settings.
 
-The allowlist is intentionally empty until the owner supplies the verified email to approve. The API returns a not-ready response when the allowlist is missing.
+The web project separately stores `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET). The cookie secret belongs to the Next.js web application and must not be copied into this backend project. The web project also stores `NEXT_PUBLIC_ATLAS_API_URL`; this is a public API origin, not a credential.
+
+The account allowlist must be deliberately populated before a user can be provisioned through `GET /api/v1/me`. Do not approve an email until its owner and verification status are confirmed.
 
 ## Production remains separate
 
-Do not copy the development branch's database URL or Auth endpoints into Production. Before Production is enabled, create and migrate a dedicated production Neon branch/database, configure production Auth email delivery and the exact production trusted domain, and set a deliberate account allowlist. The production environment must have its own values for all connection and Auth variables.
+Do not copy Preview/Development database credentials or Auth endpoints into Production. Before enabling a Production API deployment, create and migrate a dedicated production Neon branch/database, provision a restricted production database role, configure production Auth email delivery and the exact trusted web origin, and set an explicit account allowlist. Production must have its own values for every database and Auth variable. Do not enable live order capabilities merely by deploying the API.
 
 ## Local development
 
-Install the dashboard and API dependencies from the monorepo root as appropriate. The local app uses `http://localhost:3000`; Neon Auth already permits localhost on the development branch. Start the two applications separately unless Vercel Services local development is being used.
+Install the API dependencies and start FastAPI from the repository root:
+
+```bash
+python -m pip install -e ".[api]"
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Run the web application separately from [atlas-quant-web](https://github.com/mohammerd/atlas-quant-web), setting `NEXT_PUBLIC_ATLAS_API_URL=http://127.0.0.1:8000`. Neon Auth already permits localhost on the development branch. The web app's local dataset inventory and experiment-artifact routes are development-only; they are not public API endpoints.
 
 
 # API identity, workspace, sessions and durable agent jobs
