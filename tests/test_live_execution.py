@@ -11,6 +11,8 @@ from atlas_quant.compliance.policy import (
     TransactionKind,
 )
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderReceipt,
     BrokerOrderStatus,
     ExecutionRequest,
@@ -101,6 +103,7 @@ class FakeBroker:
         self.fail_submit = fail_submit
         self.submissions = 0
         self.receipts: dict[str, BrokerOrderReceipt] = {}
+        self.fills: dict[str, tuple[BrokerFill, ...]] = {}
 
     def submit_order(
         self, request: ExecutionRequest, *, client_order_id: str
@@ -129,6 +132,15 @@ class FakeBroker:
         )
         self.receipts[client_order_id] = receipt
         return receipt
+
+    def fetch_fills(
+        self,
+        *,
+        client_order_id: str,
+        venue_order_id: str,
+        symbol: str,
+    ) -> tuple[BrokerFill, ...]:
+        return self.fills.get(client_order_id, ())
 
 
 def _service(tmp_path):
