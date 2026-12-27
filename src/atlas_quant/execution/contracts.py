@@ -260,6 +260,7 @@ class ExecutionRecord:
     approval_expires_at: datetime | None = None
     venue_order_id: str | None = None
     receipt_json: str | None = None
+    account_connection_id: str | None = None
 
 
 def execution_fingerprint(

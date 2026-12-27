@@ -74,6 +74,7 @@ class PostgreSQLExecutionRepository:
             ),
             venue_order_id=row.venue_order_id,
             receipt_json=row.receipt_json,
+            account_connection_id=row.account_connection_id,
         )
 
     @staticmethod
@@ -269,6 +270,7 @@ class PostgreSQLExecutionRepository:
         actor_type: str,
         approved_at: datetime,
         expires_at: datetime,
+        account_connection_id: str | None = None,
     ) -> ExecutionRecord:
         if actor_type not in {"human", "mandate"}:
             raise ExecutionStateError("approval must come from a human or a verified human-approved mandate")
@@ -276,6 +278,10 @@ class PostgreSQLExecutionRepository:
             raise ValueError("actor_id must not be empty")
         if expires_at <= approved_at:
             raise ValueError("approval expiry must be after approval time")
+        if account_connection_id is not None and (
+            not account_connection_id.strip() or len(account_connection_id) > 128
+        ):
+            raise ValueError("account_connection_id must be a non-empty identifier")
         with self._session_factory() as db, db.begin():
             parsed_workspace = self._workspace_lock(db, workspace_id)
             row = db.scalar(select(StoredExecutionOrder).where(
@@ -288,6 +294,14 @@ class PostgreSQLExecutionRepository:
                 raise ExecutionStateError("order is not awaiting approval")
             if row.fingerprint != fingerprint:
                 raise ExecutionIntegrityError("approval fingerprint does not match the proposal")
+            if (
+                row.account_connection_id is not None
+                and row.account_connection_id != account_connection_id
+            ):
+                raise ExecutionIntegrityError("execution order is already bound to a different account")
+            if actor_type == "mandate" and account_connection_id is None:
+                raise ExecutionStateError("mandate-authorized orders require an exchange account binding")
+            row.account_connection_id = account_connection_id or row.account_connection_id
             row.state = ExecutionState.APPROVED.value
             row.approval_actor_id = actor_id
             row.approved_at = approved_at.astimezone(UTC)
@@ -304,6 +318,7 @@ class PostgreSQLExecutionRepository:
                     "fingerprint": fingerprint,
                     "expires_at": _iso(expires_at),
                     "authority": actor_type,
+                    "account_connection_id": row.account_connection_id,
                 },
             )
             db.flush()

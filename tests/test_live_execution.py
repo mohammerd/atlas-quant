@@ -99,8 +99,14 @@ def _decision(request: ExecutionRequest, *, allowed: bool = True) -> PreTradeDec
 
 
 class FakeBroker:
-    def __init__(self, *, fail_submit: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fail_submit: bool = False,
+        account_connection_id: str | None = None,
+    ) -> None:
         self.fail_submit = fail_submit
+        self.account_connection_id = account_connection_id
         self.submissions = 0
         self.receipts: dict[str, BrokerOrderReceipt] = {}
         self.fills: dict[str, tuple[BrokerFill, ...]] = {}
@@ -732,9 +738,19 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     )
     assert approved.state is ExecutionState.APPROVED
     assert approved.approval_actor_id == "human-owner-001"
+    assert approved.account_connection_id == "connection-test-001"
 
+    wrong_adapter = FakeBroker(account_connection_id="connection-other-002")
+    with pytest.raises(ExecutionApprovalError, match="adapter does not match"):
+        service.submit(
+            proposal.order_id, request, decision, wrong_adapter,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+    assert wrong_adapter.submissions == 0
+
+    correct_adapter = FakeBroker(account_connection_id="connection-test-001")
     executed = service.submit(
-        proposal.order_id, request, decision, FakeBroker(),
+        proposal.order_id, request, decision, correct_adapter,
         workspace_id=WORKSPACE, now=NOW,
     )
     assert executed.state is ExecutionState.SUBMITTED

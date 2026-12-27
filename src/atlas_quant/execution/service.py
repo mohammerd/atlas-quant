@@ -208,6 +208,7 @@ class ExecutionService:
                 actor_type="mandate",
                 approved_at=timestamp,
                 expires_at=expires_at,
+                account_connection_id=account_connection_id,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
@@ -288,6 +289,17 @@ class ExecutionService:
             )
         return record
 
+    @staticmethod
+    def _require_adapter_account(record: ExecutionRecord, adapter: BrokerAdapter) -> None:
+        """Ensure an account-bound order cannot be sent through a different adapter."""
+        if record.account_connection_id is None:
+            return
+        adapter_account_id = getattr(adapter, "account_connection_id", None)
+        if adapter_account_id != record.account_connection_id:
+            raise ExecutionApprovalError(
+                "execution adapter does not match the exchange account bound to this order"
+            )
+
     def submit(
         self,
         order_id: str,
@@ -303,6 +315,7 @@ class ExecutionService:
         if self.repository.is_halted(workspace_id):
             raise ExecutionHalted("live execution is halted for this workspace")
         record = self.repository.get(order_id, workspace_id=workspace_id)
+        self._require_adapter_account(record, adapter)
         if record.state is not ExecutionState.APPROVED:
             raise ExecutionApprovalError("order is not approved for live submission")
         if not decision.allowed:
@@ -369,6 +382,7 @@ class ExecutionService:
     ) -> ExecutionRecord:
         """Fetch venue state by stable client ID; never creates a second order."""
         record = self.repository.get(order_id, workspace_id=workspace_id)
+        self._require_adapter_account(record, adapter)
         if record.state not in {
             ExecutionState.SUBMITTING,
             ExecutionState.UNKNOWN,
@@ -413,6 +427,7 @@ class ExecutionService:
         if actor_type != "human" or not actor_id.strip():
             raise PermissionError("only an identified human operator can cancel a live order")
         record = self.repository.get(order_id, workspace_id=workspace_id)
+        self._require_adapter_account(record, adapter)
         if record.state not in {
             ExecutionState.SUBMITTED,
             ExecutionState.PARTIALLY_FILLED,

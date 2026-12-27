@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from atlas_quant.api.models import Base, User, Workspace
+from atlas_quant.api.models import Base, StoredExchangeConnection, User, Workspace
 from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import (
     BrokerFee,
@@ -58,16 +58,35 @@ def test_postgres_repository_records_workspace_order_and_hash_chain(tmp_path):
     try:
         order = create_proposal(repository, workspace_id)
         assert order.state is ExecutionState.AWAITING_APPROVAL
+        with factory.begin() as db:
+            user = db.query(User).first()
+            connection = StoredExchangeConnection(
+                workspace_id=UUID(workspace_id),
+                created_by_user_id=user.id,
+                exchange="binance_spot",
+                label="Execution account",
+                api_key_hint="1234",
+                credential_fingerprint="c" * 64,
+                credential_ciphertext="test-ciphertext",
+                credential_key_version=1,
+                permission_summary={"spot_trading": True},
+                status="connected",
+            )
+            db.add(connection)
+            db.flush()
+            connection_id = str(connection.id)
         approved = repository.approve(
             order_id=order.order_id,
             workspace_id=workspace_id,
             fingerprint=order.fingerprint,
             actor_id="human-owner",
-            actor_type="human",
+            actor_type="mandate",
             approved_at=NOW,
             expires_at=NOW.replace(minute=5),
+            account_connection_id=connection_id,
         )
         assert approved.state is ExecutionState.APPROVED
+        assert approved.account_connection_id == connection_id
         submitting = repository.begin_submit(order.order_id, workspace_id=workspace_id, now=NOW)
         assert submitting.state is ExecutionState.SUBMITTING
         receipt = BrokerOrderReceipt(

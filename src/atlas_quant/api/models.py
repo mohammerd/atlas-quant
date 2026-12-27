@@ -404,6 +404,7 @@ class StoredExecutionOrder(Base):
     approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     venue_order_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     receipt_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    account_connection_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class StoredExecutionEvent(Base):
