@@ -78,5 +78,6 @@ def test_production_rejects_non_https_cors_origins():
                 "https://auth.example.com/neondb/auth/.well-known/jwks.json"
             ),
             allowed_user_emails="owner@example.com",
+            exchange_encryption_key="42" * 32,
             cors_origins=("http://app.example",),
         )

@@ -18,6 +18,7 @@ crypto = ["ccxt>=4.5.99"]
 research = ["numpy>=2.0", "lightgbm>=4.7,<5"]
 api = [
     "alembic>=1.20.1",
+    "cryptography>=46.0",
     "fastapi>=0.115",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",

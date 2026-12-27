@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     )
     allowed_user_emails: str = ""
     open_registration: bool = False
+    exchange_encryption_key: SecretStr | None = None
 
     @field_validator("cors_origins")
     @classmethod
@@ -58,6 +59,22 @@ class Settings(BaseSettings):
             if candidate not in normalized:
                 normalized.append(candidate)
         return tuple(normalized)
+
+    @field_validator("exchange_encryption_key")
+    @classmethod
+    def validate_exchange_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value()
+        if len(raw) != 64:
+            raise ValueError("ATLAS_EXCHANGE_ENCRYPTION_KEY must be 64 hexadecimal characters")
+        try:
+            decoded = bytes.fromhex(raw)
+        except ValueError:
+            raise ValueError("ATLAS_EXCHANGE_ENCRYPTION_KEY must be hexadecimal") from None
+        if len(decoded) != 32:
+            raise ValueError("ATLAS_EXCHANGE_ENCRYPTION_KEY must decode to 32 bytes")
+        return value
 
     @field_validator("neon_auth_base_url", "neon_auth_jwks_url")
     @classmethod
@@ -95,6 +112,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "NEON_AUTH_BASE_URL and NEON_AUTH_JWKS_URL are required in production"
                 )
+            if self.exchange_encryption_key is None:
+                raise ValueError("ATLAS_EXCHANGE_ENCRYPTION_KEY is required in production")
             if not self.allowed_user_email_set and not self.open_registration:
                 raise ValueError(
                     "Configure ATLAS_ALLOWED_USER_EMAILS or explicitly enable "
@@ -123,6 +142,11 @@ class Settings(BaseSettings):
         if not parsed.scheme or not parsed.netloc:
             return None
         return f"{parsed.scheme}://{parsed.netloc}"
+
+    @property
+    def exchange_encryption_key_value(self) -> str | None:
+        """Return the encryption key only to the internal credential vault."""
+        return self.exchange_encryption_key.get_secret_value() if self.exchange_encryption_key else None
 
     @property
     def database_url_value(self) -> str | None:

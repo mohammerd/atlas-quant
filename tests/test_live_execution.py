@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -15,6 +16,11 @@ from atlas_quant.execution.contracts import (
     ExecutionRequest,
     ExecutionState,
     OrderType,
+)
+from atlas_quant.execution.mandates import (
+    MandateAccountSnapshot,
+    TradingMandate,
+    authorize_mandated_order,
 )
 from atlas_quant.execution.repository import (
     ExecutionHalted,
@@ -111,10 +117,10 @@ class FakeBroker:
         self.receipts[client_order_id] = receipt
         return receipt
 
-    def fetch_order(self, *, client_order_id: str) -> BrokerOrderReceipt:
+    def fetch_order(self, *, client_order_id: str, symbol: str) -> BrokerOrderReceipt:
         return self.receipts[client_order_id]
 
-    def cancel_order(self, *, client_order_id: str) -> BrokerOrderReceipt:
+    def cancel_order(self, *, client_order_id: str, symbol: str) -> BrokerOrderReceipt:
         receipt = BrokerOrderReceipt(
             client_order_id=client_order_id,
             venue_order_id="venue-123",
@@ -233,7 +239,8 @@ def test_approved_order_uses_stable_idempotency_key_and_reconciles(tmp_path) -> 
     )
     assert submitted.state is ExecutionState.SUBMITTED
     assert broker.submissions == 1
-    assert submitted.client_order_id.startswith("atlas-")
+    assert submitted.client_order_id.startswith("aq-")
+    assert len(submitted.client_order_id) <= 32
     assert repository.verify_audit_chain(
         proposal.order_id, workspace_id=WORKSPACE
     )
@@ -505,4 +512,124 @@ def test_partial_fill_reconciliation_cannot_lose_reported_execution(tmp_path) ->
     with pytest.raises(ExecutionIntegrityError):
         repository.record_receipt(
             proposal.order_id, stale_open, workspace_id=WORKSPACE
+        )
+def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_path):
+    service, repository = _service(tmp_path)
+    request = _request()
+    decision = _decision(request)
+    mandate = TradingMandate(
+        mandate_id="mandate-agent-001",
+        workspace_id=WORKSPACE,
+        strategy_id="manual",
+        strategy_version="0.1",
+        instrument_ids=("BTC/USDT",),
+        allowed_sides=(Side.BUY,),
+        allowed_order_types=(OrderType.MARKET,),
+        allowed_time_in_force=("GTC",),
+        quote_currency="USDT",
+        max_order_notional=Decimal("1000"),
+        max_position_notional=Decimal("1500"),
+        max_gross_exposure=Decimal("2000"),
+        max_daily_loss=Decimal("100"),
+        max_slippage_bps=Decimal("50"),
+        max_orders_per_day=10,
+        max_market_data_age_seconds=30,
+        max_pretrade_age_seconds=60,
+        valid_from=NOW - timedelta(minutes=1),
+        expires_at=NOW + timedelta(days=1),
+        approved_by="human-owner-001",
+        approved_at=NOW - timedelta(seconds=1),
+    )
+    snapshot = MandateAccountSnapshot(
+        quote_currency="USDT",
+        current_price=Decimal("90000"),
+        market_data_at=NOW,
+        available_quote_balance=Decimal("2000"),
+        current_position_notional=Decimal("0"),
+        current_gross_exposure=Decimal("0"),
+        daily_loss=Decimal("0"),
+        orders_today=0,
+    )
+    authorization = authorize_mandated_order(
+        mandate, request, decision, snapshot,
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    assert authorization.allowed is True
+
+    proposal = service.propose(
+        request, decision, workspace_id=WORKSPACE, now=NOW
+    )
+    approved = service.approve_under_mandate(
+        proposal.order_id,
+        request,
+        decision,
+        mandate,
+        authorization,
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert approved.state is ExecutionState.APPROVED
+    assert approved.approval_actor_id == "human-owner-001"
+
+    executed = service.submit(
+        proposal.order_id, request, decision, FakeBroker(),
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    assert executed.state is ExecutionState.SUBMITTED
+    assert repository.verify_audit_chain(proposal.order_id, workspace_id=WORKSPACE)
+
+
+def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path):
+    service, _ = _service(tmp_path)
+    request = _request()
+    decision = _decision(request)
+    mandate = TradingMandate(
+        mandate_id="mandate-agent-002",
+        workspace_id=WORKSPACE,
+        strategy_id="manual",
+        strategy_version="0.1",
+        instrument_ids=("BTC/USDT",),
+        allowed_sides=(Side.BUY,),
+        allowed_order_types=(OrderType.MARKET,),
+        allowed_time_in_force=("GTC",),
+        quote_currency="USDT",
+        max_order_notional=Decimal("1000"),
+        max_position_notional=Decimal("1500"),
+        max_gross_exposure=Decimal("2000"),
+        max_daily_loss=Decimal("100"),
+        max_slippage_bps=Decimal("50"),
+        max_orders_per_day=10,
+        max_market_data_age_seconds=30,
+        max_pretrade_age_seconds=60,
+        valid_from=NOW - timedelta(minutes=1),
+        expires_at=NOW + timedelta(days=1),
+        approved_by="human-owner-001",
+        approved_at=NOW - timedelta(seconds=1),
+    )
+    snapshot = MandateAccountSnapshot(
+        quote_currency="USDT",
+        current_price=Decimal("90000"),
+        market_data_at=NOW,
+        available_quote_balance=Decimal("2000"),
+        current_position_notional=Decimal("0"),
+        current_gross_exposure=Decimal("0"),
+        daily_loss=Decimal("0"),
+        orders_today=0,
+    )
+    authorization = authorize_mandated_order(
+        mandate, request, decision, snapshot,
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    proposal = service.propose(
+        request, decision, workspace_id=WORKSPACE, now=NOW
+    )
+    with pytest.raises(ExecutionApprovalError, match="blocked this order"):
+        service.approve_under_mandate(
+            proposal.order_id,
+            request,
+            decision,
+            mandate,
+            replace(authorization, allowed=False, rejection_codes=("INSUFFICIENT_BALANCE",)),
+            workspace_id=WORKSPACE,
+            now=NOW,
         )

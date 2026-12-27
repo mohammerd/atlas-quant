@@ -154,6 +154,7 @@ def test_production_requires_neon_auth_and_an_admission_policy():
             database_url="postgresql+psycopg://atlas:password@db.example/atlas",
             neon_auth_base_url="https://auth.example.com/neondb/auth",
             neon_auth_jwks_url="https://auth.example.com/neondb/auth/.well-known/jwks.json",
+            exchange_encryption_key="42" * 32,
         )
 
 
@@ -205,6 +206,7 @@ def test_production_allows_open_registration_only_when_explicitly_enabled():
         database_url="postgresql+psycopg://atlas:password@db.example/atlas",
         neon_auth_base_url="https://auth.example.com/neondb/auth",
         neon_auth_jwks_url="https://auth.example.com/neondb/auth/.well-known/jwks.json",
+        exchange_encryption_key="42" * 32,
         open_registration=True,
     )
 

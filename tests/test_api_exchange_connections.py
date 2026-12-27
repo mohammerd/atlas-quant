@@ -1,0 +1,497 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from atlas_quant.api import exchange_connections
+from atlas_quant.api.auth import AuthenticatedPrincipal
+from atlas_quant.api.exchange_credential_vault import decrypt_credentials
+from atlas_quant.api.main import create_app
+from atlas_quant.api.models import (
+    Base,
+    StoredExchangeAccountSnapshot,
+    StoredExchangeConnection,
+    User,
+    WorkspaceMembership,
+    WorkspaceRole,
+)
+from atlas_quant.api.settings import Settings
+from atlas_quant.api.workspaces import create_workspace
+from atlas_quant.execution.binance_readonly import BinanceSpotClient
+from atlas_quant.execution.bitget_readonly import BitgetUTAClient
+
+
+ENCRYPTION_KEY = "42" * 32
+
+
+class FakeBinanceReadOnlyClient(BinanceSpotClient):
+    """A deterministic exchange double that has only the real read-only interface."""
+
+    def __init__(self, *args, **kwargs):
+        self.calls = []
+
+    def sync_server_time(self):
+        self.calls.append("server_time")
+        return {"serverTime": 1_800_000_000_000}
+
+    def verify_spot_trading_permissions(self):
+        self.calls.append("permissions")
+        return {
+            "reading": True,
+            "ip_restricted": False,
+            "withdrawals": False,
+            "transfers": False,
+            "spot_trading": True,
+            "signature_type": "hmac",
+        }
+
+    def fetch_account(self):
+        self.calls.append("account")
+        return {
+            "accountType": "SPOT",
+            "balances": [
+                {"asset": "BTC", "free": "0.125", "locked": "0.025"},
+                {"asset": "USDT", "free": "1200.00", "locked": "0"},
+                {"asset": "ZERO", "free": "0", "locked": "0"},
+            ],
+        }
+
+    def fetch_open_orders(self, symbol=None):
+        self.calls.append(("open_orders", symbol))
+        return [{
+            "symbol": "BTCUSDT",
+            "orderId": 1001,
+            "side": "BUY",
+            "type": "LIMIT",
+            "price": "60000",
+            "origQty": "0.01",
+            "executedQty": "0.002",
+            "status": "PARTIALLY_FILLED",
+            "time": 1_800_000_000_000,
+        }]
+
+    def fetch_my_trades(self, symbol, *, limit=100):
+        self.calls.append(("my_trades", symbol, limit))
+        return [{
+            "symbol": symbol,
+            "id": 5001,
+            "orderId": 1001,
+            "isBuyer": True,
+            "price": "60000",
+            "qty": "0.002",
+            "quoteQty": "120",
+            "commission": "0.000002",
+            "commissionAsset": "BTC",
+            "time": 1_800_000_000_000,
+        }]
+
+
+class FakeBitgetUTAClient(BitgetUTAClient):
+    """Test double for separately-scoped account-read and Spot-trade keys."""
+
+    def __init__(self, api_key, *args, **kwargs):
+        self.api_key = api_key
+        self.is_trade_key = "trade" in api_key
+        self.calls = []
+
+    def fetch_account_info(self):
+        self.calls.append("account_info")
+        if self.is_trade_key:
+            return {
+                "code": "00000",
+                "data": {
+                    "userId": "same-bitget-account",
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                },
+            }
+        return {
+            "code": "00000",
+            "data": {
+                "userId": "same-bitget-account",
+                "permType": "read-only",
+                "permissions": ["uta_mgt"],
+                "ips": "203.0.113.10",
+            },
+        }
+
+    def verify_account_read_permissions(self):
+        self.calls.append("account_read_permissions")
+        if self.is_trade_key:
+            raise exchange_connections.BitgetReadOnlyError("account key must be read-only with UTA management only")
+        return {
+            "user_id": "same-bitget-account",
+            "permType": "read-only",
+            "permissions": ["uta_mgt"],
+            "ip_whitelist_configured": True,
+            "account_read": True,
+            "trading": False,
+            "withdraw_permission": False,
+        }
+
+    def verify_spot_trading_permissions(self):
+        self.calls.append("spot_trade_permissions")
+        if not self.is_trade_key:
+            raise exchange_connections.BitgetReadOnlyError("trade key must be read-and-write with UTA trade only")
+        return {
+            "user_id": "same-bitget-account",
+            "permType": "read-and-write",
+            "permissions": ["uta_trade"],
+            "ip_whitelist_configured": True,
+            "withdraw_permission": False,
+            "transfer_permission": False,
+            "management_write_scope": False,
+            "spot_trading": True,
+        }
+
+    def fetch_account_settings(self):
+        self.calls.append("settings")
+        return {"code": "00000", "data": {"accountMode": "unified", "accountLevel": "UTA"}}
+
+    def fetch_account_assets(self):
+        self.calls.append("assets")
+        return {
+            "code": "00000",
+            "data": {
+                "accountEquity": "1250.50",
+                "usdtEquity": "1200.00",
+                "unrealisedPnl": "12.50",
+                "assets": [{
+                    "coin": "USDT",
+                    "equity": "1200",
+                    "usdValue": "1200",
+                    "balance": "1200",
+                    "available": "1150",
+                    "locked": "50",
+                    "debt": "0",
+                }],
+            },
+        }
+
+    def _require_trade_read_scope(self):
+        self.calls.append("trade_read_verified")
+        if not self.is_trade_key:
+            raise exchange_connections.BitgetReadOnlyError("trade key is required")
+
+    def fetch_open_orders(self, *, symbol=None, limit=100):
+        self.calls.append(("open_orders", symbol, limit))
+        return {"code": "00000", "data": {"list": [{
+            "symbol": symbol or "BTCUSDT",
+            "orderId": "bg-order-1",
+            "side": "buy",
+            "orderType": "limit",
+            "price": "60000",
+            "qty": "0.01",
+            "cumExecQty": "0.005",
+            "orderStatus": "partially_filled",
+            "createdTime": "1800000000000",
+        }]}}
+
+    def fetch_order_history(self, *, symbol=None, start_time_ms, end_time_ms, limit=100):
+        self.calls.append(("history", symbol, limit))
+        return {"code": "00000", "data": {"list": []}}
+
+    def fetch_fills(self, *, symbol=None, start_time_ms, end_time_ms, limit=100):
+        self.calls.append(("fills", symbol, limit))
+        return {"code": "00000", "data": {"list": [{
+            "symbol": symbol or "BTCUSDT",
+            "execId": "bg-fill-1",
+            "orderId": "bg-order-1",
+            "side": "buy",
+            "execPrice": "60000",
+            "execQty": "0.005",
+            "execValue": "300",
+            "createdTime": "1800000000000",
+        }]}}
+
+
+def build_app(tmp_path, *, members=()):
+    database_path = tmp_path / "exchange-connections.sqlite3"
+    app = create_app(Settings(
+        environment="test",
+        database_url=f"sqlite+pysqlite:///{database_path.as_posix()}",
+        exchange_encryption_key=ENCRYPTION_KEY,
+    ))
+    Base.metadata.create_all(app.state.database_engine)
+
+    with app.state.session_factory() as db:
+        owner = User(email="owner@example.test", display_name="Owner")
+        db.add(owner)
+        db.flush()
+        workspace = create_workspace(db, owner_user_id=owner.id, name="Atlas account workspace")
+        users = {"owner": owner.id}
+        for key, role in members:
+            member = User(email=f"{key}@example.test", display_name=key)
+            db.add(member)
+            db.flush()
+            db.add(WorkspaceMembership(
+                user_id=member.id,
+                workspace_id=workspace.id,
+                role=role.value,
+            ))
+            users[key] = member.id
+        db.commit()
+        workspace_id = workspace.id
+
+    @app.middleware("http")
+    async def trusted_test_identity(request, call_next):
+        alias = request.headers.get("x-test-user", "")
+        user_id = users.get(alias)
+        if user_id is not None:
+            request.state.atlas_principal = AuthenticatedPrincipal(
+                user_id=user_id,
+                identity_provider="test",
+                subject=f"subject-{alias}",
+            )
+        return await call_next(request)
+
+    return app, workspace_id, users
+
+
+def binance_request():
+    return {
+        "exchange": "binance_spot",
+        "label": "Binance Spot",
+        "api_key": "binance-public-key-123",
+        "api_secret": "test-secret-0000000000000000",
+        "binance_key_type": "hmac",
+    }
+
+
+def bitget_request():
+    return {
+        "exchange": "bitget_uta",
+        "label": "Bitget UTA",
+        "api_key": "bitget-account-read-key-123",
+        "api_secret": "test-secret-0000000000000000",
+        "api_passphrase": "test-passphrase-000000000000",
+        "trade_api_key": "bitget-trade-key-123",
+        "trade_api_secret": "test-secret-0000000000000000",
+        "trade_api_passphrase": "test-passphrase-000000000000",
+    }
+
+
+def test_binance_connection_encrypts_credentials_and_reads_spot_account(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+
+        response = client.post(path, headers={"x-test-user": "owner"}, json=binance_request())
+        assert response.status_code == 201, response.text
+        linked = response.json()
+
+        assert linked["exchange"] == "binance_spot"
+        assert linked["api_key_hint"] == "-123"
+        assert "api_key" not in linked
+        assert "api_secret" not in linked
+        assert "trade_api_key" not in linked
+        assert "trade_api_secret" not in linked
+        assert "binance-public-key-123" not in response.text
+        assert "test-secret-0000000000000000" not in response.text
+
+        with app.state.session_factory() as db:
+            record = db.get(StoredExchangeConnection, UUID(linked["id"]))
+            assert record is not None
+            assert record.credential_ciphertext is not None
+            assert "binance-public-key-123" not in record.credential_ciphertext
+            assert "test-secret-0000000000000000" not in record.credential_ciphertext
+            credentials = decrypt_credentials(
+                record.credential_ciphertext,
+                key=bytes.fromhex(ENCRYPTION_KEY),
+                workspace_id=workspace_id,
+                connection_id=record.id,
+                exchange=record.exchange,
+            )
+            assert credentials == {
+                "api_key": "binance-public-key-123",
+                "api_secret": "test-secret-0000000000000000",
+                "api_key_type": "hmac",
+            }
+
+        snapshot = client.post(
+            f"{path}/{linked['id']}/account",
+            headers={"x-test-user": "owner"},
+        )
+        assert snapshot.status_code == 200, snapshot.text
+        account = snapshot.json()["account"]
+        assert account["account_scope"] == "Binance Spot"
+        assert account["assets"] == [
+            {"asset": "BTC", "available": "0.125", "locked": "0.025", "total": "0.150"},
+            {"asset": "USDT", "available": "1200.00", "locked": "0", "total": "1200.00"},
+        ]
+        assert account["open_orders"][0]["status"] == "PARTIALLY_FILLED"
+        assert len(snapshot.json()["snapshot_hash"]) == 64
+        with app.state.session_factory() as db:
+            persisted = db.scalars(
+                select(StoredExchangeAccountSnapshot).where(
+                    StoredExchangeAccountSnapshot.connection_id == UUID(linked["id"])
+                )
+            ).all()
+            assert len(persisted) == 1
+            assert persisted[0].payload["assets"] == account["assets"]
+            assert persisted[0].content_hash == snapshot.json()["snapshot_hash"]
+            assert "test-secret-0000000000000000" not in str(persisted[0].payload)
+
+        history = client.get(
+            f"{path}/{linked['id']}/snapshots",
+            headers={"x-test-user": "owner"},
+        )
+        assert history.status_code == 200, history.text
+        history_rows = history.json()["snapshots"]
+        assert len(history_rows) == 1
+        assert history_rows[0]["id"] == snapshot.json()["snapshot_id"]
+        assert history_rows[0]["account"]["assets"] == account["assets"]
+
+        activity = client.get(
+            f"{path}/{linked['id']}/activity?symbol=BTCUSDT&limit=20",
+            headers={"x-test-user": "owner"},
+        )
+        assert activity.status_code == 200, activity.text
+        assert activity.json()["fills"][0]["trade_id"] == "5001"
+        assert activity.json()["fills"][0]["fee_asset"] == "BTC"
+
+        deleted = client.delete(
+            f"{path}/{linked['id']}",
+            headers={"x-test-user": "owner"},
+        )
+        assert deleted.status_code == 204
+        with app.state.session_factory() as db:
+            assert db.get(StoredExchangeConnection, UUID(linked["id"])) is None
+
+        missing = client.post(
+            f"{path}/{linked['id']}/account",
+            headers={"x-test-user": "owner"},
+        )
+        assert missing.status_code == 404
+
+
+class FakeBitgetManagementOnlyClient(FakeBitgetUTAClient):
+    def __init__(self, api_key, *args, **kwargs):
+        super().__init__(api_key, *args, **kwargs)
+    def verify_spot_trading_permissions(self):
+        raise exchange_connections.BitgetReadOnlyError("Bitget trade permission requires a trade-only read/write key")
+
+
+def test_bitget_connection_rejects_management_only_keys(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(
+        exchange_connections, "BitgetUTAClient",
+        FakeBitgetManagementOnlyClient,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=bitget_request())
+        assert response.status_code == 403, response.text
+        assert "trade permission" in response.text
+
+
+def test_bitget_trade_read_scope_enables_spot_orders_and_fills_only(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BitgetUTAClient", FakeBitgetUTAClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=bitget_request())
+        assert response.status_code == 201, response.text
+        connection = response.json()
+        assert connection["permission_summary"]["trade_key"]["spot_trading"] is True
+        assert connection["permission_summary"]["account_key"]["account_read"] is True
+        assert connection["permission_summary"]["same_account"] is True
+
+        activity = client.get(
+            f"{path}/{connection['id']}/activity?symbol=BTCUSDT&limit=10",
+            headers={"x-test-user": "owner"},
+        )
+        assert activity.status_code == 200, activity.text
+        payload = activity.json()
+        assert payload["orders"][0]["order_id"] == "bg-order-1"
+        assert payload["fills"][0]["trade_id"] == "bg-fill-1"
+        assert payload["exchange"] == "bitget_uta"
+
+
+def test_exchange_connections_are_limited_to_workspace_owners_and_admins(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER), ("researcher", WorkspaceRole.RESEARCHER)),
+    )
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        assert client.get(path, headers={"x-test-user": "viewer"}).status_code == 403
+        assert client.post(path, headers={"x-test-user": "researcher"}, json=binance_request()).status_code == 403
+        assert client.post(path, headers={"x-test-user": "owner"}, json=binance_request()).status_code == 201
+
+
+def test_exchange_connection_cannot_be_read_from_another_workspace(tmp_path, monkeypatch):
+    app, workspace_id, users = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        created = client.post(path, headers={"x-test-user": "owner"}, json=binance_request())
+        assert created.status_code == 201
+        connection_id = created.json()["id"]
+
+        other_workspace_id = UUID("12345678-1234-5678-1234-567812345678")
+        other_path = f"/api/v1/workspaces/{other_workspace_id}/exchange-connections/{connection_id}/account"
+        assert client.post(other_path, headers={"x-test-user": "owner"}).status_code == 404
+
+
+def test_reconnecting_after_permission_change_replaces_ciphertext_only_after_reverification(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    with TestClient(app) as client:
+        created = client.post(path, headers={"x-test-user": "owner"}, json=binance_request())
+        assert created.status_code == 201
+        connection = created.json()
+        with app.state.session_factory() as db:
+            row = db.get(StoredExchangeConnection, UUID(connection["id"]))
+            assert row is not None
+            row.status = "permission_changed"
+            row.credential_ciphertext = None
+            db.commit()
+
+        reconnected = client.post(path, headers={"x-test-user": "owner"}, json=binance_request())
+        assert reconnected.status_code == 201, reconnected.text
+        assert reconnected.json()["id"] == connection["id"]
+        with app.state.session_factory() as db:
+            row = db.get(StoredExchangeConnection, UUID(connection["id"]))
+            assert row is not None
+            assert row.status == "connected"
+            assert row.credential_ciphertext is not None
+
+
+def test_exchange_connection_api_rejects_bitget_trade_key_without_passphrase(tmp_path):
+    app, workspace_id, _ = build_app(tmp_path)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    with TestClient(app) as client:
+        body = bitget_request()
+        body.pop("trade_api_passphrase")
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 422
+
+
+class FakeBitgetDifferentAccountClient(FakeBitgetUTAClient):
+    def verify_spot_trading_permissions(self):
+        report = super().verify_spot_trading_permissions()
+        report["user_id"] = "different-bitget-account"
+        return report
+
+
+def test_bitget_connection_rejects_account_and_trade_keys_from_different_accounts(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BitgetUTAClient", FakeBitgetDifferentAccountClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=bitget_request())
+        assert response.status_code == 403, response.text
+        assert "same account" in response.text

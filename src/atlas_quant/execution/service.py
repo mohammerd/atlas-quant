@@ -91,7 +91,7 @@ class ExecutionService:
             order_id=order_id,
             workspace_id=workspace_id,
             intent_id=request.intent.intent_id,
-            client_order_id=f"atlas-{order_id}",
+            client_order_id=f"aq-{uuid.uuid4().hex[:28]}",
             fingerprint=fingerprint,
             request_json=request_json,
             pretrade_json=pretrade_json,
@@ -120,6 +120,76 @@ class ExecutionService:
                 actor_id=actor_id,
                 actor_type=actor_type,
                 approved_at=approved_at,
+                expires_at=expires_at,
+            )
+        except ExecutionStateError as exc:
+            raise ExecutionApprovalError(str(exc)) from exc
+
+    def approve_under_mandate(
+        self,
+        order_id: str,
+        request: ExecutionRequest,
+        decision: PreTradeDecision,
+        mandate,
+        authorization,
+        *,
+        workspace_id: str,
+        now: datetime | None = None,
+    ) -> ExecutionRecord:
+        """Authorize an order under a verified, human-approved standing mandate.
+
+        This is the autonomous-agent path. It does not simulate a new human
+        click per order: it verifies the immutable human-approved mandate,
+        the exact order/risk fingerprints and the deterministic mandate result.
+        """
+        from atlas_quant.execution.mandates import MandateAuthorization, TradingMandate
+
+        timestamp = self._now(now)
+        if not isinstance(mandate, TradingMandate):
+            raise TypeError("mandate must be a TradingMandate")
+        if not isinstance(authorization, MandateAuthorization):
+            raise TypeError("authorization must be a MandateAuthorization")
+        if mandate.approved_actor_type != "human" or not mandate.approved_by.strip():
+            raise ExecutionApprovalError("standing authority must originate from a human-approved mandate")
+        if mandate.workspace_id != workspace_id:
+            raise ExecutionApprovalError("mandate does not belong to this workspace")
+        if mandate.revoked_at is not None and mandate.revoked_at <= timestamp:
+            raise ExecutionApprovalError("trading mandate has been revoked")
+        if not mandate.valid_from <= timestamp < mandate.expires_at:
+            raise ExecutionApprovalError("trading mandate is outside its validity window")
+        expected_fingerprint = execution_fingerprint(request, decision)
+        if not decision.allowed:
+            raise ExecutionApprovalError("deterministic pre-trade checks did not pass")
+        if not authorization.allowed:
+            raise ExecutionApprovalError(
+                "trading mandate blocked this order: " + ", ".join(authorization.rejection_codes)
+            )
+        if (
+            authorization.mandate_id != mandate.mandate_id
+            or authorization.mandate_fingerprint != mandate.fingerprint
+            or authorization.intent_fingerprint != order_intent_fingerprint(request.intent)
+            or authorization.request_fingerprint != expected_fingerprint
+        ):
+            raise ExecutionApprovalError("mandate authorization does not match this exact order")
+        if authorization.evaluated_at > timestamp or (
+            timestamp - authorization.evaluated_at
+        ).total_seconds() > mandate.max_pretrade_age_seconds:
+            raise ExecutionApprovalError("mandate authorization is stale")
+        record = self.repository.get(order_id, workspace_id=workspace_id)
+        if record.fingerprint != expected_fingerprint or record.intent_id != request.intent.intent_id:
+            raise ExecutionApprovalError("order differs from the persisted proposal")
+        expires_at = min(
+            mandate.expires_at,
+            timestamp + timedelta(seconds=min(self.approval_ttl_seconds, mandate.max_pretrade_age_seconds)),
+        )
+        try:
+            return self.repository.approve(
+                order_id=order_id,
+                workspace_id=workspace_id,
+                fingerprint=record.fingerprint,
+                actor_id=mandate.approved_by,
+                actor_type="mandate",
+                approved_at=timestamp,
                 expires_at=expires_at,
             )
         except ExecutionStateError as exc:
@@ -239,7 +309,14 @@ class ExecutionService:
             ExecutionState.PARTIALLY_FILLED,
         }:
             raise ExecutionStateError("order is not in a reconcilable state")
-        receipt = adapter.fetch_order(client_order_id=record.client_order_id)
+        request_payload = json.loads(record.request_json)
+        instrument_id = str(request_payload.get("instrument_id", ""))
+        if not instrument_id:
+            raise ExecutionStateError("persisted request omitted its instrument identifier")
+        receipt = adapter.fetch_order(
+            client_order_id=record.client_order_id,
+            symbol=instrument_id,
+        )
         if not isinstance(receipt, BrokerOrderReceipt):
             raise TypeError("broker adapter must return a BrokerOrderReceipt")
         if receipt.client_order_id != record.client_order_id:
@@ -267,7 +344,14 @@ class ExecutionService:
             ExecutionState.UNKNOWN,
         }:
             raise ExecutionApprovalError("order is not eligible for cancellation")
-        receipt = adapter.cancel_order(client_order_id=record.client_order_id)
+        request_payload = json.loads(record.request_json)
+        instrument_id = str(request_payload.get("instrument_id", ""))
+        if not instrument_id:
+            raise ExecutionStateError("persisted request omitted its instrument identifier")
+        receipt = adapter.cancel_order(
+            client_order_id=record.client_order_id,
+            symbol=instrument_id,
+        )
         if not isinstance(receipt, BrokerOrderReceipt):
             raise TypeError("broker adapter must return a BrokerOrderReceipt")
         if receipt.client_order_id != record.client_order_id:
