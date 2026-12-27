@@ -709,6 +709,17 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
     )
+    with pytest.raises(ExecutionApprovalError, match="not bound to this exact exchange account"):
+        service.approve_under_mandate(
+            proposal.order_id,
+            request,
+            decision,
+            mandate,
+            authorization,
+            workspace_id=WORKSPACE,
+            account_connection_id="connection-other-002",
+            now=NOW,
+        )
     approved = service.approve_under_mandate(
         proposal.order_id,
         request,
@@ -774,6 +785,17 @@ def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path)
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
     )
+    with pytest.raises(ExecutionApprovalError, match="not bound to this exact exchange account"):
+        service.approve_under_mandate(
+            proposal.order_id,
+            request,
+            decision,
+            mandate,
+            authorization,
+            workspace_id=WORKSPACE,
+            account_connection_id="connection-test-001",
+            now=NOW,
+        )
     with pytest.raises(ExecutionApprovalError, match="blocked this order"):
         service.approve_under_mandate(
             proposal.order_id,
