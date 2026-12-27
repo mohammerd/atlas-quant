@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from atlas_quant.execution.adapters import BrokerAdapter
 from atlas_quant.execution.contracts import (

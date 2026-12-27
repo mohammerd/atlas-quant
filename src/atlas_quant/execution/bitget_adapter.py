@@ -137,7 +137,7 @@ class BitgetUTASpotBrokerAdapter:
         seen_cursors: set[str] = set()
         cursor: str | None = None
         instrument_id = symbol.replace("-", "/").upper()
-        for page_number in range(20):
+        for _page_number in range(20):
             payload = self._client.fetch_fills(
                 symbol=_symbol(symbol),
                 order_id=venue_order_id,
