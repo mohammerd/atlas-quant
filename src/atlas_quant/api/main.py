@@ -1,4 +1,4 @@
-""""ASGI application factory for the Atlas API."""
+"""ASGI application factory for the Atlas API."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
