@@ -13,11 +13,13 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
+from atlas_quant.api.models import StoredExchangeConnection
 from atlas_quant.api.trading_mandate_store import (
     TradingMandateAlreadyRevoked,
     TradingMandateIntegrityError,
@@ -44,6 +46,7 @@ class TradingMandateApprovalRequest(BaseModel):
     """Exact mandate terms submitted by a verified human as an approval action."""
 
     approval_confirmation: Literal[True]
+    account_connection_id: UUID
     strategy_id: str = Field(min_length=1, max_length=128)
     strategy_version: str = Field(min_length=1, max_length=128)
     instrument_ids: list[str] = Field(min_length=1, max_length=25)
@@ -95,6 +98,8 @@ class TradingMandateResponse(BaseModel):
     workspace_id: UUID
     mandate_id: str
     fingerprint: str
+    account_connection_id: UUID | None
+    execution_provider: Literal["binance_spot", "bitget_uta"] | None
     strategy_id: str
     strategy_version: str
     instrument_ids: list[str]
@@ -162,6 +167,11 @@ def _to_response(db: Session, record) -> TradingMandateResponse:
         workspace_id=record.workspace_id,
         mandate_id=record.mandate_id,
         fingerprint=record.fingerprint,
+        account_connection_id=(
+            UUID(mandate.account_connection_id)
+            if mandate.account_connection_id is not None else None
+        ),
+        execution_provider=mandate.execution_provider,
         strategy_id=mandate.strategy_id,
         strategy_version=mandate.strategy_version,
         instrument_ids=list(mandate.instrument_ids),
@@ -199,6 +209,49 @@ def approve_trading_mandate(
     """Persist the exact terms a workspace owner/admin explicitly approved."""
     now = datetime.now(UTC)
     try:
+        connection = db.scalar(select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == payload.account_connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        ))
+        if connection is None or connection.created_by_user_id != principal.user_id:
+            raise HTTPException(status_code=404, detail="Connected account not found")
+        if (
+            connection.status != "connected"
+            or connection.revoked_at is not None
+            or not connection.credential_ciphertext
+        ):
+            raise HTTPException(status_code=409, detail="Connected account is not active")
+        permission = connection.permission_summary or {}
+        if connection.exchange == "binance_spot":
+            trade_ready = (
+                permission.get("reading") is True
+                and permission.get("spot_trading") is True
+                and permission.get("ip_restricted") is True
+                and permission.get("withdrawals") is False
+                and permission.get("transfers") is False
+            )
+        elif connection.exchange == "bitget_uta":
+            account_key = permission.get("account_key", {})
+            trade_key = permission.get("trade_key", {})
+            trade_ready = (
+                permission.get("same_account") is True
+                and isinstance(account_key, dict)
+                and account_key.get("account_read") is True
+                and account_key.get("ip_whitelist_configured") is True
+                and isinstance(trade_key, dict)
+                and trade_key.get("spot_trading") is True
+                and trade_key.get("ip_whitelist_configured") is True
+                and trade_key.get("withdraw_permission") is False
+                and trade_key.get("transfer_permission") is False
+                and trade_key.get("management_write_scope") is False
+            )
+        else:
+            trade_ready = False
+        if not trade_ready:
+            raise HTTPException(
+                status_code=409,
+                detail="Connected account does not have a verified least-privilege Spot trading permission profile",
+            )
         mandate = TradingMandate(
             mandate_id=uuid4().hex,
             workspace_id=str(workspace_id),
@@ -222,6 +275,8 @@ def approve_trading_mandate(
             approved_by=str(principal.user_id),
             approved_at=now,
             approved_actor_type="human",
+            account_connection_id=str(connection.id),
+            execution_provider=connection.exchange,
         )
         record = create_trading_mandate(
             db,

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
+from uuid import UUID
 
 from atlas_quant.compliance.policy import Side, TransactionKind
 from atlas_quant.paper.contracts import OrderIntent
@@ -75,6 +76,8 @@ class ExecutionRequest:
     order_type: OrderType = OrderType.MARKET
     limit_price: Decimal | None = None
     time_in_force: str = "GTC"
+    account_connection_id: str | None = None
+    execution_provider: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.intent, OrderIntent):
@@ -102,11 +105,23 @@ class ExecutionRequest:
             raise ValueError("market orders cannot specify limit_price")
         if self.time_in_force not in {"GTC", "IOC", "FOK"}:
             raise ValueError("time_in_force must be GTC, IOC or FOK")
+        if (self.account_connection_id is None) != (self.execution_provider is None):
+            raise ValueError("account_connection_id and execution_provider must be supplied together")
+        if self.account_connection_id is not None:
+            try:
+                connection_id = str(UUID(self.account_connection_id))
+            except (TypeError, ValueError):
+                raise ValueError("account_connection_id must be a valid UUID") from None
+            if connection_id != self.account_connection_id.lower():
+                raise ValueError("account_connection_id must use canonical UUID notation")
+            object.__setattr__(self, "account_connection_id", connection_id)
+            if self.execution_provider not in {"binance_spot", "bitget_uta"}:
+                raise ValueError("execution_provider must be binance_spot or bitget_uta")
 
     def to_payload(self) -> dict[str, object]:
         proposal = self.intent.proposal
         intent = self.intent
-        return {
+        payload: dict[str, object] = {
             "intent_id": intent.intent_id,
             "instrument_id": proposal.instrument_id,
             "asset_class": proposal.asset_class.value,
@@ -134,6 +149,10 @@ class ExecutionRequest:
             "limit_price": str(self.limit_price) if self.limit_price is not None else None,
             "time_in_force": self.time_in_force,
         }
+        if self.account_connection_id is not None:
+            payload["account_connection_id"] = self.account_connection_id
+            payload["execution_provider"] = self.execution_provider
+        return payload
 
 
 @dataclass(frozen=True, slots=True)

@@ -83,6 +83,10 @@ def _mandate_payload(mandate: TradingMandate) -> dict[str, object]:
         "approved_at": _iso(mandate.approved_at),
         "approved_actor_type": mandate.approved_actor_type,
     }
+    if mandate.account_connection_id is not None:
+        payload["account_connection_id"] = mandate.account_connection_id
+        payload["execution_provider"] = mandate.execution_provider
+    return payload
 
 
 def _parse_datetime(payload: dict[str, object], key: str) -> datetime:
@@ -133,6 +137,14 @@ def _domain_mandate(record: StoredTradingMandate) -> TradingMandate:
             approved_at=_parse_datetime(payload, "approved_at"),
             approved_actor_type=str(payload["approved_actor_type"]),
             revoked_at=_db_utc(record.revoked_at) if record.revoked_at is not None else None,
+            account_connection_id=(
+                str(payload["account_connection_id"])
+                if payload.get("account_connection_id") is not None else None
+            ),
+            execution_provider=(
+                str(payload["execution_provider"])
+                if payload.get("execution_provider") is not None else None
+            ),
         )
     except (KeyError, TypeError, ValueError, DecimalException) as exc:
         if isinstance(exc, TradingMandateIntegrityError):

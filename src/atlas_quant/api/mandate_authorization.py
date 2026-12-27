@@ -10,8 +10,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from atlas_quant.api.models import StoredExchangeConnection
 from atlas_quant.api.trading_mandate_store import (
     TradingMandateIntegrityError,
     _domain_mandate,
@@ -64,6 +66,25 @@ def authorize_persisted_mandate(
             "stored mandate terms or approval/revocation event history failed verification"
         )
     mandate = _domain_mandate(record)
+    if mandate.account_connection_id is None or mandate.execution_provider is None:
+        raise TradingMandateIntegrityError(
+            "autonomous trading mandate is not bound to a connected execution account"
+        )
+    connection = db.scalar(select(StoredExchangeConnection).where(
+        StoredExchangeConnection.id == UUID(mandate.account_connection_id),
+        StoredExchangeConnection.workspace_id == workspace_id,
+    ))
+    if (
+        connection is None
+        or connection.created_by_user_id != user_id
+        or connection.exchange != mandate.execution_provider
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise TradingMandateIntegrityError(
+            "mandate execution account is unavailable, revoked, or does not belong to this user"
+        )
     return authorize_mandated_order(
         mandate,
         request,

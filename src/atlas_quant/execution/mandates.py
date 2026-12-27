@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import UUID
 
 from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import ExecutionRequest, OrderType, execution_fingerprint
@@ -78,6 +79,8 @@ class TradingMandate:
     approved_at: datetime
     approved_actor_type: str = "human"
     revoked_at: datetime | None = None
+    account_connection_id: str | None = None
+    execution_provider: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -152,6 +155,18 @@ class TradingMandate:
             if revoked_at < approved_at:
                 raise ValueError("revoked_at cannot precede approval")
             object.__setattr__(self, "revoked_at", revoked_at)
+        if (self.account_connection_id is None) != (self.execution_provider is None):
+            raise ValueError("account_connection_id and execution_provider must be supplied together")
+        if self.account_connection_id is not None:
+            try:
+                connection_id = str(UUID(self.account_connection_id))
+            except (TypeError, ValueError):
+                raise ValueError("account_connection_id must be a valid UUID") from None
+            if connection_id != self.account_connection_id.lower():
+                raise ValueError("account_connection_id must use canonical UUID notation")
+            object.__setattr__(self, "account_connection_id", connection_id)
+            if self.execution_provider not in {"binance_spot", "bitget_uta"}:
+                raise ValueError("execution_provider must be binance_spot or bitget_uta")
 
     @property
     def fingerprint(self) -> str:
@@ -180,6 +195,9 @@ class TradingMandate:
             "approved_actor_type": self.approved_actor_type,
             "approved_at": self.approved_at.isoformat(),
         }
+        if self.account_connection_id is not None:
+            payload["account_connection_id"] = self.account_connection_id
+            payload["execution_provider"] = self.execution_provider
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -201,6 +219,8 @@ class MandateAccountSnapshot:
     current_gross_exposure: Decimal
     daily_loss: Decimal
     orders_today: int
+    account_connection_id: str | None = None
+    execution_provider: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -223,6 +243,18 @@ class MandateAccountSnapshot:
             raise TypeError("orders_today must be an integer")
         if self.orders_today < 0:
             raise ValueError("orders_today must not be negative")
+        if (self.account_connection_id is None) != (self.execution_provider is None):
+            raise ValueError("snapshot account_connection_id and execution_provider must be supplied together")
+        if self.account_connection_id is not None:
+            try:
+                connection_id = str(UUID(self.account_connection_id))
+            except (TypeError, ValueError):
+                raise ValueError("snapshot account_connection_id must be a valid UUID") from None
+            if connection_id != self.account_connection_id.lower():
+                raise ValueError("snapshot account_connection_id must use canonical UUID notation")
+            object.__setattr__(self, "account_connection_id", connection_id)
+            if self.execution_provider not in {"binance_spot", "bitget_uta"}:
+                raise ValueError("snapshot execution_provider must be binance_spot or bitget_uta")
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +270,8 @@ class MandateAuthorization:
     rejection_codes: tuple[str, ...]
     order_notional: Decimal
     estimated_slippage_bps: Decimal | None
+    account_connection_id: str | None = None
+    execution_provider: str | None = None
 
 
 def authorize_mandated_order(
@@ -292,6 +326,19 @@ def authorize_mandated_order(
         rejections.append("TIME_IN_FORCE_NOT_ALLOWED")
     if snapshot.quote_currency != mandate.quote_currency:
         rejections.append("ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH")
+    if mandate.account_connection_id is not None:
+        if (
+            request.account_connection_id != mandate.account_connection_id
+            or request.execution_provider != mandate.execution_provider
+        ):
+            rejections.append("EXECUTION_ACCOUNT_MISMATCH")
+        if (
+            snapshot.account_connection_id != mandate.account_connection_id
+            or snapshot.execution_provider != mandate.execution_provider
+        ):
+            rejections.append("ACCOUNT_SNAPSHOT_CONNECTION_MISMATCH")
+    elif request.account_connection_id is not None or snapshot.account_connection_id is not None:
+        rejections.append("MANDATE_ACCOUNT_UNBOUND")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
     try:
@@ -377,4 +424,6 @@ def authorize_mandated_order(
         rejection_codes=tuple(dict.fromkeys(rejections)),
         order_notional=order_notional,
         estimated_slippage_bps=estimated_slippage,
+        account_connection_id=mandate.account_connection_id,
+        execution_provider=mandate.execution_provider,
     )
