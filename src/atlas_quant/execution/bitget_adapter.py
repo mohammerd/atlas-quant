@@ -79,8 +79,16 @@ def _receipt(payload: dict[str, object], *, client_order_id: str) -> BrokerOrder
 class BitgetUTASpotBrokerAdapter:
     """Adapter implementation bound to a verified Bitget UTA credential."""
 
-    def __init__(self, client: BitgetUTAClient) -> None:
+    provider = "bitget_uta"
+
+    def __init__(
+        self,
+        client: BitgetUTAClient,
+        *,
+        account_connection_id: str | None = None,
+    ) -> None:
         self._client = client
+        self.account_connection_id = account_connection_id
 
     def submit_order(
         self,

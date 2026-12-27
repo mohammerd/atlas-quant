@@ -159,6 +159,17 @@ class ExecutionService:
             raise ExecutionApprovalError("standing authority must originate from a human-approved mandate")
         if mandate.workspace_id != workspace_id:
             raise ExecutionApprovalError("mandate does not belong to this workspace")
+        if (
+            mandate.account_connection_id is None
+            or mandate.execution_provider is None
+            or request.account_connection_id != mandate.account_connection_id
+            or request.execution_provider != mandate.execution_provider
+            or authorization.account_connection_id != mandate.account_connection_id
+            or authorization.execution_provider != mandate.execution_provider
+        ):
+            raise ExecutionApprovalError(
+                "autonomous order is not bound to the exact human-approved execution account"
+            )
         if mandate.revoked_at is not None and mandate.revoked_at <= timestamp:
             raise ExecutionApprovalError("trading mandate has been revoked")
         if not mandate.valid_from <= timestamp < mandate.expires_at:
@@ -277,6 +288,25 @@ class ExecutionService:
             )
         return record
 
+    @staticmethod
+    def _assert_adapter_binding(
+        request_payload: dict[str, object],
+        adapter: BrokerAdapter,
+    ) -> None:
+        account_id = request_payload.get("account_connection_id")
+        provider = request_payload.get("execution_provider")
+        if account_id is None and provider is None:
+            return
+        if not isinstance(account_id, str) or not isinstance(provider, str):
+            raise ExecutionApprovalError("persisted order has an incomplete account binding")
+        if (
+            getattr(adapter, "account_connection_id", None) != account_id
+            or getattr(adapter, "provider", None) != provider
+        ):
+            raise ExecutionApprovalError(
+                "execution adapter does not match the account bound to this order"
+            )
+
     def submit(
         self,
         order_id: str,
@@ -309,6 +339,7 @@ class ExecutionService:
             raise ExecutionApprovalError("order or gate evidence changed after approval")
         if json.dumps(request.to_payload(), sort_keys=True, separators=(",", ":")) != record.request_json:
             raise ExecutionApprovalError("request does not match the persisted proposal")
+        self._assert_adapter_binding(request.to_payload(), adapter)
 
         # begin_submit checks the kill switch again in the same DB transaction
         # that claims the order, closing the check/submit race within this store.
@@ -366,6 +397,7 @@ class ExecutionService:
         }:
             raise ExecutionStateError("order is not in a reconcilable state")
         request_payload = json.loads(record.request_json)
+        self._assert_adapter_binding(request_payload, adapter)
         instrument_id = str(request_payload.get("instrument_id", ""))
         if not instrument_id:
             raise ExecutionStateError("persisted request omitted its instrument identifier")
@@ -409,6 +441,7 @@ class ExecutionService:
         }:
             raise ExecutionApprovalError("order is not eligible for cancellation")
         request_payload = json.loads(record.request_json)
+        self._assert_adapter_binding(request_payload, adapter)
         instrument_id = str(request_payload.get("instrument_id", ""))
         if not instrument_id:
             raise ExecutionStateError("persisted request omitted its instrument identifier")

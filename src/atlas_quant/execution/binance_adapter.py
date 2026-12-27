@@ -79,8 +79,16 @@ def _receipt(payload: dict[str, object], *, client_order_id: str) -> BrokerOrder
 class BinanceSpotBrokerAdapter:
     """Adapter implementation bound to a verified Binance Spot credential."""
 
-    def __init__(self, client: BinanceSpotClient) -> None:
+    provider = "binance_spot"
+
+    def __init__(
+        self,
+        client: BinanceSpotClient,
+        *,
+        account_connection_id: str | None = None,
+    ) -> None:
         self._client = client
+        self.account_connection_id = account_connection_id
 
     def submit_order(
         self,
