@@ -107,6 +107,7 @@ class FakeBroker:
     ) -> None:
         self.fail_submit = fail_submit
         self.account_connection_id = account_connection_id
+        self.account_credential_fingerprint: str | None = None
         self.submissions = 0
         self.receipts: dict[str, BrokerOrderReceipt] = {}
         self.fills: dict[str, tuple[BrokerFill, ...]] = {}
@@ -693,6 +694,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         approved_by="human-owner-001",
         approved_at=NOW - timedelta(seconds=1),
         account_connection_id="connection-test-001",
+        account_credential_fingerprint="a" * 64,
     )
     snapshot = MandateAccountSnapshot(
         quote_currency="USDT",
@@ -703,6 +705,8 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         current_gross_exposure=Decimal("0"),
         daily_loss=Decimal("0"),
         orders_today=0,
+        account_connection_id="connection-test-001",
+        account_credential_fingerprint="a" * 64,
     )
     authorization = authorize_mandated_order(
         mandate, request, decision, snapshot,
@@ -711,6 +715,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     )
     assert authorization.allowed is True
     assert authorization.account_connection_id == "connection-test-001"
+    assert authorization.account_credential_fingerprint == "a" * 64
 
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
@@ -741,6 +746,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     assert approved.account_connection_id == "connection-test-001"
 
     wrong_adapter = FakeBroker(account_connection_id="connection-other-002")
+    wrong_adapter.account_credential_fingerprint = "a" * 64
     with pytest.raises(ExecutionApprovalError, match="adapter does not match"):
         service.submit(
             proposal.order_id, request, decision, wrong_adapter,
@@ -748,7 +754,17 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         )
     assert wrong_adapter.submissions == 0
 
+    rotated_key_adapter = FakeBroker(account_connection_id="connection-test-001")
+    rotated_key_adapter.account_credential_fingerprint = "b" * 64
+    with pytest.raises(ExecutionApprovalError, match="adapter does not match"):
+        service.submit(
+            proposal.order_id, request, decision, rotated_key_adapter,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+    assert rotated_key_adapter.submissions == 0
+
     correct_adapter = FakeBroker(account_connection_id="connection-test-001")
+    correct_adapter.account_credential_fingerprint = "a" * 64
     executed = service.submit(
         proposal.order_id, request, decision, correct_adapter,
         workspace_id=WORKSPACE, now=NOW,

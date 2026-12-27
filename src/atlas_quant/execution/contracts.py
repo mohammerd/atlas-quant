@@ -262,6 +262,7 @@ class ExecutionRecord:
     venue_order_id: str | None = None
     receipt_json: str | None = None
     account_connection_id: str | None = None
+    account_credential_fingerprint: str | None = None
 
 
 def execution_fingerprint(

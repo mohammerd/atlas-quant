@@ -79,6 +79,7 @@ class TradingMandate:
     approved_actor_type: str = "human"
     revoked_at: datetime | None = None
     account_connection_id: str | None = None
+    account_credential_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -89,6 +90,17 @@ class TradingMandate:
             raise ValueError("only a verified human can approve a trading mandate")
         if self.account_connection_id is not None:
             _identifier(self.account_connection_id, "account_connection_id")
+            fingerprint = self.account_credential_fingerprint
+            if (
+                not isinstance(fingerprint, str)
+                or len(fingerprint) != 64
+                or any(char not in "0123456789abcdef" for char in fingerprint)
+            ):
+                raise ValueError(
+                    "account-bound mandates require a lowercase SHA-256 credential fingerprint"
+                )
+        elif self.account_credential_fingerprint is not None:
+            raise ValueError("account credential fingerprint requires an account connection")
         if not isinstance(self.instrument_ids, tuple) or not self.instrument_ids:
             raise ValueError("instrument_ids must be a non-empty tuple")
         for instrument_id in self.instrument_ids:
@@ -187,6 +199,7 @@ class TradingMandate:
         # fingerprint only for newly account-bound mandates.
         if self.account_connection_id is not None:
             payload["account_connection_id"] = self.account_connection_id
+            payload["account_credential_fingerprint"] = self.account_credential_fingerprint
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -208,8 +221,20 @@ class MandateAccountSnapshot:
     current_gross_exposure: Decimal
     daily_loss: Decimal
     orders_today: int
+    account_connection_id: str | None = None
+    account_credential_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
+        if self.account_connection_id is not None:
+            _identifier(self.account_connection_id, "snapshot.account_connection_id")
+        if self.account_credential_fingerprint is not None and (
+            not isinstance(self.account_credential_fingerprint, str)
+            or len(self.account_credential_fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in self.account_credential_fingerprint)
+        ):
+            raise ValueError("snapshot account credential fingerprint must be lowercase SHA-256")
+        if (self.account_connection_id is None) != (self.account_credential_fingerprint is None):
+            raise ValueError("snapshot account connection and credential fingerprint must be supplied together")
         if (
             not isinstance(self.quote_currency, str)
             or not self.quote_currency.isalnum()
@@ -246,6 +271,7 @@ class MandateAuthorization:
     order_notional: Decimal
     estimated_slippage_bps: Decimal | None
     account_connection_id: str | None = None
+    account_credential_fingerprint: str | None = None
 
 
 def authorize_mandated_order(
@@ -308,7 +334,19 @@ def authorize_mandated_order(
             rejections.append("ACCOUNT_CONNECTION_REQUIRED")
         elif account_connection_id != mandate.account_connection_id:
             rejections.append("ACCOUNT_CONNECTION_MISMATCH")
-    elif account_connection_id is not None:
+        if snapshot.account_connection_id is None:
+            rejections.append("ACCOUNT_SNAPSHOT_CONNECTION_REQUIRED")
+        elif snapshot.account_connection_id != mandate.account_connection_id:
+            rejections.append("ACCOUNT_SNAPSHOT_CONNECTION_MISMATCH")
+        if snapshot.account_credential_fingerprint is None:
+            rejections.append("ACCOUNT_SNAPSHOT_CREDENTIAL_REQUIRED")
+        elif snapshot.account_credential_fingerprint != mandate.account_credential_fingerprint:
+            rejections.append("ACCOUNT_SNAPSHOT_CREDENTIAL_MISMATCH")
+    elif (
+        account_connection_id is not None
+        or snapshot.account_connection_id is not None
+        or snapshot.account_credential_fingerprint is not None
+    ):
         rejections.append("MANDATE_NOT_ACCOUNT_BOUND")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
@@ -395,5 +433,6 @@ def authorize_mandated_order(
         rejection_codes=tuple(dict.fromkeys(rejections)),
         order_notional=order_notional,
         estimated_slippage_bps=estimated_slippage,
-        account_connection_id=account_connection_id,
+        account_connection_id=snapshot.account_connection_id,
+        account_credential_fingerprint=snapshot.account_credential_fingerprint,
     )

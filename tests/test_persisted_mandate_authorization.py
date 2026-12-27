@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -153,6 +154,8 @@ def make_snapshot(*, market_data_at=NOW - timedelta(seconds=5)) -> MandateAccoun
         current_gross_exposure=Decimal("200"),
         daily_loss=Decimal("10"),
         orders_today=1,
+        account_connection_id=str(TEST_CONNECTION_ID),
+        account_credential_fingerprint="b" * 64,
     )
 
 
@@ -176,6 +179,7 @@ def persist_mandate(db, owner, workspace, **changes):
         owner.id,
         workspace.id,
         account_connection_id=str(TEST_CONNECTION_ID),
+        account_credential_fingerprint="b" * 64,
         **changes,
     )
     record = create_trading_mandate(
@@ -224,6 +228,75 @@ def test_persisted_mandate_authorizes_order_only_after_audit_verification(db_ses
         )
     # This bridge returns a decision only; it never submits an order.
     assert not hasattr(decision, "venue_order_id")
+
+
+
+def test_persisted_mandate_rejects_disconnected_account(db_session):
+    owner, workspace = create_owner_workspace(db_session)
+    mandate, _ = persist_mandate(db_session, owner, workspace)
+    connection = db_session.get(StoredExchangeConnection, TEST_CONNECTION_ID)
+    assert connection is not None
+    connection.status = "revoked"
+    connection.revoked_at = NOW + timedelta(seconds=1)
+    connection.credential_ciphertext = None
+    db_session.flush()
+    request = make_request()
+
+    with pytest.raises(TradingMandateIntegrityError, match="no longer active"):
+        authorize_persisted_mandate(
+            db_session,
+            user_id=owner.id,
+            workspace_id=workspace.id,
+            mandate_id=mandate.mandate_id,
+            account_connection_id=TEST_CONNECTION_ID,
+            request=request,
+            pretrade=make_pretrade(request),
+            snapshot=make_snapshot(),
+            now=NOW + timedelta(seconds=2),
+        )
+
+
+def test_persisted_mandate_rejects_changed_credentials(db_session):
+    owner, workspace = create_owner_workspace(db_session)
+    mandate, _ = persist_mandate(db_session, owner, workspace)
+    connection = db_session.get(StoredExchangeConnection, TEST_CONNECTION_ID)
+    assert connection is not None
+    connection.credential_fingerprint = "c" * 64
+    db_session.flush()
+    request = make_request()
+
+    with pytest.raises(TradingMandateIntegrityError, match="credentials changed"):
+        authorize_persisted_mandate(
+            db_session,
+            user_id=owner.id,
+            workspace_id=workspace.id,
+            mandate_id=mandate.mandate_id,
+            account_connection_id=TEST_CONNECTION_ID,
+            request=request,
+            pretrade=make_pretrade(request),
+            snapshot=make_snapshot(),
+            now=NOW,
+        )
+
+
+def test_persisted_mandate_rejects_account_snapshot_from_another_connection(db_session):
+    owner, workspace = create_owner_workspace(db_session)
+    mandate, _ = persist_mandate(db_session, owner, workspace)
+    request = make_request()
+    snapshot = replace(make_snapshot(), account_connection_id=str(uuid4()))
+    decision = authorize_persisted_mandate(
+        db_session,
+        user_id=owner.id,
+        workspace_id=workspace.id,
+        mandate_id=mandate.mandate_id,
+        account_connection_id=TEST_CONNECTION_ID,
+        request=request,
+        pretrade=make_pretrade(request),
+        snapshot=snapshot,
+        now=NOW,
+    )
+    assert decision.allowed is False
+    assert "ACCOUNT_SNAPSHOT_CONNECTION_MISMATCH" in decision.rejection_codes
 
 
 def test_revoked_persisted_mandate_blocks_new_authorization(db_session):

@@ -385,6 +385,10 @@ class StoredExecutionOrder(Base):
         CheckConstraint("length(fingerprint) = 64", name="ck_execution_orders_fingerprint"),
         Index("ix_execution_orders_workspace_created", "workspace_id", "created_at"),
         Index("ix_execution_orders_workspace_state", "workspace_id", "state"),
+        CheckConstraint(
+            "account_credential_fingerprint IS NULL OR length(account_credential_fingerprint) = 64",
+            name="ck_execution_orders_account_credential_fingerprint",
+        ),
     )
 
     order_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -405,6 +409,9 @@ class StoredExecutionOrder(Base):
     venue_order_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     receipt_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     account_connection_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    account_credential_fingerprint: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
 
 
 class StoredExecutionEvent(Base):

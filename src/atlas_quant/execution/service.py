@@ -177,6 +177,7 @@ class ExecutionService:
             or mandate.account_connection_id is None
             or mandate.account_connection_id != account_connection_id
             or authorization.account_connection_id != account_connection_id
+            or authorization.account_credential_fingerprint != mandate.account_credential_fingerprint
         ):
             raise ExecutionApprovalError(
                 "standing mandate authorization is not bound to this exact exchange account"
@@ -209,6 +210,7 @@ class ExecutionService:
                 approved_at=timestamp,
                 expires_at=expires_at,
                 account_connection_id=account_connection_id,
+                account_credential_fingerprint=mandate.account_credential_fingerprint,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
@@ -295,9 +297,16 @@ class ExecutionService:
         if record.account_connection_id is None:
             return
         adapter_account_id = getattr(adapter, "account_connection_id", None)
-        if adapter_account_id != record.account_connection_id:
+        adapter_credential_fingerprint = getattr(
+            adapter, "account_credential_fingerprint", None
+        )
+        if (
+            adapter_account_id != record.account_connection_id
+            or record.account_credential_fingerprint is None
+            or adapter_credential_fingerprint != record.account_credential_fingerprint
+        ):
             raise ExecutionApprovalError(
-                "execution adapter does not match the exchange account bound to this order"
+                "execution adapter does not match the exchange account credentials bound to this order"
             )
 
     def submit(

@@ -10,8 +10,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from atlas_quant.api.models import StoredExchangeConnection
 from atlas_quant.api.trading_mandate_store import (
     TradingMandateIntegrityError,
     _domain_mandate,
@@ -71,6 +73,25 @@ def authorize_persisted_mandate(
     ):
         raise TradingMandateIntegrityError(
             "standing mandate is not bound to this exact exchange account"
+        )
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == account_connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise TradingMandateIntegrityError(
+            "the exchange account connection is no longer active"
+        )
+    if connection.credential_fingerprint != mandate.account_credential_fingerprint:
+        raise TradingMandateIntegrityError(
+            "the exchange account credentials changed after mandate approval"
         )
     return authorize_mandated_order(
         mandate,
