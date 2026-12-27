@@ -34,6 +34,7 @@ class Settings(BaseSettings):
         validation_alias="NEON_AUTH_JWKS_URL",
     )
     allowed_user_emails: str = ""
+    open_registration: bool = False
 
     @field_validator("cors_origins")
     @classmethod
@@ -94,9 +95,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "NEON_AUTH_BASE_URL and NEON_AUTH_JWKS_URL are required in production"
                 )
-            if not self.allowed_user_email_set:
+            if not self.allowed_user_email_set and not self.open_registration:
                 raise ValueError(
-                    "ATLAS_ALLOWED_USER_EMAILS must contain at least one approved account"
+                    "Configure ATLAS_ALLOWED_USER_EMAILS or explicitly enable "
+                    "ATLAS_OPEN_REGISTRATION"
                 )
             for origin in self.cors_origins:
                 if not origin.startswith("https://"):
@@ -105,7 +107,7 @@ class Settings(BaseSettings):
 
     @property
     def allowed_user_email_set(self) -> frozenset[str]:
-        """Return the explicitly approved account emails in normalized form."""
+        """Return normalized email addresses for invite-only admission mode."""
         return frozenset(
             item.strip().lower()
             for item in self.allowed_user_emails.split(",")

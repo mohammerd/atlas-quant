@@ -14,13 +14,14 @@ Use the isolated Neon branch `atlas-quant-backend-dev` for Preview and Developme
 
 - `ATLAS_DATABASE_URL`: pooled PostgreSQL connection using the restricted `atlas_api` role. It has read/write access only to the Atlas `public` schema and read-only access to `neon_auth."user"`.
 - `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`: exact branch-specific URLs from the same Neon Auth configuration.
-- `ATLAS_ALLOWED_USER_EMAILS`: verified email addresses explicitly approved for Atlas API access. An empty allowlist fails closed.
+- `ATLAS_ALLOWED_USER_EMAILS`: comma-separated verified email addresses for invite-only access. Keep this in Vercel encrypted environment variables, never in committed source.
+- `ATLAS_OPEN_REGISTRATION`: set to `true` to admit any verified, non-banned Neon Auth account. Each first-time account receives its own Atlas workspace. Leave `false` for invite-only access. This is an explicit opt-in, not a wildcard email address.
 - `ATLAS_CORS_ORIGINS`: JSON array of exact web origins, for example `["https://atlas-quant-web.vercel.app","http://localhost:3000"]`. Wildcards are rejected.
 - `ATLAS_ENV=development`: keep Preview and Development on development-safe settings.
 
 The web project separately stores `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET). The cookie secret belongs to the Next.js web application and must not be copied into this backend project. The web project also stores `NEXT_PUBLIC_ATLAS_API_URL`; this is a public API origin, not a credential.
 
-The account allowlist must be deliberately populated before a user can be provisioned through `GET /api/v1/me`. Do not approve an email until its owner and verification status are confirmed.
+For invite-only deployments, populate the email allowlist with the exact approved addresses. For open registration, set `ATLAS_OPEN_REGISTRATION=true`; the allowlist is not used to block registration in that mode. Both modes still require a valid Neon Auth JWT, a verified email in the branch-local Neon Auth database, and a non-banned account. `GET /api/v1/me` provisions a separate Atlas user and owner workspace for each verified identity. API access to other workspaces remains denied without an active membership and an allowed workspace role.
 
 ## Production remains separate
 
@@ -49,12 +50,12 @@ short-lived EdDSA bearer JWTs against the branch-specific
 in a request body or custom header.
 
 After token verification, the API reads the matching account from
-`neon_auth."user"` on the same Neon branch. It requires a verified email,
-rejects banned accounts, and checks the normalized email against
-`ATLAS_ALLOWED_USER_EMAILS`. The single-owner V1 deployment must configure this
-allowlist with the owner's verified email. An empty allowlist fails closed.
-Email/name profile fields are taken from the trusted Neon Auth database record,
-not browser-supplied values.
+`neon_auth."user"` on the same Neon branch. It always requires a verified email
+and rejects banned accounts. In invite-only mode (`ATLAS_OPEN_REGISTRATION=false`),
+the normalized email must match `ATLAS_ALLOWED_USER_EMAILS`. In open-registration
+mode (`ATLAS_OPEN_REGISTRATION=true`), any verified, non-banned Neon Auth account
+may be provisioned. Email/name profile fields are taken from the trusted Neon Auth
+database record, not browser-supplied values.
 
 The first authenticated request provisions the internal Atlas user and
 `user_identities` mapping. `GET /api/v1/me` returns the profile and active
@@ -67,7 +68,10 @@ Atlas workspace ownership.
 Local development can use a test identity adapter in tests. Do not add a
 development header-based identity shortcut to a deployed API. Production
 settings require the Neon Auth base URL, JWKS URL, PostgreSQL connection, and
-an explicit account allowlist.
+an explicit admission choice: an email allowlist or `ATLAS_OPEN_REGISTRATION=true`.
+Open registration should not be enabled for public production until signup abuse
+controls, API rate limits, workspace/job quotas, monitoring and an account recovery
+process have been reviewed.
 
 ## Identity and tenant model
 
@@ -87,7 +91,7 @@ Every operation re-checks current workspace membership. Job submission and cance
 
 ## Current-user endpoint
 
-- `GET /api/v1/me`: provision or resolve the verified, allowlisted Atlas identity and return the account plus active workspaces. The first request creates the default owner workspace if needed.
+- `GET /api/v1/me`: provision or resolve the verified Atlas identity admitted by the configured invite-only/open-registration policy and return the account plus active workspaces. The first request creates that user's own default owner workspace if needed.
 
 ## Agent job endpoints
 

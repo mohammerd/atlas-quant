@@ -197,7 +197,11 @@ def provision_verified_identity(
 
 
 def require_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
-    """Require a valid Neon Auth JWT and an explicitly approved, verified account.
+    """Require a valid Neon Auth JWT and a verified account admitted by policy.
+
+    Invite-only mode requires an exact email match in ATLAS_ALLOWED_USER_EMAILS.
+    Open-registration mode admits any verified, non-banned Neon Auth account; the
+    current-user endpoint then creates that user's own isolated Atlas workspace.
 
     Existing in-process principals remain available for trusted service integrations
     and tests. No request header or body field can install this internal principal.
@@ -245,7 +249,7 @@ def require_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
 
     settings = request.app.state.settings
     allowed_emails = settings.allowed_user_email_set
-    if not allowed_emails:
+    if not allowed_emails and not settings.open_registration:
         raise HTTPException(
             status_code=503,
             detail={"status": "not_ready", "dependency": "account_allowlist"},
@@ -273,7 +277,7 @@ def require_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
                 raise HTTPException(status_code=403, detail="Email verification is required")
             if auth_user.get("banned") is True:
                 raise HTTPException(status_code=403, detail="Account access is disabled")
-            if email not in allowed_emails:
+            if email not in allowed_emails and not settings.open_registration:
                 raise HTTPException(status_code=403, detail="This account is not approved for Atlas")
 
             principal = provision_verified_identity(
