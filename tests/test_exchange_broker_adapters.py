@@ -62,8 +62,10 @@ class FakeBinanceClient:
             "updateTime": 1_800_000_000_000,
         }
 
-    def fetch_my_trades(self, symbol, *, limit=100, order_id=None):
-        self.calls.append(("trades", {"symbol": symbol, "limit": limit, "order_id": order_id}))
+    def fetch_my_trades(self, symbol, *, limit=100, order_id=None, from_id=None):
+        self.calls.append(("trades", {
+            "symbol": symbol, "limit": limit, "order_id": order_id, "from_id": from_id
+        }))
         return [
             {
                 "id": 456,
@@ -253,8 +255,45 @@ def test_binance_adapter_reads_order_scoped_fills_and_preserves_commission_asset
     assert fills[1].provider_fill_id == "457"
     assert client.calls[-1] == (
         "trades",
-        {"symbol": "BTCUSDT", "limit": 1000, "order_id": 123},
+        {"symbol": "BTCUSDT", "limit": 1000, "order_id": 123, "from_id": None},
     )
+
+
+
+def test_binance_adapter_paginates_more_than_1000_trades_for_one_order():
+    class PagedBinanceClient(FakeBinanceClient):
+        def fetch_my_trades(self, symbol, *, limit=100, order_id=None, from_id=None):
+            self.calls.append(("trades", {
+                "symbol": symbol, "limit": limit, "order_id": order_id, "from_id": from_id
+            }))
+            start = from_id if from_id is not None else 1000
+            count = 1 if from_id is not None else 1000
+            return [{
+                "id": trade_id,
+                "orderId": order_id,
+                "price": "60000",
+                "qty": "0.000001",
+                "commission": "0",
+                "time": 1_800_000_000_200,
+                "isBuyer": True,
+            } for trade_id in range(start, start + count)]
+
+    client = PagedBinanceClient()
+    adapter = BinanceSpotBrokerAdapter(client)  # type: ignore[arg-type]
+    fills = adapter.fetch_fills(
+        client_order_id="aq-0123456789abcdef0123456789",
+        venue_order_id="123",
+        symbol="BTC/USDT",
+    )
+    assert len(fills) == 1001
+    assert fills[0].provider_fill_id == "1000"
+    assert fills[-1].provider_fill_id == "2000"
+    assert [call[1]["from_id"] for call in client.calls if call[0] == "trades"] == [None, 2000]
+
+
+def test_broker_fee_accepts_negative_exchange_rebate():
+    rebate = BrokerFee(currency="USDT", amount=Decimal("-0.01"))
+    assert rebate.to_payload() == {"currency": "USDT", "amount": "-0.01"}
 
 
 def test_bitget_adapter_consumes_all_cursor_pages_and_preserves_each_fee_coin():

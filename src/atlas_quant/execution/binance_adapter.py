@@ -130,42 +130,66 @@ class BinanceSpotBrokerAdapter:
             raise ValueError("Binance venue_order_id must be numeric") from None
         if numeric_order_id <= 0:
             raise ValueError("Binance venue_order_id must be positive")
-        rows = self._client.fetch_my_trades(
-            _symbol(symbol), limit=1000, order_id=numeric_order_id
-        )
         result: list[BrokerFill] = []
+        seen_fill_ids: set[str] = set()
         instrument_id = symbol.replace("-", "/").upper()
-        for row in rows:
-            if str(row.get("orderId")) != str(numeric_order_id):
-                raise ValueError("Binance returned a fill for a different order")
-            raw_id = row.get("id")
-            if raw_id is None:
-                raise ValueError("Binance fill omitted its trade ID")
-            try:
-                quantity = Decimal(str(row["qty"]))
-                price = Decimal(str(row["price"]))
-                fee_amount = Decimal(str(row.get("commission", "0")))
-                timestamp_ms = int(row["time"])
-            except (KeyError, InvalidOperation, TypeError, ValueError):
-                raise ValueError("Binance returned an invalid fill record") from None
-            if not isinstance(row.get("isBuyer"), bool):
-                raise ValueError("Binance fill omitted its buyer/seller side")
-            fees: tuple[BrokerFee, ...] = ()
-            if fee_amount != 0:
-                fee_asset = row.get("commissionAsset")
-                if not isinstance(fee_asset, str) or not fee_asset:
-                    raise ValueError("Binance fee amount omitted its fee asset")
-                fees = (BrokerFee(currency=fee_asset.upper(), amount=fee_amount),)
-            result.append(BrokerFill(
-                provider="binance_spot",
-                provider_fill_id=str(raw_id),
-                venue_order_id=str(numeric_order_id),
-                client_order_id=client_order_id,
-                instrument_id=instrument_id,
-                side=Side.BUY if row["isBuyer"] else Side.SELL,
-                quantity=quantity,
-                price=price,
-                fees=fees,
-                executed_at=datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC),
-            ))
-        return tuple(result)
+        from_id: int | None = None
+        for page_number in range(20):
+            rows = self._client.fetch_my_trades(
+                _symbol(symbol),
+                limit=1000,
+                order_id=numeric_order_id,
+                from_id=from_id,
+            )
+            if not rows:
+                return tuple(result)
+            for row in rows:
+                if str(row.get("orderId")) != str(numeric_order_id):
+                    raise ValueError("Binance returned a fill for a different order")
+                raw_id = row.get("id")
+                if raw_id is None:
+                    raise ValueError("Binance fill omitted its trade ID")
+                try:
+                    trade_id = int(raw_id)
+                    quantity = Decimal(str(row["qty"]))
+                    price = Decimal(str(row["price"]))
+                    fee_amount = Decimal(str(row.get("commission", "0")))
+                    timestamp_ms = int(row["time"])
+                except (KeyError, InvalidOperation, TypeError, ValueError):
+                    raise ValueError("Binance returned an invalid fill record") from None
+                fill_id = str(trade_id)
+                if fill_id in seen_fill_ids:
+                    raise ValueError("Binance repeated a trade ID while paginating fills")
+                if from_id is not None and trade_id < from_id:
+                    raise ValueError("Binance returned a trade older than the requested page cursor")
+                if not isinstance(row.get("isBuyer"), bool):
+                    raise ValueError("Binance fill omitted its buyer/seller side")
+                fees: tuple[BrokerFee, ...] = ()
+                if fee_amount != 0:
+                    fee_asset = row.get("commissionAsset")
+                    if not isinstance(fee_asset, str) or not fee_asset:
+                        raise ValueError("Binance fee amount omitted its fee asset")
+                    fees = (BrokerFee(currency=fee_asset.upper(), amount=fee_amount),)
+                result.append(BrokerFill(
+                    provider="binance_spot",
+                    provider_fill_id=fill_id,
+                    venue_order_id=str(numeric_order_id),
+                    client_order_id=client_order_id,
+                    instrument_id=instrument_id,
+                    side=Side.BUY if row["isBuyer"] else Side.SELL,
+                    quantity=quantity,
+                    price=price,
+                    fees=fees,
+                    executed_at=datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC),
+                ))
+                seen_fill_ids.add(fill_id)
+            if len(rows) < 1000:
+                return tuple(result)
+            max_trade_id = max(int(row["id"]) for row in rows)
+            next_from_id = max_trade_id + 1
+            if from_id is not None and next_from_id <= from_id:
+                raise ValueError("Binance fill pagination did not advance")
+            from_id = next_from_id
+            if page_number == 19:
+                raise ValueError("Binance fill history exceeded the 20-page reconciliation limit")
+        raise ValueError("Binance fill history could not be fully paginated")

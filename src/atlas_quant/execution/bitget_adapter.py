@@ -154,10 +154,10 @@ class BitgetUTASpotBrokerAdapter:
                 if str(row.get("orderId")) != venue_order_id:
                     raise ValueError("Bitget returned a fill for a different order")
                 returned_client_id = row.get("clientOid")
-                if returned_client_id is not None and str(returned_client_id) != client_order_id:
+                if not isinstance(returned_client_id, str) or returned_client_id != client_order_id:
                     raise ValueError("Bitget fill client order ID does not match the Atlas order")
-                if str(row.get("category", "SPOT")).upper() != "SPOT":
-                    raise ValueError("Bitget returned a non-Spot fill")
+                if str(row.get("category", "")).upper() != "SPOT":
+                    raise ValueError("Bitget returned a non-Spot or unclassified fill")
                 try:
                     quantity = Decimal(str(row["execQty"]))
                     price = Decimal(str(row["execPrice"]))
