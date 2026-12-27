@@ -1,11 +1,20 @@
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from atlas_quant.api.models import Base, User, Workspace
-from atlas_quant.execution.contracts import BrokerOrderReceipt, BrokerOrderStatus, ExecutionState
+from atlas_quant.compliance.policy import Side
+from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
+    BrokerOrderReceipt,
+    BrokerOrderStatus,
+    ExecutionState,
+)
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 
 
@@ -37,7 +46,7 @@ def create_proposal(repository, workspace_id):
         intent_id="intent-001",
         client_order_id="aq-0123456789abcdef0123456789",
         fingerprint="a" * 64,
-        request_json='{"instrument_id":"BTC/USDT","quantity":"0.01"}',
+        request_json='{"instrument_id":"BTC/USDT","quantity":"0.01","side":"buy"}',
         pretrade_json='{"allowed":true}',
         allowed=True,
         now=NOW,
@@ -122,5 +131,82 @@ def test_postgres_repository_rejects_duplicate_intent_with_changed_fingerprint(t
             pass
         else:
             raise AssertionError("expected immutable intent fingerprint enforcement")
+    finally:
+        engine.dispose()
+
+
+
+def test_postgres_repository_persists_and_deduplicates_provider_fills(tmp_path):
+    from atlas_quant.execution.repository import ExecutionIntegrityError
+
+    engine, factory, repository, workspace_id = make_repository(tmp_path)
+    try:
+        order = create_proposal(repository, workspace_id)
+        repository.approve(
+            order_id=order.order_id,
+            workspace_id=workspace_id,
+            fingerprint=order.fingerprint,
+            actor_id="human-owner",
+            actor_type="human",
+            approved_at=NOW,
+            expires_at=NOW.replace(minute=5),
+        )
+        repository.begin_submit(order.order_id, workspace_id=workspace_id, now=NOW)
+        receipt = BrokerOrderReceipt(
+            client_order_id=order.client_order_id,
+            venue_order_id="venue-123",
+            status=BrokerOrderStatus.PARTIALLY_FILLED,
+            updated_at=NOW + timedelta(seconds=1),
+            executed_quantity=Decimal("0.004"),
+            average_price=Decimal("60000"),
+        )
+        repository.record_receipt(order.order_id, receipt, workspace_id=workspace_id)
+        fills = (
+            BrokerFill(
+                provider="binance_spot",
+                provider_fill_id="trade-1",
+                venue_order_id="venue-123",
+                client_order_id=order.client_order_id,
+                instrument_id="BTC/USDT",
+                side=Side.BUY,
+                quantity=Decimal("0.002"),
+                price=Decimal("59990"),
+                fees=(BrokerFee(currency="BNB", amount=Decimal("0.00001")),),
+                executed_at=NOW + timedelta(seconds=1),
+            ),
+            BrokerFill(
+                provider="binance_spot",
+                provider_fill_id="trade-2",
+                venue_order_id="venue-123",
+                client_order_id=order.client_order_id,
+                instrument_id="BTC/USDT",
+                side=Side.BUY,
+                quantity=Decimal("0.002"),
+                price=Decimal("60010"),
+                fees=(BrokerFee(currency="USDT", amount=Decimal("0.01")),),
+                executed_at=NOW + timedelta(seconds=2),
+            ),
+        )
+        assert repository.record_fills(order.order_id, fills, workspace_id=workspace_id) == 2
+        assert repository.record_fills(order.order_id, fills, workspace_id=workspace_id) == 0
+        stored = repository.list_fills(order.order_id, workspace_id=workspace_id)
+        assert len(stored) == 2
+        assert sum((fill.quantity for fill in stored), Decimal("0")) == Decimal("0.004")
+        assert stored[0].fees[0].currency == "BNB"
+        assert stored[1].fees[0].currency == "USDT"
+        assert repository.verify_audit_chain(order.order_id, workspace_id=workspace_id)
+
+        changed = (
+            replace(
+                fills[0],
+                fees=(BrokerFee(currency="BNB", amount=Decimal("0.00002")),),
+            ),
+        )
+        try:
+            repository.record_fills(order.order_id, changed, workspace_id=workspace_id)
+        except ExecutionIntegrityError:
+            pass
+        else:
+            raise AssertionError("expected provider fill identity conflict")
     finally:
         engine.dispose()

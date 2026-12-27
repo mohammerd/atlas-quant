@@ -1,9 +1,13 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from atlas_quant.execution.binance_adapter import BinanceSpotBrokerAdapter
 from atlas_quant.execution.bitget_adapter import BitgetUTASpotBrokerAdapter
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderStatus,
     ExecutionRequest,
     OrderType,
@@ -57,6 +61,31 @@ class FakeBinanceClient:
             "executedQty": "0",
             "updateTime": 1_800_000_000_000,
         }
+
+    def fetch_my_trades(self, symbol, *, limit=100, order_id=None):
+        self.calls.append(("trades", {"symbol": symbol, "limit": limit, "order_id": order_id}))
+        return [
+            {
+                "id": 456,
+                "orderId": 123,
+                "price": "60000",
+                "qty": "0.004",
+                "commission": "0.00001",
+                "commissionAsset": "BNB",
+                "time": 1_800_000_000_200,
+                "isBuyer": True,
+            },
+            {
+                "id": 457,
+                "orderId": 123,
+                "price": "60010",
+                "qty": "0.006",
+                "commission": "0.00002",
+                "commissionAsset": "BNB",
+                "time": 1_800_000_000_300,
+                "isBuyer": True,
+            },
+        ]
 
     def fetch_order_by_client_id(self, **kwargs):
         self.calls.append(("query", kwargs))
@@ -113,6 +142,37 @@ class FakeBitgetClient:
             "code": "00000",
             "data": {"orderId": "123456789", "clientOid": kwargs["client_order_id"]},
         }
+
+    def fetch_fills(self, **kwargs):
+        self.calls.append(("fills", kwargs))
+        page = sum(1 for call in self.calls if call[0] == "fills")
+        if page == 1:
+            rows = [{
+                "category": "SPOT",
+                "orderId": "123456789",
+                "clientOid": "aq-0123456789abcdef0123456789",
+                "execId": "bg-fill-1",
+                "execPrice": "60000",
+                "execQty": "0.004",
+                "side": "buy",
+                "feeDetail": [{"feeCoin": "USDT", "fee": "0.04"}],
+                "createdTime": "1800000000200",
+            }]
+            cursor = "page-two"
+        else:
+            rows = [{
+                "category": "SPOT",
+                "orderId": "123456789",
+                "clientOid": "aq-0123456789abcdef0123456789",
+                "execId": "bg-fill-2",
+                "execPrice": "60010",
+                "execQty": "0.006",
+                "side": "buy",
+                "feeDetail": [{"feeCoin": "BNB", "fee": "0.00002"}],
+                "createdTime": "1800000000300",
+            }]
+            cursor = ""
+        return {"code": "00000", "data": {"list": rows, "cursor": cursor}}
 
 
 def test_binance_adapter_maps_market_order_and_fill_reconciliation():
@@ -171,3 +231,64 @@ def test_broker_adapters_keep_order_writes_inside_spot_contract():
     assert not hasattr(BitgetUTAClient, "withdraw")
     assert not hasattr(BinanceSpotClient, "transfer")
     assert not hasattr(BitgetUTAClient, "transfer")
+
+
+
+def test_binance_adapter_reads_order_scoped_fills_and_preserves_commission_asset():
+    client = FakeBinanceClient()
+    adapter = BinanceSpotBrokerAdapter(client)  # type: ignore[arg-type]
+    client_id = "aq-0123456789abcdef0123456789"
+
+    fills = adapter.fetch_fills(
+        client_order_id=client_id,
+        venue_order_id="123",
+        symbol="BTC/USDT",
+    )
+    assert len(fills) == 2
+    assert fills[0].provider == "binance_spot"
+    assert fills[0].provider_fill_id == "456"
+    assert fills[0].quantity == Decimal("0.004")
+    assert fills[0].price == Decimal("60000")
+    assert fills[0].fees == (BrokerFee(currency="BNB", amount=Decimal("0.00001")),)
+    assert fills[1].provider_fill_id == "457"
+    assert client.calls[-1] == (
+        "trades",
+        {"symbol": "BTCUSDT", "limit": 1000, "order_id": 123},
+    )
+
+
+def test_bitget_adapter_consumes_all_cursor_pages_and_preserves_each_fee_coin():
+    client = FakeBitgetClient()
+    adapter = BitgetUTASpotBrokerAdapter(client)  # type: ignore[arg-type]
+    client_id = "aq-0123456789abcdef0123456789"
+
+    fills = adapter.fetch_fills(
+        client_order_id=client_id,
+        venue_order_id="123456789",
+        symbol="BTC/USDT",
+    )
+    assert len(fills) == 2
+    assert [fill.provider_fill_id for fill in fills] == ["bg-fill-1", "bg-fill-2"]
+    assert fills[0].fees == (BrokerFee(currency="USDT", amount=Decimal("0.04")),)
+    assert fills[1].fees == (BrokerFee(currency="BNB", amount=Decimal("0.00002")),)
+    assert [call[1]["cursor"] for call in client.calls if call[0] == "fills"] == [None, "page-two"]
+
+
+def test_broker_fill_rejects_invalid_quantity_and_currency():
+    from atlas_quant.compliance.policy import Side
+
+    with pytest.raises(ValueError, match="fill quantity"):
+        BrokerFill(
+            provider="binance_spot",
+            provider_fill_id="fill-1",
+            venue_order_id="venue-1",
+            client_order_id="client-1",
+            instrument_id="BTC/USDT",
+            side=Side.BUY,
+            quantity=Decimal("0"),
+            price=Decimal("100"),
+            fees=(),
+            executed_at=NOW,
+        )
+    with pytest.raises(ValueError, match="fee currency"):
+        BrokerFee(currency="usdt", amount=Decimal("0.01"))

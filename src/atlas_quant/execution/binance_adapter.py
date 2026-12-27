@@ -10,7 +10,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderReceipt,
     BrokerOrderStatus,
     ExecutionRequest,
@@ -112,3 +115,57 @@ class BinanceSpotBrokerAdapter:
             symbol=_symbol(symbol), client_order_id=client_order_id
         )
         return _receipt(reconciled or payload, client_order_id=client_order_id)
+
+    def fetch_fills(
+        self,
+        *,
+        client_order_id: str,
+        venue_order_id: str,
+        symbol: str,
+    ) -> tuple[BrokerFill, ...]:
+        """Read exact Binance Spot executions and preserve each fee denomination."""
+        try:
+            numeric_order_id = int(venue_order_id)
+        except (TypeError, ValueError):
+            raise ValueError("Binance venue_order_id must be numeric") from None
+        if numeric_order_id <= 0:
+            raise ValueError("Binance venue_order_id must be positive")
+        rows = self._client.fetch_my_trades(
+            _symbol(symbol), limit=1000, order_id=numeric_order_id
+        )
+        result: list[BrokerFill] = []
+        instrument_id = symbol.replace("-", "/").upper()
+        for row in rows:
+            if str(row.get("orderId")) != str(numeric_order_id):
+                raise ValueError("Binance returned a fill for a different order")
+            raw_id = row.get("id")
+            if raw_id is None:
+                raise ValueError("Binance fill omitted its trade ID")
+            try:
+                quantity = Decimal(str(row["qty"]))
+                price = Decimal(str(row["price"]))
+                fee_amount = Decimal(str(row.get("commission", "0")))
+                timestamp_ms = int(row["time"])
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                raise ValueError("Binance returned an invalid fill record") from None
+            if not isinstance(row.get("isBuyer"), bool):
+                raise ValueError("Binance fill omitted its buyer/seller side")
+            fees: tuple[BrokerFee, ...] = ()
+            if fee_amount != 0:
+                fee_asset = row.get("commissionAsset")
+                if not isinstance(fee_asset, str) or not fee_asset:
+                    raise ValueError("Binance fee amount omitted its fee asset")
+                fees = (BrokerFee(currency=fee_asset.upper(), amount=fee_amount),)
+            result.append(BrokerFill(
+                provider="binance_spot",
+                provider_fill_id=str(raw_id),
+                venue_order_id=str(numeric_order_id),
+                client_order_id=client_order_id,
+                instrument_id=instrument_id,
+                side=Side.BUY if row["isBuyer"] else Side.SELL,
+                quantity=quantity,
+                price=price,
+                fees=fees,
+                executed_at=datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC),
+            ))
+        return tuple(result)

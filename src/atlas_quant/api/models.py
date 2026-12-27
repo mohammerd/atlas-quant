@@ -435,6 +435,52 @@ class StoredExecutionEvent(Base):
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class StoredExecutionFill(Base):
+    """One idempotently persisted provider fill and its fee details."""
+
+    __tablename__ = "execution_fills"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["order_id", "workspace_id"],
+            ["execution_orders.order_id", "execution_orders.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_execution_fills_order_workspace",
+        ),
+        UniqueConstraint(
+            "order_id", "provider", "provider_fill_id",
+            name="uq_execution_fills_provider_fill",
+        ),
+        CheckConstraint(
+            "provider IN ('binance_spot', 'bitget_uta')",
+            name="ck_execution_fills_provider",
+        ),
+        CheckConstraint(
+            "length(content_hash) = 64",
+            name="ck_execution_fills_content_hash",
+        ),
+        Index("ix_execution_fills_workspace_order_time", "workspace_id", "order_id", "executed_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    provider: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider_fill_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    venue_order_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    instrument_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    quantity: Mapped[str] = mapped_column(String(80), nullable=False)
+    price: Mapped[str] = mapped_column(String(80), nullable=False)
+    fees: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False)
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class StoredExecutionHalt(Base):
     """Current workspace emergency-stop state."""
 

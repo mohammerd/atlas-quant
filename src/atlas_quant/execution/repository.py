@@ -16,7 +16,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
+from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderReceipt,
     ExecutionRecord,
     ExecutionState,
@@ -54,6 +57,10 @@ class ExecutionRepository(Protocol):
 
     def create(self, **kwargs: object) -> ExecutionRecord: ...
     def get(self, order_id: str, *, workspace_id: str) -> ExecutionRecord: ...
+    def record_fills(
+        self, order_id: str, fills: tuple[BrokerFill, ...], *, workspace_id: str
+    ) -> int: ...
+    def list_fills(self, order_id: str, *, workspace_id: str) -> list[BrokerFill]: ...
     def approve(self, **kwargs: object) -> ExecutionRecord: ...
     def begin_submit(
         self, order_id: str, *, workspace_id: str, now: datetime
@@ -101,6 +108,34 @@ class SQLiteExecutionRepository:
                 receipt_json TEXT,
                 UNIQUE(workspace_id, intent_id)
             )
+            """
+        )
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS execution_fills (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id TEXT NOT NULL REFERENCES execution_orders(order_id),
+                workspace_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                provider_fill_id TEXT NOT NULL,
+                venue_order_id TEXT NOT NULL,
+                client_order_id TEXT NOT NULL,
+                instrument_id TEXT NOT NULL,
+                side TEXT NOT NULL,
+                quantity TEXT NOT NULL,
+                price TEXT NOT NULL,
+                fees_json TEXT NOT NULL,
+                executed_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                UNIQUE(order_id, provider, provider_fill_id)
+            )
+            """
+        )
+        self._connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS ix_execution_fills_workspace_order_time
+            ON execution_fills(workspace_id, order_id, executed_at)
             """
         )
         self._connection.execute(
@@ -521,6 +556,116 @@ class SQLiteExecutionRepository:
                 connection, order_id, workspace_id, "submission_unknown", now,
                 {"reason_code": reason_code},
             )
+
+    def record_fills(
+        self,
+        order_id: str,
+        fills: tuple[BrokerFill, ...],
+        *,
+        workspace_id: str,
+    ) -> int:
+        """Persist provider fills idempotently in the local ledger."""
+        if not isinstance(fills, tuple) or any(not isinstance(fill, BrokerFill) for fill in fills):
+            raise TypeError("fills must be a tuple of BrokerFill values")
+        inserted = 0
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM execution_orders WHERE order_id = ? AND workspace_id = ?",
+                (order_id, workspace_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"execution order not found in workspace: {order_id}")
+            if row["venue_order_id"] is None:
+                raise ExecutionStateError("order has no confirmed venue order ID for fill reconciliation")
+            request = json.loads(row["request_json"])
+            requested_quantity = Decimal(request["quantity"])
+            existing_rows = connection.execute(
+                "SELECT quantity FROM execution_fills WHERE order_id = ? AND workspace_id = ?",
+                (order_id, workspace_id),
+            ).fetchall()
+            total_quantity = sum((Decimal(item["quantity"]) for item in existing_rows), Decimal("0"))
+            for fill in fills:
+                if (
+                    fill.client_order_id != row["client_order_id"]
+                    or fill.venue_order_id != row["venue_order_id"]
+                    or fill.instrument_id != request["instrument_id"]
+                    or fill.side.value != request["side"]
+                ):
+                    raise ExecutionIntegrityError("provider fill does not match the persisted order")
+                payload = fill.to_payload()
+                digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+                previous = connection.execute(
+                    "SELECT content_hash FROM execution_fills WHERE order_id = ? AND workspace_id = ? "
+                    "AND provider = ? AND provider_fill_id = ?",
+                    (order_id, workspace_id, fill.provider, fill.provider_fill_id),
+                ).fetchone()
+                if previous is not None:
+                    if previous["content_hash"] != digest:
+                        raise ExecutionIntegrityError("provider fill ID was reused with different contents")
+                    continue
+                if total_quantity + fill.quantity > requested_quantity:
+                    raise ExecutionIntegrityError("provider fills exceed the requested order quantity")
+                connection.execute(
+                    """
+                    INSERT INTO execution_fills
+                    (order_id, workspace_id, provider, provider_fill_id, venue_order_id,
+                     client_order_id, instrument_id, side, quantity, price, fees_json,
+                     executed_at, payload_json, content_hash)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        order_id, workspace_id, fill.provider, fill.provider_fill_id,
+                        fill.venue_order_id, fill.client_order_id, fill.instrument_id,
+                        fill.side.value, str(fill.quantity), str(fill.price),
+                        _canonical([fee.to_payload() for fee in fill.fees]),
+                        _iso(fill.executed_at), _canonical(payload), digest,
+                    ),
+                )
+                self._append_event(
+                    connection, order_id, workspace_id, "provider_fill_recorded",
+                    fill.executed_at,
+                    {
+                        "provider": fill.provider,
+                        "provider_fill_id": fill.provider_fill_id,
+                        "content_hash": digest,
+                    },
+                )
+                total_quantity += fill.quantity
+                inserted += 1
+        return inserted
+
+    def list_fills(self, order_id: str, *, workspace_id: str) -> list[BrokerFill]:
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT payload_json FROM execution_fills
+                WHERE order_id = ? AND workspace_id = ?
+                ORDER BY executed_at ASC, provider_fill_id ASC
+                """,
+                (order_id, workspace_id),
+            ).fetchall()
+        result = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            result.append(BrokerFill(
+                provider=str(payload["provider"]),
+                provider_fill_id=str(payload["provider_fill_id"]),
+                venue_order_id=str(payload["venue_order_id"]),
+                client_order_id=str(payload["client_order_id"]),
+                instrument_id=str(payload["instrument_id"]),
+                side=Side(str(payload["side"])),
+                quantity=Decimal(str(payload["quantity"])),
+                price=Decimal(str(payload["price"])),
+                fees=tuple(
+                    BrokerFee(
+                        currency=str(fee["currency"]),
+                        amount=Decimal(str(fee["amount"])),
+                    )
+                    for fee in payload.get("fees", [])
+                ),
+                executed_at=datetime.fromisoformat(str(payload["executed_at"])),
+            ))
+        return result
 
     def record_receipt(
         self,

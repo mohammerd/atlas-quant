@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from atlas_quant.execution.adapters import BrokerAdapter
 from atlas_quant.execution.contracts import (
+    BrokerFill,
     BrokerOrderReceipt,
     ExecutionRecord,
     ExecutionRequest,
@@ -27,6 +29,10 @@ class ExecutionApprovalError(RuntimeError):
 
 class ExecutionSubmissionUnknown(RuntimeError):
     """Submission outcome is uncertain; reconcile before taking another action."""
+
+
+class ExecutionFillReconciliationIncomplete(ExecutionSubmissionUnknown):
+    """Order status is known, but provider fills have not been fully reconciled."""
 
 
 class ExecutionService:
@@ -231,6 +237,46 @@ class ExecutionService:
             now=self._now(now),
         )
 
+    def _reconcile_provider_fills(
+        self,
+        order_id: str,
+        record: ExecutionRecord,
+        receipt: BrokerOrderReceipt,
+        adapter: BrokerAdapter,
+        *,
+        workspace_id: str,
+        instrument_id: str,
+    ) -> ExecutionRecord:
+        """Persist provider fills and require them to sum to cumulative executed quantity."""
+        if receipt.venue_order_id is None:
+            if receipt.executed_quantity == 0:
+                return record
+            raise ExecutionFillReconciliationIncomplete(
+                "provider receipt contains executions but omitted its venue order ID"
+            )
+        try:
+            fills = adapter.fetch_fills(
+                client_order_id=record.client_order_id,
+                venue_order_id=receipt.venue_order_id,
+                symbol=instrument_id,
+            )
+            if not isinstance(fills, tuple) or any(not isinstance(fill, BrokerFill) for fill in fills):
+                raise TypeError("broker adapter must return a tuple of BrokerFill values")
+            self.repository.record_fills(order_id, fills, workspace_id=workspace_id)
+            persisted_fills = self.repository.list_fills(order_id, workspace_id=workspace_id)
+        except Exception as exc:
+            raise ExecutionFillReconciliationIncomplete(
+                "provider fill history could not be completely reconciled"
+            ) from exc
+        reconciled_quantity = sum(
+            (fill.quantity for fill in persisted_fills), Decimal("0")
+        )
+        if reconciled_quantity != receipt.executed_quantity:
+            raise ExecutionFillReconciliationIncomplete(
+                "persisted fill quantity does not equal the provider order's cumulative executed quantity"
+            )
+        return record
+
     def submit(
         self,
         order_id: str,
@@ -275,9 +321,19 @@ class ExecutionService:
                 client_order_id=submitting.client_order_id,
             )
             self._validate_receipt(request, submitting.client_order_id, receipt)
-            return self.repository.record_receipt(
+            updated = self.repository.record_receipt(
                 order_id, receipt, workspace_id=workspace_id
             )
+            return self._reconcile_provider_fills(
+                order_id,
+                updated,
+                receipt,
+                adapter,
+                workspace_id=workspace_id,
+                instrument_id=request.intent.proposal.instrument_id,
+            )
+        except ExecutionFillReconciliationIncomplete:
+            raise
         except Exception as exc:
             # A timeout may happen after the venue accepted the order. Never blindly retry.
             current = self.repository.get(order_id, workspace_id=workspace_id)
@@ -321,8 +377,16 @@ class ExecutionService:
             raise TypeError("broker adapter must return a BrokerOrderReceipt")
         if receipt.client_order_id != record.client_order_id:
             raise ValueError("reconciliation receipt client_order_id mismatch")
-        return self.repository.record_receipt(
+        updated = self.repository.record_receipt(
             order_id, receipt, workspace_id=workspace_id
+        )
+        return self._reconcile_provider_fills(
+            order_id,
+            updated,
+            receipt,
+            adapter,
+            workspace_id=workspace_id,
+            instrument_id=instrument_id,
         )
 
     def cancel(

@@ -11,6 +11,8 @@ from atlas_quant.compliance.policy import (
     TransactionKind,
 )
 from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
     BrokerOrderReceipt,
     BrokerOrderStatus,
     ExecutionRequest,
@@ -101,6 +103,7 @@ class FakeBroker:
         self.fail_submit = fail_submit
         self.submissions = 0
         self.receipts: dict[str, BrokerOrderReceipt] = {}
+        self.fills: dict[str, tuple[BrokerFill, ...]] = {}
 
     def submit_order(
         self, request: ExecutionRequest, *, client_order_id: str
@@ -129,6 +132,15 @@ class FakeBroker:
         )
         self.receipts[client_order_id] = receipt
         return receipt
+
+    def fetch_fills(
+        self,
+        *,
+        client_order_id: str,
+        venue_order_id: str,
+        symbol: str,
+    ) -> tuple[BrokerFill, ...]:
+        return self.fills.get(client_order_id, ())
 
 
 def _service(tmp_path):
@@ -376,6 +388,141 @@ def test_agents_cannot_change_kill_switch(tmp_path) -> None:
             WORKSPACE, actor_id="trader-agent", actor_type="agent",
             reason="agent request", now=NOW,
         )
+
+
+def test_reconcile_persists_idempotent_provider_fills_and_fee_assets(tmp_path) -> None:
+    service, repository = _service(tmp_path)
+    request = _request()
+    proposal, _decision_value = _approved_order(service, request)
+    broker = FakeBroker()
+    service.submit(
+        proposal.order_id, request, _decision(request), broker,
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    receipt = BrokerOrderReceipt(
+        client_order_id=proposal.client_order_id,
+        venue_order_id="venue-123",
+        status=BrokerOrderStatus.PARTIALLY_FILLED,
+        updated_at=NOW + timedelta(seconds=2),
+        executed_quantity=Decimal("0.004"),
+        average_price=Decimal("90000"),
+    )
+    broker.receipts[proposal.client_order_id] = receipt
+    broker.fills[proposal.client_order_id] = (
+        BrokerFill(
+            provider="binance_spot",
+            provider_fill_id="trade-100",
+            venue_order_id="venue-123",
+            client_order_id=proposal.client_order_id,
+            instrument_id="BTC/USDT",
+            side=Side.BUY,
+            quantity=Decimal("0.002"),
+            price=Decimal("89990"),
+            fees=(BrokerFee(currency="BNB", amount=Decimal("0.00001")),),
+            executed_at=NOW + timedelta(seconds=1),
+        ),
+        BrokerFill(
+            provider="binance_spot",
+            provider_fill_id="trade-101",
+            venue_order_id="venue-123",
+            client_order_id=proposal.client_order_id,
+            instrument_id="BTC/USDT",
+            side=Side.BUY,
+            quantity=Decimal("0.002"),
+            price=Decimal("90010"),
+            fees=(BrokerFee(currency="USDT", amount=Decimal("0.02")),),
+            executed_at=NOW + timedelta(seconds=2),
+        ),
+    )
+
+    first = service.reconcile(proposal.order_id, broker, workspace_id=WORKSPACE)
+    second = service.reconcile(proposal.order_id, broker, workspace_id=WORKSPACE)
+    stored = repository.list_fills(proposal.order_id, workspace_id=WORKSPACE)
+
+    assert first.state is ExecutionState.PARTIALLY_FILLED
+    assert second.state is ExecutionState.PARTIALLY_FILLED
+    assert len(stored) == 2
+    assert sum((fill.quantity for fill in stored), Decimal("0")) == receipt.executed_quantity
+    assert stored[0].fees[0].currency == "BNB"
+    assert stored[1].fees[0].currency == "USDT"
+    assert repository.verify_audit_chain(proposal.order_id, workspace_id=WORKSPACE)
+
+
+def test_reconcile_rejects_incomplete_fill_history_without_claiming_complete(tmp_path) -> None:
+    from atlas_quant.execution.service import ExecutionFillReconciliationIncomplete
+
+    service, repository = _service(tmp_path)
+    request = _request()
+    proposal, _decision_value = _approved_order(service, request)
+    broker = FakeBroker()
+    service.submit(
+        proposal.order_id, request, _decision(request), broker,
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    broker.receipts[proposal.client_order_id] = BrokerOrderReceipt(
+        client_order_id=proposal.client_order_id,
+        venue_order_id="venue-123",
+        status=BrokerOrderStatus.PARTIALLY_FILLED,
+        updated_at=NOW + timedelta(seconds=2),
+        executed_quantity=Decimal("0.004"),
+        average_price=Decimal("90000"),
+    )
+    broker.fills[proposal.client_order_id] = (
+        BrokerFill(
+            provider="binance_spot",
+            provider_fill_id="trade-incomplete",
+            venue_order_id="venue-123",
+            client_order_id=proposal.client_order_id,
+            instrument_id="BTC/USDT",
+            side=Side.BUY,
+            quantity=Decimal("0.002"),
+            price=Decimal("90000"),
+            fees=(),
+            executed_at=NOW + timedelta(seconds=1),
+        ),
+    )
+    with pytest.raises(ExecutionFillReconciliationIncomplete, match="does not equal"):
+        service.reconcile(proposal.order_id, broker, workspace_id=WORKSPACE)
+    assert len(repository.list_fills(proposal.order_id, workspace_id=WORKSPACE)) == 1
+
+
+def test_fill_identity_cannot_be_reused_with_different_fee_content(tmp_path) -> None:
+    service, repository = _service(tmp_path)
+    request = _request()
+    proposal, _decision_value = _approved_order(service, request)
+    broker = FakeBroker()
+    service.submit(
+        proposal.order_id, request, _decision(request), broker,
+        workspace_id=WORKSPACE, now=NOW,
+    )
+    partial = BrokerOrderReceipt(
+        client_order_id=proposal.client_order_id,
+        venue_order_id="venue-123",
+        status=BrokerOrderStatus.PARTIALLY_FILLED,
+        updated_at=NOW + timedelta(seconds=2),
+        executed_quantity=Decimal("0.002"),
+        average_price=Decimal("90000"),
+    )
+    repository.record_receipt(proposal.order_id, partial, workspace_id=WORKSPACE)
+    original = BrokerFill(
+        provider="binance_spot",
+        provider_fill_id="duplicate-id",
+        venue_order_id="venue-123",
+        client_order_id=proposal.client_order_id,
+        instrument_id="BTC/USDT",
+        side=Side.BUY,
+        quantity=Decimal("0.002"),
+        price=Decimal("90000"),
+        fees=(BrokerFee(currency="BNB", amount=Decimal("0.00001")),),
+        executed_at=NOW + timedelta(seconds=1),
+    )
+    repository.record_fills(proposal.order_id, (original,), workspace_id=WORKSPACE)
+    changed = replace(
+        original,
+        fees=(BrokerFee(currency="BNB", amount=Decimal("0.00002")),),
+    )
+    with pytest.raises(ExecutionIntegrityError, match="reused with different contents"):
+        repository.record_fills(proposal.order_id, (changed,), workspace_id=WORKSPACE)
 
 
 def test_human_can_cancel_an_open_order(tmp_path) -> None:

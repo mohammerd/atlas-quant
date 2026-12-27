@@ -184,6 +184,25 @@ def list_execution_orders(
     return {"orders": [_record_payload(record) for record in records]}
 
 
+@router.get("/orders/{order_id}/fills")
+def list_execution_order_fills(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """List normalized provider fills and original-asset fees for one workspace order."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        service.repository.get(order_id, workspace_id=str(workspace_id))
+        fills = service.repository.list_fills(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    return {"fills": [fill.to_payload() for fill in fills]}
+
+
 @router.get("/orders/{order_id}")
 def read_execution_order(
     workspace_id: UUID,
