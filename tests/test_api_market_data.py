@@ -43,7 +43,13 @@ def test_bitget_candles_endpoint_normalizes_spot_ohlcv(monkeypatch, client):
         "msg": "success",
         "data": [["1767571200000", "3000", "3100", "2900", "3050", "100", "305000"]],
     }
-    monkeypatch.setattr(markets, "_read_json", lambda url, timeout=8.0: payload)
+    requested_urls = []
+
+    def fake_read_json(url, timeout=8.0):
+        requested_urls.append(url)
+        return payload
+
+    monkeypatch.setattr(markets, "_read_json", fake_read_json)
 
     response = client.get(
         "/api/v1/markets/candles",
@@ -51,6 +57,7 @@ def test_bitget_candles_endpoint_normalizes_spot_ohlcv(monkeypatch, client):
     )
 
     assert response.status_code == 200
+    assert "type=market" in requested_urls[0]
     body = response.json()
     assert body["exchange"] == "bitget"
     assert body["candles"][0]["close"] == 3050
