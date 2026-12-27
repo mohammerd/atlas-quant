@@ -1,4 +1,4 @@
-"""ASGI application factory for the Atlas API."""
+""""ASGI application factory for the Atlas API."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -13,6 +13,7 @@ from atlas_quant.api.agent_jobs import router as agent_jobs_router
 from atlas_quant.api.auth import NeonAuthTokenVerifier
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.health import router as health_router
+from atlas_quant.api.markets import router as markets_router
 from atlas_quant.api.profile import router as profile_router
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.trading_mandates import router as trading_mandates_router
@@ -33,7 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Atlas Quant API",
-        description="Research and paper-portfolio API for Atlas Quant.",
+        description="Quantitative research, public market data and portfolio services for Atlas Quant.",
         version="0.1.0",
         docs_url="/docs" if config.environment != "production" else None,
         redoc_url="/redoc" if config.environment != "production" else None,
@@ -52,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else None
     )
     app.include_router(health_router)
+    app.include_router(markets_router)
     app.include_router(profile_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_jobs_router)
