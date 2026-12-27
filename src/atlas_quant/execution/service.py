@@ -140,6 +140,7 @@ class ExecutionService:
         authorization,
         *,
         workspace_id: str,
+        account_connection_id: str,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Authorize an order under a verified, human-approved standing mandate.
@@ -169,6 +170,16 @@ class ExecutionService:
         if not authorization.allowed:
             raise ExecutionApprovalError(
                 "trading mandate blocked this order: " + ", ".join(authorization.rejection_codes)
+            )
+        if (
+            not isinstance(account_connection_id, str)
+            or not account_connection_id.strip()
+            or mandate.account_connection_id is None
+            or mandate.account_connection_id != account_connection_id
+            or authorization.account_connection_id != account_connection_id
+        ):
+            raise ExecutionApprovalError(
+                "standing mandate authorization is not bound to this exact exchange account"
             )
         if (
             authorization.mandate_id != mandate.mandate_id

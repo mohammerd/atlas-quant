@@ -686,6 +686,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         expires_at=NOW + timedelta(days=1),
         approved_by="human-owner-001",
         approved_at=NOW - timedelta(seconds=1),
+        account_connection_id="connection-test-001",
     )
     snapshot = MandateAccountSnapshot(
         quote_currency="USDT",
@@ -700,8 +701,10 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     authorization = authorize_mandated_order(
         mandate, request, decision, snapshot,
         workspace_id=WORKSPACE, now=NOW,
+        account_connection_id="connection-test-001",
     )
     assert authorization.allowed is True
+    assert authorization.account_connection_id == "connection-test-001"
 
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
@@ -713,6 +716,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         mandate,
         authorization,
         workspace_id=WORKSPACE,
+        account_connection_id="connection-test-001",
         now=NOW,
     )
     assert approved.state is ExecutionState.APPROVED
@@ -778,5 +782,6 @@ def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path)
             mandate,
             replace(authorization, allowed=False, rejection_codes=("INSUFFICIENT_BALANCE",)),
             workspace_id=WORKSPACE,
+            account_connection_id="connection-test-001",
             now=NOW,
         )

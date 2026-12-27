@@ -34,6 +34,7 @@ def authorize_persisted_mandate(
     user_id: UUID,
     workspace_id: UUID,
     mandate_id: str,
+    account_connection_id: UUID,
     request: ExecutionRequest,
     pretrade: PreTradeDecision,
     snapshot: MandateAccountSnapshot,
@@ -64,6 +65,13 @@ def authorize_persisted_mandate(
             "stored mandate terms or approval/revocation event history failed verification"
         )
     mandate = _domain_mandate(record)
+    if (
+        mandate.account_connection_id is None
+        or mandate.account_connection_id != str(account_connection_id)
+    ):
+        raise TradingMandateIntegrityError(
+            "standing mandate is not bound to this exact exchange account"
+        )
     return authorize_mandated_order(
         mandate,
         request,
@@ -71,4 +79,5 @@ def authorize_persisted_mandate(
         snapshot,
         workspace_id=str(workspace_id),
         now=now,
+        account_connection_id=str(account_connection_id),
     )

@@ -13,11 +13,13 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
+from atlas_quant.api.models import StoredExchangeConnection
 from atlas_quant.api.trading_mandate_store import (
     TradingMandateAlreadyRevoked,
     TradingMandateIntegrityError,
@@ -29,7 +31,12 @@ from atlas_quant.api.trading_mandate_store import (
     revoke_trading_mandate,
     verify_trading_mandate_audit,
 )
-from atlas_quant.api.workspaces import WorkspaceNotFound, WorkspacePermissionDenied
+from atlas_quant.api.workspaces import (
+    ADMIN_ROLES,
+    WorkspaceNotFound,
+    WorkspacePermissionDenied,
+    require_workspace_role,
+)
 from atlas_quant.compliance.policy import Side
 from atlas_quant.execution.contracts import OrderType
 from atlas_quant.execution.mandates import TradingMandate
@@ -44,6 +51,7 @@ class TradingMandateApprovalRequest(BaseModel):
     """Exact mandate terms submitted by a verified human as an approval action."""
 
     approval_confirmation: Literal[True]
+    account_connection_id: UUID
     strategy_id: str = Field(min_length=1, max_length=128)
     strategy_version: str = Field(min_length=1, max_length=128)
     instrument_ids: list[str] = Field(min_length=1, max_length=25)
@@ -94,6 +102,7 @@ class TradingMandateResponse(BaseModel):
     id: UUID
     workspace_id: UUID
     mandate_id: str
+    account_connection_id: UUID | None
     fingerprint: str
     strategy_id: str
     strategy_version: str
@@ -161,6 +170,10 @@ def _to_response(db: Session, record) -> TradingMandateResponse:
         id=record.id,
         workspace_id=record.workspace_id,
         mandate_id=record.mandate_id,
+        account_connection_id=(
+            UUID(mandate.account_connection_id)
+            if mandate.account_connection_id is not None else None
+        ),
         fingerprint=record.fingerprint,
         strategy_id=mandate.strategy_id,
         strategy_version=mandate.strategy_version,
@@ -199,9 +212,32 @@ def approve_trading_mandate(
     """Persist the exact terms a workspace owner/admin explicitly approved."""
     now = datetime.now(UTC)
     try:
+        require_workspace_role(
+            db,
+            user_id=principal.user_id,
+            workspace_id=workspace_id,
+            allowed_roles=ADMIN_ROLES,
+        )
+        account_connection = db.scalar(
+            select(StoredExchangeConnection).where(
+                StoredExchangeConnection.id == payload.account_connection_id,
+                StoredExchangeConnection.workspace_id == workspace_id,
+            )
+        )
+        if account_connection is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Exchange connection not found in this workspace",
+            )
+        if account_connection.status != "connected" or not account_connection.credential_ciphertext:
+            raise HTTPException(
+                status_code=409,
+                detail="Only an active exchange connection can be assigned to a trading mandate",
+            )
         mandate = TradingMandate(
             mandate_id=uuid4().hex,
             workspace_id=str(workspace_id),
+            account_connection_id=str(payload.account_connection_id),
             strategy_id=payload.strategy_id,
             strategy_version=payload.strategy_version,
             instrument_ids=tuple(payload.instrument_ids),

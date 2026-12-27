@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +11,7 @@ from atlas_quant.api.auth import AuthenticatedPrincipal
 from atlas_quant.api.main import create_app
 from atlas_quant.api.models import (
     Base,
+    StoredExchangeConnection,
     StoredTradingMandate,
     TradingMandateEvent,
     WorkspaceMembership,
@@ -32,6 +33,7 @@ from atlas_quant.execution.mandates import TradingMandate
 
 
 NOW = datetime(2026, 12, 26, 8, 0, tzinfo=UTC)
+TEST_CONNECTION_ID = UUID("00000000-0000-4000-8000-000000000001")
 
 
 @pytest.fixture
@@ -217,6 +219,7 @@ def mandate_request(**changes):
     now = datetime.now(UTC)
     body = {
         "approval_confirmation": True,
+        "account_connection_id": str(TEST_CONNECTION_ID),
         "strategy_id": "btc-daily",
         "strategy_version": "1.0.0",
         "instrument_ids": ["BTC/USDT"],
@@ -249,6 +252,19 @@ def build_test_app(tmp_path, *, memberships=()):
     with app.state.session_factory() as db:
         owner = add_user(db)
         workspace = create_workspace(db, owner_user_id=owner.id, name="HTTP authority")
+        db.add(StoredExchangeConnection(
+            id=TEST_CONNECTION_ID,
+            workspace_id=workspace.id,
+            created_by_user_id=owner.id,
+            exchange="binance_spot",
+            label="Test Binance",
+            api_key_hint="1234",
+            credential_fingerprint="a" * 64,
+            credential_ciphertext="encrypted-test-credentials",
+            credential_key_version=1,
+            permission_summary={"spot_trading": True, "withdrawals": False},
+            status="connected",
+        ))
         user_ids = {"owner": owner.id}
         for key, role in memberships:
             user = add_user(db)
@@ -298,6 +314,7 @@ def test_http_mandate_approval_requires_authenticated_human_and_confirmation(tmp
         assert created.status_code == 201, created.text
         payload = created.json()
         assert payload["status"] == "active"
+        assert payload["account_connection_id"] == str(TEST_CONNECTION_ID)
         assert payload["audit_chain_verified"] is True
         assert payload["order_submission_enabled"] is False
 
@@ -305,6 +322,21 @@ def test_http_mandate_approval_requires_authenticated_human_and_confirmation(tmp
         assert listed.status_code == 200
         assert len(listed.json()["mandates"]) == 1
         assert listed.json()["mandates"][0]["fingerprint"] == payload["fingerprint"]
+
+
+def test_http_mandate_cannot_bind_an_account_from_another_workspace_or_missing_account(tmp_path):
+    app, workspace_id, _ = build_test_app(tmp_path)
+    path = f"/api/v1/workspaces/{workspace_id}/trading-mandates"
+    with TestClient(app) as client:
+        wrong_account = mandate_request(
+            account_connection_id=str(uuid4())
+        )
+        response = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=wrong_account,
+        )
+        assert response.status_code == 404
 
 
 def test_http_mandate_revocation_is_audited_and_cannot_be_repeated(tmp_path):
