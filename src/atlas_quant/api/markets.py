@@ -117,7 +117,7 @@ def _fetch_candle_payload(exchange: str, symbol: str, interval: str, limit: int)
         "category": "SPOT",
         "symbol": symbol,
         "interval": interval.upper() if interval.endswith("h") or interval.endswith("d") else interval,
-        "type": "MARKET",
+        "type": "market",
         "limit": limit,
     })
     return _read_json(f"https://api.bitget.com/api/v3/market/candles?{query}")
