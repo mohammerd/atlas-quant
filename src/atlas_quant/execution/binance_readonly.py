@@ -208,6 +208,7 @@ class BinanceSpotClient:
         *,
         limit: int = 100,
         order_id: int | None = None,
+        from_id: int | None = None,
     ) -> list[dict[str, object]]:
         """Read recent Spot fills, optionally restricted to one venue order ID."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
@@ -216,9 +217,15 @@ class BinanceSpotClient:
             isinstance(order_id, bool) or not isinstance(order_id, int) or order_id <= 0
         ):
             raise ValueError("order_id must be a positive integer")
+        if from_id is not None and (
+            isinstance(from_id, bool) or not isinstance(from_id, int) or from_id < 0
+        ):
+            raise ValueError("from_id must be a non-negative integer")
         params = [("symbol", _symbol(symbol)), ("limit", str(limit))]
         if order_id is not None:
             params.append(("orderId", str(order_id)))
+        if from_id is not None:
+            params.append(("fromId", str(from_id)))
         payload = self._get(
             "/api/v3/myTrades",
             signed=True,
