@@ -186,7 +186,8 @@ class BrokerFee:
             or not 2 <= len(self.currency) <= 16
         ):
             raise ValueError("fee currency must be an uppercase asset code")
-        _positive(self.amount, "fee amount", allow_zero=True)
+        if not isinstance(self.amount, Decimal) or not self.amount.is_finite():
+            raise ValueError("fee amount must be a finite Decimal")
 
     def to_payload(self) -> dict[str, str]:
         return {"currency": self.currency, "amount": str(self.amount)}

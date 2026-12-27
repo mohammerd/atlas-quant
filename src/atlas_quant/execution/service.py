@@ -420,8 +420,16 @@ class ExecutionService:
             raise TypeError("broker adapter must return a BrokerOrderReceipt")
         if receipt.client_order_id != record.client_order_id:
             raise ValueError("cancellation receipt client_order_id mismatch")
-        return self.repository.record_receipt(
+        updated = self.repository.record_receipt(
             order_id, receipt, workspace_id=workspace_id
+        )
+        return self._reconcile_provider_fills(
+            order_id,
+            updated,
+            receipt,
+            adapter,
+            workspace_id=workspace_id,
+            instrument_id=instrument_id,
         )
 
     @staticmethod

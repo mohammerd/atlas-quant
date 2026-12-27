@@ -1,11 +1,23 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
 from fastapi.testclient import TestClient
 
 from atlas_quant.api.auth import AuthenticatedPrincipal
 from atlas_quant.api.main import create_app
 from atlas_quant.api.models import Base, StoredExecutionHalt, User, WorkspaceMembership, WorkspaceRole
 from atlas_quant.api.settings import Settings
+from atlas_quant.compliance.policy import Side
+from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
+    BrokerOrderReceipt,
+    BrokerOrderStatus,
+)
+from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.api.workspaces import create_workspace
 
 
@@ -135,3 +147,79 @@ def test_execution_order_not_found_does_not_cross_workspace(tmp_path):
             headers={"x-test-user": "owner"},
         )
         assert missing.status_code == 404
+
+
+def test_execution_fill_history_is_workspace_scoped_and_preserves_fees(tmp_path):
+    app, workspace_id = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER),),
+    )
+    repository = PostgreSQLExecutionRepository(app.state.session_factory)
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    order_id = str(uuid4())
+    client_order_id = "aq-0123456789abcdef0123456789"
+    repository.create(
+        order_id=order_id,
+        workspace_id=str(workspace_id),
+        intent_id="fill-api-intent",
+        client_order_id=client_order_id,
+        fingerprint="a" * 64,
+        request_json='{"instrument_id":"BTC/USDT","side":"buy","quantity":"0.01"}',
+        pretrade_json='{"allowed":true}',
+        allowed=True,
+        now=now,
+    )
+    repository.approve(
+        order_id=order_id,
+        workspace_id=str(workspace_id),
+        fingerprint="a" * 64,
+        actor_id="owner",
+        actor_type="human",
+        approved_at=now,
+        expires_at=now + timedelta(minutes=5),
+    )
+    repository.begin_submit(order_id, workspace_id=str(workspace_id), now=now)
+    receipt = BrokerOrderReceipt(
+        client_order_id=client_order_id,
+        venue_order_id="123",
+        status=BrokerOrderStatus.PARTIALLY_FILLED,
+        updated_at=now + timedelta(seconds=1),
+        executed_quantity=Decimal("0.002"),
+        average_price=Decimal("60000"),
+    )
+    repository.record_receipt(order_id, receipt, workspace_id=str(workspace_id))
+    repository.record_fills(
+        order_id,
+        (
+            BrokerFill(
+                provider="binance_spot",
+                provider_fill_id="api-fill-1",
+                venue_order_id="123",
+                client_order_id=client_order_id,
+                instrument_id="BTC/USDT",
+                side=Side.BUY,
+                quantity=Decimal("0.002"),
+                price=Decimal("60000"),
+                fees=(BrokerFee(currency="BNB", amount=Decimal("0.00001")),),
+                executed_at=now + timedelta(seconds=1),
+            ),
+        ),
+        workspace_id=str(workspace_id),
+    )
+    base = f"/api/v1/workspaces/{workspace_id}/execution"
+    with TestClient(app) as client:
+        assert client.get(f"{base}/orders/{order_id}/fills").status_code == 401
+        denied = client.get(
+            f"{base}/orders/{order_id}/fills",
+            headers={"x-test-user": "viewer"},
+        )
+        assert denied.status_code == 403
+        response = client.get(
+            f"{base}/orders/{order_id}/fills",
+            headers={"x-test-user": "owner"},
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()["fills"]
+        assert len(result) == 1
+        assert result[0]["provider_fill_id"] == "api-fill-1"
+        assert result[0]["fees"] == [{"currency": "BNB", "amount": "0.00001"}]
