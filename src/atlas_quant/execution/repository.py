@@ -299,8 +299,8 @@ class SQLiteExecutionRepository:
         approved_at: datetime,
         expires_at: datetime,
     ) -> ExecutionRecord:
-        if actor_type != "human":
-            raise ExecutionStateError("only a human operator can approve a live order")
+        if actor_type not in {"human", "mandate"}:
+            raise ExecutionStateError("approval must come from a human or a verified human-approved mandate")
         if not actor_id.strip():
             raise ValueError("actor_id must not be empty")
         if expires_at <= approved_at:
@@ -332,11 +332,14 @@ class SQLiteExecutionRepository:
                 ),
             )
             self._append_event(
-                connection, order_id, workspace_id, "human_approved", approved_at,
+                connection, order_id, workspace_id,
+                "human_approved" if actor_type == "human" else "mandate_authorized",
+                approved_at,
                 {
                     "actor_id": actor_id,
                     "fingerprint": fingerprint,
                     "expires_at": _iso(expires_at),
+                    "authority": actor_type,
                 },
             )
             updated = connection.execute(

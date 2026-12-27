@@ -60,7 +60,7 @@ def test_bitget_uta_assets_uses_signed_get_and_expected_read_endpoint():
     assert not hasattr(client, "withdraw")
 
 
-def test_bitget_account_info_verifies_read_only_permissions_and_ip_whitelist():
+def test_bitget_account_read_key_requires_read_only_uta_management_only():
     calls = []
 
     def transport(request: Request, timeout: float) -> bytes:
@@ -69,6 +69,7 @@ def test_bitget_account_info_verifies_read_only_permissions_and_ip_whitelist():
             "code": "00000",
             "msg": "success",
             "data": {
+                "userId": "test-bitget-uid",
                 "permType": "read-only",
                 "permissions": ["uta_mgt"],
                 "ips": "203.0.113.10",
@@ -76,10 +77,39 @@ def test_bitget_account_info_verifies_read_only_permissions_and_ip_whitelist():
         }).encode()
 
     client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
-    report = client.verify_read_only_permissions()
-    assert report["trade_permission"] is False
+    report = client.verify_account_read_permissions()
+    assert report["account_read"] is True
+    assert report["trading"] is False
+    assert report["permissions"] == ["uta_mgt"]
+    assert report["ip_whitelist_configured"] is True
+    assert report["user_id"] == "test-bitget-uid"
+    assert calls == ["GET"]
+
+
+def test_bitget_trade_key_requires_read_write_uta_trade_only():
+    calls = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        calls.append(request.method)
+        return json.dumps({
+            "code": "00000",
+            "msg": "success",
+            "data": {
+                "userId": "test-bitget-uid",
+                "permType": "read-and-write",
+                "permissions": ["uta_trade"],
+                "ips": "203.0.113.10",
+            },
+        }).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    report = client.verify_spot_trading_permissions()
+    assert report["spot_trading"] is True
+    assert report["permissions"] == ["uta_trade"]
+    assert report["management_write_scope"] is False
     assert report["withdraw_permission"] is False
     assert report["ip_whitelist_configured"] is True
+    assert report["user_id"] == "test-bitget-uid"
     assert calls == ["GET"]
 
 
@@ -115,38 +145,36 @@ def test_bitget_account_settings_rejects_classic_or_transition_modes():
             client.fetch_account_settings()
 
 
-def test_bitget_permission_verification_requires_management_scope_and_ip_whitelist():
-    cases = [
-        {"permType": "read-only", "permissions": ["uta_trade"], "ips": "203.0.113.10"},
+def test_bitget_account_and_trade_permissions_fail_closed():
+    invalid_account_keys = [
+        {"permType": "read-and-write", "permissions": ["uta_mgt"], "ips": "203.0.113.10"},
+        {"permType": "read-only", "permissions": ["uta_mgt", "uta_trade"], "ips": "203.0.113.10"},
         {"permType": "read-only", "permissions": ["uta_mgt"], "ips": ""},
         {"permType": "read-only", "permissions": ["uta_mgt"], "ips": None},
     ]
-    for data in cases:
+    for data in invalid_account_keys:
         payload = {"code": "00000", "msg": "success", "data": data}
         client = BitgetUTAReadOnlyClient(
             "key", "secret", "passphrase",
             transport=lambda request, timeout, body=payload: json.dumps(body).encode(),
         )
-        with pytest.raises(BitgetReadOnlyError, match="UTA management|IP whitelist"):
-            client.verify_read_only_permissions()
+        with pytest.raises(BitgetReadOnlyError, match="read-only with UTA management|IP whitelist"):
+            client.verify_account_read_permissions()
 
-
-@pytest.mark.parametrize("perm_type,permissions", [
-    ("read-and-write", ["uta_mgt"]),
-    ("read-only", ["uta_mgt", "uta_trade"]),
-    ("read-only", ["uta_mgt", "withdraw"]),
-])
-def test_bitget_permission_verification_fails_closed(perm_type, permissions):
-    payload = {
-        "code": "00000", "msg": "success",
-        "data": {"permType": perm_type, "permissions": permissions, "ips": ""},
-    }
-    client = BitgetUTAReadOnlyClient(
-        "key", "secret", "passphrase",
-        transport=lambda request, timeout: json.dumps(payload).encode(),
-    )
-    with pytest.raises(BitgetReadOnlyError, match="read-only|non-read"):
-        client.verify_read_only_permissions()
+    invalid_trade_keys = [
+        {"permType": "read-only", "permissions": ["uta_trade"], "ips": "203.0.113.10"},
+        {"permType": "read-and-write", "permissions": ["uta_mgt", "uta_trade"], "ips": "203.0.113.10"},
+        {"permType": "read-and-write", "permissions": ["uta_trade", "withdraw"], "ips": "203.0.113.10"},
+        {"permType": "read-and-write", "permissions": ["uta_trade"], "ips": ""},
+    ]
+    for data in invalid_trade_keys:
+        payload = {"code": "00000", "msg": "success", "data": data}
+        client = BitgetUTAReadOnlyClient(
+            "key", "secret", "passphrase",
+            transport=lambda request, timeout, body=payload: json.dumps(body).encode(),
+        )
+        with pytest.raises(BitgetReadOnlyError, match="read-and-write with UTA trade|IP whitelist"):
+            client.verify_spot_trading_permissions()
 
 
 def test_bitget_client_sanitizes_http_and_api_errors():
@@ -176,3 +204,137 @@ def test_bitget_client_requires_all_credentials_and_valid_timeout():
         BitgetUTAReadOnlyClient("key", "secret", "")
     with pytest.raises(ValueError, match="positive"):
         BitgetUTAReadOnlyClient("key", "secret", "passphrase", timeout=0)
+
+
+def test_bitget_trade_order_key_is_trade_only_not_management_write():
+    payload = {
+        "code": "00000", "msg": "success",
+        "data": {
+            "userId": "test-bitget-uid",
+            "permType": "read-and-write",
+            "permissions": ["uta_trade"],
+            "ips": "203.0.113.10",
+        },
+    }
+    client = BitgetUTAReadOnlyClient(
+        "key", "secret", "passphrase",
+        transport=lambda request, timeout: json.dumps(payload).encode(),
+    )
+    report = client.verify_spot_trading_permissions()
+    assert report["permissions"] == ["uta_trade"]
+    assert report["spot_trading"] is True
+    assert report["management_write_scope"] is False
+    assert report["withdraw_permission"] is False
+
+
+def test_bitget_open_orders_is_get_only_and_spot_scoped():
+    seen = []
+
+    responses = [
+        {"code": "00000", "msg": "success",
+         "data": {"permType": "read-and-write", "permissions": ["uta_trade"], "ips": "203.0.113.10"}},
+        {"code": "00000", "data": {"list": [{"symbol": "BTCUSDT"}]}},
+    ]
+    def scripted(request: Request, timeout: float) -> bytes:
+        payload = responses.pop(0)
+        seen.append((request.method, urlparse(request.full_url).path, urlparse(request.full_url).query))
+        return json.dumps(payload).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=scripted)
+    result = client.fetch_open_orders(symbol="BTCUSDT", limit=30)
+    assert result["data"]["list"][0]["symbol"] == "BTCUSDT"
+    assert seen[-1][0] == "GET"
+    assert seen[-1][1] == "/api/v3/trade/unfilled-orders"
+    assert "category=SPOT" in seen[-1][2]
+    assert "symbol=BTCUSDT" in seen[-1][2]
+    assert "limit=30" in seen[-1][2]
+
+
+def test_bitget_trade_read_methods_reject_missing_scope_before_activity_request():
+    calls = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        calls.append(urlparse(request.full_url).path)
+        return json.dumps({
+            "code": "00000", "msg": "success",
+            "data": {"permType": "read-only", "permissions": ["uta_mgt"], "ips": "203.0.113.10"},
+        }).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    with pytest.raises(BitgetReadOnlyError, match="trade-only read/write key"):
+        client.fetch_open_orders()
+    assert calls == ["/api/v3/account/info"]
+
+
+def test_bitget_activity_time_window_is_bounded_to_thirty_days():
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase")
+    with pytest.raises(ValueError, match="30 days"):
+        client.fetch_fills(start_time_ms=1, end_time_ms=1 + 31 * 24 * 60 * 60 * 1000)
+
+
+def test_bitget_place_order_uses_signed_spot_only_post_and_stable_client_oid():
+    seen = []
+    responses = [
+        {"code": "00000", "data": {
+            "permType": "read-and-write", "permissions": ["uta_trade"], "ips": "203.0.113.10"
+        }},
+        {"code": "00000", "data": {"orderId": "venue-123", "clientOid": "atlas-order-001"}},
+    ]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        headers = {key.casefold(): value for key, value in request.header_items()}
+        parsed = urlparse(request.full_url)
+        body = request.data.decode() if request.data else ""
+        if request.method == "POST":
+            expected = base64.b64encode(
+                hmac.new(
+                    b"secret",
+                    f"{headers['access-timestamp']}POST{parsed.path}{body}".encode(),
+                    hashlib.sha256,
+                ).digest()
+            ).decode()
+            assert hmac.compare_digest(headers["access-sign"], expected)
+            seen.append((request.method, parsed.path, json.loads(body)))
+        else:
+            seen.append((request.method, parsed.path, None))
+        return json.dumps(responses.pop(0)).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    result = client.place_spot_order(
+        symbol="BTCUSDT",
+        side="buy",
+        order_type="limit",
+        quantity="0.001",
+        price="65000",
+        client_order_id="atlas-order-001",
+        time_in_force="gtc",
+    )
+    assert result["data"]["clientOid"] == "atlas-order-001"
+    assert seen[0] == ("GET", "/api/v3/account/info", None)
+    assert seen[1][0] == "POST"
+    assert seen[1][1] == "/api/v3/trade/place-order"
+    assert seen[1][2]["category"] == "SPOT"
+    assert seen[1][2]["clientOid"] == "atlas-order-001"
+    assert "withdraw" not in repr(seen[1][2])
+
+
+def test_bitget_cancel_order_is_spot_only_and_requires_trade_write_scope():
+    seen = []
+    responses = [
+        {"code": "00000", "data": {
+            "permType": "read-and-write", "permissions": ["uta_trade"], "ips": "203.0.113.10"
+        }},
+        {"code": "00000", "data": {"clientOid": "atlas-order-002"}},
+    ]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        seen.append((request.method, urlparse(request.full_url).path, request.data.decode() if request.data else ""))
+        return json.dumps(responses.pop(0)).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    response = client.cancel_order_by_client_id(client_order_id="atlas-order-002")
+    assert response["data"]["clientOid"] == "atlas-order-002"
+    assert seen[0][0:2] == ("GET", "/api/v3/account/info")
+    assert seen[1][0:2] == ("POST", "/api/v3/trade/cancel-order")
+    body = json.loads(seen[1][2])
+    assert body == {"category": "SPOT", "clientOid": "atlas-order-002"}

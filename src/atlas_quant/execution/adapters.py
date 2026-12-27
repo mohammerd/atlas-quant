@@ -23,10 +23,10 @@ class BrokerAdapter(Protocol):
         """Submit one spot order using the stable Atlas client order ID."""
         ...
 
-    def fetch_order(self, *, client_order_id: str) -> BrokerOrderReceipt:
+    def fetch_order(self, *, client_order_id: str, symbol: str) -> BrokerOrderReceipt:
         """Return the venue's current state for an already-submitted order."""
         ...
 
-    def cancel_order(self, *, client_order_id: str) -> BrokerOrderReceipt:
+    def cancel_order(self, *, client_order_id: str, symbol: str) -> BrokerOrderReceipt:
         """Cancel the unfilled remainder of an existing order."""
         ...

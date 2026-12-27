@@ -1,20 +1,26 @@
-"""Read-only Binance Spot account client using signed USER_DATA GET endpoints.
+"""Authenticated Binance Spot client with a fixed read and Spot-order endpoint allowlist.
 
-The client deliberately has no trading, transfer, deposit or withdrawal
-methods. Use an API key configured for reading only; keep its secret in
-server-side secret storage and never expose it to a browser or language model.
+The client supports account reads and narrowly allowlisted Spot order placement,
+query and cancellation. It has no transfer, deposit or withdrawal endpoints.
+Keep the HMAC secret or Ed25519 private key in server-side secret storage.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import re
 import time
 from collections.abc import Callable, Sequence
+from typing import Literal
+from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 _BASE_URL = "https://api.binance.com"
@@ -47,10 +53,10 @@ def _json_payload(raw: bytes) -> object:
         raise BinanceReadOnlyError("Binance returned a non-JSON response") from None
 
 
-class BinanceSpotReadOnlyClient:
-    """A minimal account-read client. All private requests are HTTP GET only."""
+class BinanceSpotClient:
+    """Authenticated Spot client; writes are limited to place/cancel order endpoints."""
 
-    __slots__ = ("_api_key", "_api_secret", "_timeout", "_transport", "_clock_ms", "_time_offset_ms")
+    __slots__ = ("_api_key", "_api_secret", "_ed25519_signer", "_key_type", "_timeout", "_transport", "_clock_ms", "_time_offset_ms")
 
     def __init__(
         self,
@@ -60,6 +66,7 @@ class BinanceSpotReadOnlyClient:
         timeout: float = 15.0,
         transport: Callable[[Request, float], bytes] | None = None,
         clock_ms: Callable[[], int] | None = None,
+        key_type: Literal["hmac", "ed25519"] = "hmac",
     ) -> None:
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError("Binance API key must be a non-empty string")
@@ -67,15 +74,32 @@ class BinanceSpotReadOnlyClient:
             raise ValueError("Binance API secret must be a non-empty string")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        if key_type not in {"hmac", "ed25519"}:
+            raise ValueError("Binance key_type must be hmac or ed25519")
         self._api_key = api_key.strip()
-        self._api_secret = api_secret.strip().encode("utf-8")
+        self._key_type = key_type
+        self._ed25519_signer: Ed25519PrivateKey | None = None
+        if key_type == "ed25519":
+            try:
+                private_key = serialization.load_pem_private_key(
+                    api_secret.strip().encode("utf-8"),
+                    password=None,
+                )
+            except (ValueError, TypeError):
+                raise ValueError("Binance Ed25519 private key must be a valid unencrypted PEM") from None
+            if not isinstance(private_key, Ed25519PrivateKey):
+                raise ValueError("Binance Ed25519 credentials require an Ed25519 private key")
+            self._ed25519_signer = private_key
+            self._api_secret = b""
+        else:
+            self._api_secret = api_secret.strip().encode("utf-8")
         self._timeout = timeout
         self._transport = transport or _urlopen_bytes
         self._clock_ms = clock_ms or _timestamp_ms
         self._time_offset_ms = 0
 
     def __repr__(self) -> str:
-        return f"BinanceSpotReadOnlyClient(timeout={self._timeout!r}, mode='read_only')"
+        return f"BinanceSpotClient(timeout={self._timeout!r}, key_type={self._key_type!r}, mode='spot_trade_only')"
 
     def sync_server_time(self) -> dict[str, object]:
         """Synchronize the local request clock with Binance's public server time."""
@@ -121,35 +145,209 @@ class BinanceSpotReadOnlyClient:
             "trading": False,
         }
 
+    def verify_spot_trading_permissions(self) -> dict[str, object]:
+        """Require read + Spot order permission, IP restriction and no fund movement.
+
+        Binance system-generated HMAC keys with unrestricted IP access are
+        read-only. This check therefore requires a trusted-IP restriction before
+        enabling order submission.
+        """
+        payload = self.fetch_api_restrictions()
+        if payload.get("enableReading") is not True:
+            raise BinanceReadOnlyError("Binance API key must have account reading enabled")
+        if payload.get("enableSpotAndMarginTrading") is not True:
+            raise BinanceReadOnlyError("Binance API key must have Spot trading enabled")
+        if self._key_type == "hmac" and payload.get("ipRestrict") is not True:
+            raise BinanceReadOnlyError(
+                "Binance HMAC trading keys must be restricted to trusted IP addresses; use a self-generated Ed25519 key if fixed egress is unavailable"
+            )
+        forbidden = (
+            "enableWithdrawals",
+            "enableInternalTransfer",
+            "permitsUniversalTransfer",
+            "enableMargin",
+            "enableFutures",
+            "enableVanillaOptions",
+            "enablePortfolioMarginTrading",
+            "enableFixApiTrade",
+        )
+        enabled = [field for field in forbidden if payload.get(field) is not False]
+        if enabled:
+            raise BinanceReadOnlyError(
+                "Binance API key has unsupported permissions enabled: " + ", ".join(enabled)
+            )
+        return {
+            "reading": True,
+            "spot_trading": True,
+            "ip_restricted": payload.get("ipRestrict") is True,
+            "signature_type": self._key_type,
+            "withdrawals": False,
+            "transfers": False,
+            "margin": False,
+            "futures": False,
+        }
+
     def fetch_account(self) -> dict[str, object]:
-        """Read Spot balances and account flags through GET /api/v3/account."""
+        """Read the authenticated Binance Spot account and balances."""
         payload = self._get("/api/v3/account", signed=True)
-        if not isinstance(payload, dict) or not isinstance(payload.get("balances"), list):
+        if not isinstance(payload, dict):
             raise BinanceReadOnlyError("Binance returned an unexpected Spot account response")
         return payload
 
     def fetch_open_orders(self, symbol: str | None = None) -> list[dict[str, object]]:
-        """Read current Spot open orders. This method never changes order state."""
-        params: list[tuple[str, str]] = []
-        if symbol is not None:
-            params.append(("symbol", _symbol(symbol)))
+        """Read open Spot orders, optionally limited to one validated symbol."""
+        params = [("symbol", _symbol(symbol))] if symbol is not None else []
         payload = self._get("/api/v3/openOrders", signed=True, params=params)
         if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
             raise BinanceReadOnlyError("Binance returned an unexpected open-orders response")
         return payload
 
     def fetch_my_trades(self, symbol: str, *, limit: int = 100) -> list[dict[str, object]]:
-        """Read recent Spot fills for one symbol; maximum page size is 1,000."""
-        ticker = _symbol(symbol)
+        """Read recent Spot fills for one validated symbol."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer between 1 and 1000")
         payload = self._get(
             "/api/v3/myTrades",
             signed=True,
-            params=[("symbol", ticker), ("limit", str(limit))],
+            params=[("symbol", _symbol(symbol)), ("limit", str(limit))],
         )
         if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
-            raise BinanceReadOnlyError("Binance returned an unexpected trades response")
+            raise BinanceReadOnlyError("Binance returned an unexpected trade-history response")
+        return payload
+
+    def place_spot_order(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: str,
+        client_order_id: str,
+        price: str | None = None,
+        time_in_force: str = "GTC",
+    ) -> dict[str, object]:
+        """Place one Spot order with Atlas's stable client ID.
+
+        The caller must complete mandate, deterministic risk, approval and kill
+        switch checks before invoking this method.
+        """
+        ticker = _symbol(symbol)
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side must be BUY or SELL")
+        if order_type not in {"MARKET", "LIMIT"}:
+            raise ValueError("order_type must be MARKET or LIMIT")
+        try:
+            amount = Decimal(quantity)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("quantity must be a positive decimal string") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("quantity must be a positive decimal string")
+        if not isinstance(client_order_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,36}", client_order_id):
+            raise ValueError("client_order_id must contain 1-36 safe characters")
+        if order_type == "LIMIT":
+            try:
+                limit_price = Decimal(price) if price is not None else Decimal(0)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("limit orders require a positive price") from None
+            if not limit_price.is_finite() or limit_price <= 0:
+                raise ValueError("limit orders require a positive price")
+            if time_in_force not in {"GTC", "IOC", "FOK"}:
+                raise ValueError("time_in_force must be GTC, IOC or FOK")
+        elif price is not None:
+            raise ValueError("market orders must not specify a price")
+
+        params = [
+            ("symbol", ticker),
+            ("side", side),
+            ("type", order_type),
+            ("quantity", quantity),
+            ("newClientOrderId", client_order_id),
+            ("newOrderRespType", "FULL"),
+        ]
+        if order_type == "LIMIT":
+            params.extend([("price", str(price)), ("timeInForce", time_in_force)])
+        payload = self._signed_order_request("POST", "/api/v3/order", params)
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected order response")
+        return payload
+
+    def fetch_order_by_client_id(self, *, symbol: str, client_order_id: str) -> dict[str, object]:
+        """Reconcile one order by its stable Atlas client order ID."""
+        ticker = _symbol(symbol)
+        if not isinstance(client_order_id, str) or not client_order_id.strip():
+            raise ValueError("client_order_id is required")
+        payload = self._signed_order_request(
+            "GET",
+            "/api/v3/order",
+            [("symbol", ticker), ("origClientOrderId", client_order_id)],
+        )
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected order query response")
+        return payload
+
+    def cancel_order_by_client_id(self, *, symbol: str, client_order_id: str) -> dict[str, object]:
+        """Cancel an order's unfilled remainder by stable Atlas client ID."""
+        ticker = _symbol(symbol)
+        if not isinstance(client_order_id, str) or not client_order_id.strip():
+            raise ValueError("client_order_id is required")
+        payload = self._signed_order_request(
+            "DELETE",
+            "/api/v3/order",
+            [("symbol", ticker), ("origClientOrderId", client_order_id)],
+        )
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected cancel response")
+        return payload
+
+    def _sign(self, payload: str) -> str:
+        """Sign the canonical query using the configured Binance key type."""
+        raw = payload.encode("utf-8")
+        if self._key_type == "ed25519":
+            if self._ed25519_signer is None:
+                raise BinanceReadOnlyError("Binance Ed25519 private key is unavailable")
+            return base64.b64encode(self._ed25519_signer.sign(raw)).decode("ascii")
+        return hmac.new(self._api_secret, raw, hashlib.sha256).hexdigest()
+
+    def _signed_order_request(
+        self,
+        method: str,
+        path: str,
+        params: Sequence[tuple[str, str]],
+    ) -> object:
+        """Signed order endpoint allowlist; deliberately excludes all wallet routes."""
+        if method not in {"GET", "POST", "DELETE"} or path != "/api/v3/order":
+            raise ValueError("unsupported Binance Spot order operation")
+        query_params = list(params)
+        query_params.extend([
+            ("recvWindow", "5000"),
+            ("timestamp", str(self._clock_ms() + self._time_offset_ms)),
+        ])
+        query = urlencode(query_params)
+        signature = self._sign(query)
+        request = Request(
+            f"{_BASE_URL}{path}?{query}&{urlencode({'signature': signature})}",
+            headers={
+                "X-MBX-APIKEY": self._api_key,
+                "Accept": "application/json",
+                "User-Agent": "atlas-quant/0.1.0",
+            },
+            method=method,
+        )
+        try:
+            raw = self._transport(request, self._timeout)
+        except HTTPError as exc:
+            raise BinanceReadOnlyError(
+                f"Binance order request failed with HTTP status {exc.code}"
+            ) from None
+        except (URLError, TimeoutError, OSError) as exc:
+            raise BinanceReadOnlyError(
+                f"Binance order request could not complete ({type(exc).__name__})"
+            ) from None
+        payload = _json_payload(raw)
+        if isinstance(payload, dict) and isinstance(payload.get("code"), int) and payload["code"] < 0:
+            raise BinanceReadOnlyError(
+                f"Binance rejected the order request (error code {payload['code']})"
+            )
         return payload
 
     def _get(
@@ -179,12 +377,9 @@ class BinanceSpotReadOnlyClient:
                 ("timestamp", str(self._clock_ms() + self._time_offset_ms)),
             ])
             query = urlencode(query_params)
-            signature = hmac.new(
-                self._api_secret,
-                query.encode("utf-8"),
-                hashlib.sha256,
-            ).hexdigest()
-            query = f"{query}&signature={signature}" if query else f"signature={signature}"
+            signature = self._sign(query)
+            signed_signature = urlencode({"signature": signature})
+            query = f"{query}&{signed_signature}" if query else signed_signature
             headers["X-MBX-APIKEY"] = self._api_key
         else:
             query = urlencode(query_params)
@@ -209,3 +404,7 @@ class BinanceSpotReadOnlyClient:
                 f"Binance rejected the read-only request (error code {payload['code']})"
             )
         return payload
+
+
+# Backwards-compatible import name. New code should use BinanceSpotClient.
+BinanceSpotReadOnlyClient = BinanceSpotClient

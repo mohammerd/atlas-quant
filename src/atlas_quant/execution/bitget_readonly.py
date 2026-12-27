@@ -1,9 +1,9 @@
-"""Read-only Bitget Unified Trading Account (UTA) client.
+"""Authenticated Bitget UTA client with a Spot-only order allowlist.
 
-Uses only signed GET requests to UTA account-info and account-assets endpoints.
-No spot/margin/futures order, transfer, deposit or withdrawal endpoints are
-implemented. The API key should be configured with UTA management read-only
-permission and an IP allowlist.
+Uses signed UTA account reads and a strict Spot-only order endpoint allowlist.
+Use separate API keys: read-only UTA management for account balances, and
+read/write UTA trade for Spot orders. Neither key receives withdrawal, transfer,
+or account-management write permission.
 """
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from collections.abc import Callable, Sequence
+from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -22,7 +24,7 @@ _BASE_URL = "https://api.bitget.com"
 
 
 class BitgetReadOnlyError(RuntimeError):
-    """A safe, secret-free error from Bitget's read-only client."""
+    """A safe, secret-free error from Bitget account or Spot order access."""
 
 
 def _urlopen_bytes(request: Request, timeout: float) -> bytes:
@@ -41,10 +43,10 @@ def _json_payload(raw: bytes) -> object:
         raise BitgetReadOnlyError("Bitget returned a non-JSON response") from None
 
 
-class BitgetUTAReadOnlyClient:
-    """Read-only client for Bitget UTA account details and assets."""
+class BitgetUTAClient:
+    """Bitget UTA client with separate-key account reads and Spot trade access."""
 
-    __slots__ = ("_api_key", "_api_secret", "_passphrase", "_timeout", "_transport", "_clock_ms")
+    __slots__ = ("_api_key", "_api_secret", "_passphrase", "_timeout", "_transport", "_clock_ms", "_account_scope_verified", "_trade_scope_verified")
 
     def __init__(
         self,
@@ -71,9 +73,11 @@ class BitgetUTAReadOnlyClient:
         self._timeout = timeout
         self._transport = transport or _urlopen_bytes
         self._clock_ms = clock_ms or _timestamp_ms
+        self._account_scope_verified = False
+        self._trade_scope_verified = False
 
     def __repr__(self) -> str:
-        return f"BitgetUTAReadOnlyClient(timeout={self._timeout!r}, mode='read_only')"
+        return f"BitgetUTAClient(timeout={self._timeout!r}, mode='spot_trade_only')"
 
     def fetch_account_info(self) -> dict[str, object]:
         """Read account key permission metadata and IP allowlist."""
@@ -99,57 +103,282 @@ class BitgetUTAReadOnlyClient:
             )
         return payload
 
-    def verify_read_only_permissions(self) -> dict[str, object]:
-        """Fail closed unless key metadata confirms read-only and no trade/withdraw scope."""
+    def verify_account_read_permissions(self) -> dict[str, object]:
+        """Require a read-only UTA management key for balances and account settings."""
         payload = self.fetch_account_info()
         data = payload.get("data")
         if not isinstance(data, dict):
             raise BitgetReadOnlyError("Bitget account-info response omitted permission metadata")
-        if data.get("permType") != "read-only":
-            raise BitgetReadOnlyError(
-                "Bitget API key is not marked read-only; do not connect this key to Atlas"
-            )
         permissions = data.get("permissions")
-        if not isinstance(permissions, list) or any(not isinstance(item, str) for item in permissions):
-            raise BitgetReadOnlyError("Bitget API key permissions are missing or malformed")
-        granted = set(permissions)
-        if "uta_mgt" not in granted:
+        if (
+            data.get("permType") != "read-only"
+            or not isinstance(permissions, list)
+            or set(permissions) != {"uta_mgt"}
+        ):
             raise BitgetReadOnlyError(
-                "Bitget API key is missing UTA management read permission"
-            )
-        if granted != {"uta_mgt"}:
-            raise BitgetReadOnlyError(
-                "Bitget API key has non-read permissions; only UTA management read-only is allowed"
+                "Bitget account key must be read-only with UTA management permission only"
             )
         ip_whitelist = data.get("ips")
         if not isinstance(ip_whitelist, str) or not ip_whitelist.strip():
             raise BitgetReadOnlyError(
-                "Bitget API key must have an IP whitelist before Atlas can connect it"
+                "Bitget account-read key must have a trusted IP whitelist"
             )
+        user_id = data.get("userId")
+        if not isinstance(user_id, str) or not user_id:
+            raise BitgetReadOnlyError("Bitget account-read key response omitted the account UID")
+        self._account_scope_verified = True
         return {
-            "permType": data["permType"],
+            "user_id": user_id,
+            "permType": "read-only",
             "permissions": ["uta_mgt"],
             "ip_whitelist_configured": True,
+            "account_read": True,
+            "trading": False,
             "withdraw_permission": False,
-            "trade_permission": False,
+            "transfer_permission": False,
         }
 
-    def _get(
+    def verify_spot_trading_permissions(self) -> dict[str, object]:
+        """Require a read/write UTA trade key with no management or fund scopes."""
+        payload = self.fetch_account_info()
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise BitgetReadOnlyError("Bitget account-info response omitted permission metadata")
+        permissions = data.get("permissions")
+        if (
+            data.get("permType") != "read-and-write"
+            or not isinstance(permissions, list)
+            or set(permissions) != {"uta_trade"}
+        ):
+            raise BitgetReadOnlyError(
+                "Bitget trading key must be read-and-write with UTA trade permission only"
+            )
+        ip_whitelist = data.get("ips")
+        if not isinstance(ip_whitelist, str) or not ip_whitelist.strip():
+            raise BitgetReadOnlyError(
+                "Bitget trading key must have a trusted IP whitelist before Atlas can connect it"
+            )
+        user_id = data.get("userId")
+        if not isinstance(user_id, str) or not user_id:
+            raise BitgetReadOnlyError("Bitget trading key response omitted the account UID")
+        self._trade_scope_verified = True
+        return {
+            "user_id": user_id,
+            "permType": "read-and-write",
+            "permissions": ["uta_trade"],
+            "ip_whitelist_configured": True,
+            "spot_trading": True,
+            "withdraw_permission": False,
+            "transfer_permission": False,
+            "management_write_scope": False,
+            "atlas_order_scope": "SPOT",
+        }
+
+    def fetch_open_orders(
+        self, *, symbol: str | None = None, limit: int = 100
+    ) -> dict[str, object]:
+        """Read open Spot orders; requires the UTA trade read scope."""
+        self._require_trade_read_scope()
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        params = [("category", "SPOT"), ("limit", str(limit))]
+        if symbol is not None:
+            params.append(("symbol", self._validated_symbol(symbol)))
+        payload = self._get("/api/v3/trade/unfilled-orders", params=params)
+        self._validate_trade_list(payload, "open-orders")
+        return payload
+
+    def fetch_order_history(
         self,
+        *,
+        symbol: str | None = None,
+        start_time_ms: int,
+        end_time_ms: int,
+        limit: int = 100,
+    ) -> dict[str, object]:
+        """Read Spot order history for one bounded period within 30 days."""
+        self._require_trade_read_scope()
+        self._validate_time_window(start_time_ms, end_time_ms)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        params = [
+            ("category", "SPOT"),
+            ("startTime", str(start_time_ms)),
+            ("endTime", str(end_time_ms)),
+            ("limit", str(limit)),
+        ]
+        if symbol is not None:
+            params.append(("symbol", self._validated_symbol(symbol)))
+        payload = self._get("/api/v3/trade/history-orders", params=params)
+        self._validate_trade_list(payload, "order-history")
+        return payload
+
+    def fetch_fills(
+        self,
+        *,
+        symbol: str | None = None,
+        start_time_ms: int,
+        end_time_ms: int,
+        limit: int = 100,
+    ) -> dict[str, object]:
+        """Read Spot execution fills for one bounded period within 30 days."""
+        self._validate_time_window(start_time_ms, end_time_ms)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        validated_symbol = self._validated_symbol(symbol) if symbol is not None else None
+        self._require_trade_read_scope()
+        params = [
+            ("category", "SPOT"),
+            ("startTime", str(start_time_ms)),
+            ("endTime", str(end_time_ms)),
+            ("limit", str(limit)),
+        ]
+        if validated_symbol is not None:
+            params.append(("symbol", validated_symbol))
+        payload = self._get("/api/v3/trade/fills", params=params)
+        self._validate_trade_list(payload, "fills")
+        return payload
+
+    def place_spot_order(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: str,
+        client_order_id: str,
+        price: str | None = None,
+        time_in_force: str = "gtc",
+    ) -> dict[str, object]:
+        """Place a UTA Spot order using the stable Atlas client order ID."""
+        self._require_trade_write_scope()
+        ticker = self._validated_symbol(symbol)
+        normalized_side = side.lower()
+        normalized_type = order_type.lower()
+        if normalized_side not in {"buy", "sell"}:
+            raise ValueError("side must be buy or sell")
+        if normalized_type not in {"market", "limit"}:
+            raise ValueError("order_type must be market or limit")
+        try:
+            amount = Decimal(quantity)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("quantity must be a positive decimal string") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("quantity must be a positive decimal string")
+        if not isinstance(client_order_id, str) or not re.fullmatch(
+            r"[.A-Z:/a-z0-9_-]{1,32}", client_order_id
+        ):
+            raise ValueError("client_order_id must match Bitget's 1-32 character clientOid format")
+        body: dict[str, str] = {
+            "category": "SPOT",
+            "symbol": ticker,
+            "orderType": normalized_type,
+            "qty": str(quantity),
+            "side": normalized_side,
+            "clientOid": client_order_id,
+        }
+        if normalized_type == "limit":
+            if price is None:
+                raise ValueError("limit orders require price")
+            try:
+                price_value = Decimal(price)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("price must be a positive decimal string") from None
+            if not price_value.is_finite() or price_value <= 0:
+                raise ValueError("price must be a positive decimal string")
+            if time_in_force not in {"gtc", "ioc", "fok", "post_only"}:
+                raise ValueError("unsupported Spot limit time-in-force")
+            body["price"] = str(price)
+            body["timeInForce"] = time_in_force
+        elif price is not None:
+            raise ValueError("market orders must not specify price")
+        return self._post_json("/api/v3/trade/place-order", body)
+
+    def fetch_order_by_client_id(self, *, client_order_id: str) -> dict[str, object]:
+        """Reconcile a Spot order by Bitget clientOid."""
+        self._require_trade_read_scope()
+        if not isinstance(client_order_id, str) or not re.fullmatch(
+            r"[.A-Z:/a-z0-9_-]{1,32}", client_order_id
+        ):
+            raise ValueError("client_order_id must match Bitget's clientOid format")
+        payload = self._get(
+            "/api/v3/trade/order-info",
+            params=(("category", "SPOT"), ("clientOid", client_order_id)),
+        )
+        if not isinstance(payload.get("data"), dict):
+            raise BitgetReadOnlyError("Bitget returned an unexpected order query response")
+        return payload
+
+    def cancel_order_by_client_id(self, *, client_order_id: str) -> dict[str, object]:
+        """Cancel one UTA Spot order by Bitget clientOid."""
+        self._require_trade_write_scope()
+        if not isinstance(client_order_id, str) or not re.fullmatch(
+            r"[.A-Z:/a-z0-9_-]{1,32}", client_order_id
+        ):
+            raise ValueError("client_order_id must match Bitget's clientOid format")
+        return self._post_json(
+            "/api/v3/trade/cancel-order",
+            {"category": "SPOT", "clientOid": client_order_id},
+        )
+
+    def _require_trade_write_scope(self) -> None:
+        """Require the separate read/write UTA trade key, never a management key."""
+        if self._trade_scope_verified:
+            return
+        payload = self.fetch_account_info()
+        data = payload.get("data")
+        permissions = data.get("permissions") if isinstance(data, dict) else None
+        if (
+            not isinstance(data, dict)
+            or data.get("permType") != "read-and-write"
+            or not isinstance(permissions, list)
+            or set(permissions) != {"uta_trade"}
+            or not isinstance(data.get("ips"), str)
+            or not data.get("ips", "").strip()
+        ):
+            raise BitgetReadOnlyError(
+                "Bitget UTA Spot order permission requires a trade-only read/write key with IP whitelist"
+            )
+
+    def _post_json(self, path: str, body: dict[str, str]) -> dict[str, object]:
+        """POST allowlisted UTA Spot order routes; no account or wallet mutation routes."""
+        if path not in {"/api/v3/trade/place-order", "/api/v3/trade/cancel-order"}:
+            raise ValueError("unsupported Bitget Spot order operation")
+        payload = self._request("POST", path, body=body)
+        data = payload.get("data")
+        if path.endswith("place-order") and not isinstance(data, dict):
+            raise BitgetReadOnlyError("Bitget accepted no parseable order acknowledgement")
+        if not isinstance(data, dict):
+            raise BitgetReadOnlyError("Bitget returned an unexpected order operation response")
+        return payload
+
+    def _request(
+        self,
+        method: str,
         path: str,
         *,
         params: Sequence[tuple[str, str]] = (),
+        body: dict[str, str] | None = None,
     ) -> dict[str, object]:
-        if path not in {
-            "/api/v3/account/info",
-            "/api/v3/account/assets",
-            "/api/v3/account/settings",
-        }:
-            raise ValueError("unsupported Bitget UTA read-only path")
+        """Sign a fixed allowlist of account reads and Spot order routes."""
+        allowed = {
+            ("GET", "/api/v3/account/info"),
+            ("GET", "/api/v3/account/assets"),
+            ("GET", "/api/v3/account/settings"),
+            ("GET", "/api/v3/trade/unfilled-orders"),
+            ("GET", "/api/v3/trade/history-orders"),
+            ("GET", "/api/v3/trade/fills"),
+            ("GET", "/api/v3/trade/order-info"),
+            ("POST", "/api/v3/trade/place-order"),
+            ("POST", "/api/v3/trade/cancel-order"),
+        }
+        if (method, path) not in allowed:
+            raise ValueError("unsupported Bitget UTA API operation")
         query = urlencode(sorted(params, key=lambda item: item[0]))
-        timestamp = str(self._clock_ms())
         request_path = path + (f"?{query}" if query else "")
-        prehash = f"{timestamp}GET{request_path}"
+        body_text = json.dumps(body, separators=(",", ":"), ensure_ascii=True) if body else ""
+        timestamp = str(self._clock_ms())
+        prehash = f"{timestamp}{method}{request_path}{body_text}"
         digest = hmac.new(
             self._api_secret,
             prehash.encode("utf-8"),
@@ -158,33 +387,88 @@ class BitgetUTAReadOnlyClient:
         signature = base64.b64encode(digest).decode("ascii")
         request = Request(
             f"{_BASE_URL}{request_path}",
+            data=body_text.encode("utf-8") if body_text else None,
             headers={
                 "ACCESS-KEY": self._api_key,
                 "ACCESS-SIGN": signature,
                 "ACCESS-PASSPHRASE": self._passphrase,
                 "ACCESS-TIMESTAMP": timestamp,
                 "locale": "en-US",
+                "Content-Type": "application/json",
                 "Accept": "application/json",
                 "User-Agent": "atlas-quant/0.1.0",
             },
-            method="GET",
+            method=method,
         )
         try:
             raw = self._transport(request, self._timeout)
         except HTTPError as exc:
             raise BitgetReadOnlyError(
-                f"Bitget read-only request failed with HTTP status {exc.code}"
+                f"Bitget Spot order request failed with HTTP status {exc.code}"
             ) from None
         except (URLError, TimeoutError, OSError) as exc:
             raise BitgetReadOnlyError(
-                f"Bitget read-only request could not complete ({type(exc).__name__})"
+                f"Bitget Spot order request could not complete ({type(exc).__name__})"
             ) from None
         payload = _json_payload(raw)
-        if not isinstance(payload, dict):
-            raise BitgetReadOnlyError("Bitget returned an unexpected response shape")
-        code = payload.get("code")
-        if code != "00000":
-            raise BitgetReadOnlyError(
-                f"Bitget rejected the read-only request (code {code!r})"
-            )
+        if not isinstance(payload, dict) or payload.get("code") != "00000":
+            code = payload.get("code") if isinstance(payload, dict) else "unknown"
+            raise BitgetReadOnlyError(f"Bitget rejected the request (code {code!r})")
         return payload
+
+    def _require_trade_read_scope(self) -> None:
+        """Require the separate read/write UTA trade key, never a management key."""
+        if self._trade_scope_verified:
+            return
+        payload = self.fetch_account_info()
+        data = payload.get("data")
+        permissions = data.get("permissions") if isinstance(data, dict) else None
+        if (
+            not isinstance(data, dict)
+            or data.get("permType") != "read-and-write"
+            or not isinstance(permissions, list)
+            or set(permissions) != {"uta_trade"}
+            or not isinstance(data.get("ips"), str)
+            or not data.get("ips", "").strip()
+        ):
+            raise BitgetReadOnlyError(
+                "Bitget UTA trade read permission requires a separate trade-only read/write key"
+            )
+
+    @staticmethod
+    def _validate_trade_list(payload: dict[str, object], name: str) -> None:
+        data = payload.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+            raise BitgetReadOnlyError(f"Bitget returned an unexpected {name} response")
+
+    @staticmethod
+    def _validated_symbol(symbol: str) -> str:
+        if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]{5,20}", symbol.upper()):
+            raise ValueError("symbol must be an uppercase spot pair such as BTCUSDT")
+        return symbol.upper()
+
+    @staticmethod
+    def _validate_time_window(start_time_ms: int, end_time_ms: int) -> None:
+        if (
+            isinstance(start_time_ms, bool)
+            or isinstance(end_time_ms, bool)
+            or not isinstance(start_time_ms, int)
+            or not isinstance(end_time_ms, int)
+            or start_time_ms <= 0
+            or end_time_ms <= start_time_ms
+            or end_time_ms - start_time_ms > 30 * 24 * 60 * 60 * 1000
+        ):
+            raise ValueError("time range must be positive and no longer than 30 days")
+
+    def _get(
+        self,
+        path: str,
+        *,
+        params: Sequence[tuple[str, str]] = (),
+    ) -> dict[str, object]:
+        return self._request("GET", path, params=params)
+
+
+
+# Backwards-compatible import name. New code should use BitgetUTAClient.
+BitgetUTAReadOnlyClient = BitgetUTAClient

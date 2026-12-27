@@ -274,6 +274,206 @@ class AgentMessage(Base):
 
 
 
+
+class StoredExchangeConnection(Base):
+    """Encrypted, workspace-owned read-only exchange account credentials."""
+
+    __tablename__ = "exchange_connections"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "exchange",
+            "credential_fingerprint",
+            name="uq_exchange_connections_workspace_credential",
+        ),
+        CheckConstraint(
+            "exchange IN ('binance_spot', 'bitget_uta')",
+            name="ck_exchange_connections_exchange",
+        ),
+        CheckConstraint(
+            "status IN ('connected', 'revoked', 'permission_changed')",
+            name="ck_exchange_connections_status",
+        ),
+        CheckConstraint("length(label) BETWEEN 1 AND 80", name="ck_exchange_connections_label"),
+        CheckConstraint("length(credential_fingerprint) = 64", name="ck_exchange_connections_fingerprint"),
+        Index("ix_exchange_connections_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    exchange: Mapped[str] = mapped_column(String(24), nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    api_key_hint: Mapped[str] = mapped_column(String(8), nullable=False)
+    credential_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_key_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    permission_summary: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="connected")
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class StoredExchangeAccountSnapshot(Base):
+    """Append-only normalized account snapshot captured from a connected exchange."""
+
+    __tablename__ = "exchange_account_snapshots"
+    __table_args__ = (
+        CheckConstraint(
+            "exchange IN ('binance_spot', 'bitget_uta')",
+            name="ck_exchange_account_snapshots_exchange",
+        ),
+        CheckConstraint(
+            "length(content_hash) = 64",
+            name="ck_exchange_account_snapshots_content_hash",
+        ),
+        Index(
+            "ix_exchange_account_snapshots_workspace_connection_time",
+            "workspace_id",
+            "connection_id",
+            "captured_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("exchange_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    exchange: Mapped[str] = mapped_column(String(24), nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class StoredExecutionOrder(Base):
+    """Workspace-scoped live Spot order lifecycle record."""
+
+    __tablename__ = "execution_orders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "intent_id", name="uq_execution_orders_workspace_intent"),
+        UniqueConstraint("order_id", "workspace_id", name="uq_execution_orders_id_workspace"),
+        CheckConstraint(
+            "state IN ('awaiting_approval', 'blocked', 'approved', 'submitting', 'unknown', "
+            "'submitted', 'partially_filled', 'filled', 'cancelled', 'rejected')",
+            name="ck_execution_orders_state",
+        ),
+        CheckConstraint("length(fingerprint) = 64", name="ck_execution_orders_fingerprint"),
+        Index("ix_execution_orders_workspace_created", "workspace_id", "created_at"),
+        Index("ix_execution_orders_workspace_state", "workspace_id", "state"),
+    )
+
+    order_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    intent_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_order_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_json: Mapped[str] = mapped_column(Text, nullable=False)
+    pretrade_json: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approval_actor_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    venue_order_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    receipt_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class StoredExecutionEvent(Base):
+    """Append-only hash-chained event for one live execution order."""
+
+    __tablename__ = "execution_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["order_id", "workspace_id"],
+            ["execution_orders.order_id", "execution_orders.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_execution_events_order_workspace",
+        ),
+        UniqueConstraint("order_id", "sequence_number", name="uq_execution_events_sequence"),
+        CheckConstraint("sequence_number >= 1", name="ck_execution_events_sequence"),
+        CheckConstraint("length(previous_hash) = 64", name="ck_execution_events_previous_hash"),
+        CheckConstraint("length(event_hash) = 64", name="ck_execution_events_hash"),
+        Index("ix_execution_events_workspace_time", "workspace_id", "occurred_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    order_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class StoredExecutionHalt(Base):
+    """Current workspace emergency-stop state."""
+
+    __tablename__ = "execution_halts"
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    halted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class StoredExecutionHaltEvent(Base):
+    """Append-only hash-chained history of workspace halt/resume operations."""
+
+    __tablename__ = "execution_halt_events"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "sequence_number", name="uq_execution_halt_events_sequence"),
+        CheckConstraint("sequence_number >= 1", name="ck_execution_halt_events_sequence"),
+        CheckConstraint("length(previous_hash) = 64", name="ck_execution_halt_events_previous_hash"),
+        CheckConstraint("length(event_hash) = 64", name="ck_execution_halt_events_hash"),
+        Index("ix_execution_halt_events_workspace_time", "workspace_id", "occurred_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    halted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class StoredTradingMandate(Base):
     """Immutable, workspace-owned human-approved mandate terms and revocation state."""
 
