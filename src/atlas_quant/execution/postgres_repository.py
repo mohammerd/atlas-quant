@@ -12,12 +12,20 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from atlas_quant.api.models import (
     StoredExecutionEvent,
+    StoredExecutionFill,
     StoredExecutionHalt,
     StoredExecutionHaltEvent,
     StoredExecutionOrder,
     Workspace,
 )
-from atlas_quant.execution.contracts import BrokerOrderReceipt, ExecutionRecord, ExecutionState
+from atlas_quant.compliance.policy import Side
+from atlas_quant.execution.contracts import (
+    BrokerFee,
+    BrokerFill,
+    BrokerOrderReceipt,
+    ExecutionRecord,
+    ExecutionState,
+)
 from atlas_quant.execution.repository import (
     ExecutionHalted,
     ExecutionIntegrityError,
@@ -530,6 +538,134 @@ class PostgreSQLExecutionRepository:
             )
             db.flush()
             return self._record(row)
+
+    def record_fills(
+        self,
+        order_id: str,
+        fills: tuple[BrokerFill, ...],
+        *,
+        workspace_id: str,
+    ) -> int:
+        """Persist provider fills idempotently and append one audit event per new fill."""
+        if not isinstance(fills, tuple) or any(not isinstance(fill, BrokerFill) for fill in fills):
+            raise TypeError("fills must be a tuple of BrokerFill values")
+        inserted = 0
+        with self._session_factory() as db, db.begin():
+            parsed_workspace = self._workspace_lock(db, workspace_id)
+            row = db.scalar(
+                select(StoredExecutionOrder).where(
+                    StoredExecutionOrder.order_id == order_id,
+                    StoredExecutionOrder.workspace_id == parsed_workspace,
+                ).with_for_update()
+            )
+            if row is None:
+                raise KeyError(f"execution order not found in workspace: {order_id}")
+            if row.venue_order_id is None:
+                raise ExecutionStateError("order has no confirmed venue order ID for fill reconciliation")
+            request = json.loads(row.request_json)
+            requested_quantity = Decimal(request["quantity"])
+            existing_rows = db.scalars(
+                select(StoredExecutionFill).where(
+                    StoredExecutionFill.order_id == order_id,
+                    StoredExecutionFill.workspace_id == parsed_workspace,
+                ).with_for_update()
+            ).all()
+            total_quantity = sum((Decimal(item.quantity) for item in existing_rows), Decimal("0"))
+            for fill in fills:
+                if (
+                    fill.client_order_id != row.client_order_id
+                    or fill.venue_order_id != row.venue_order_id
+                    or fill.instrument_id != request["instrument_id"]
+                    or fill.side.value != request["side"]
+                ):
+                    raise ExecutionIntegrityError("provider fill does not match the persisted order")
+                payload = fill.to_payload()
+                digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+                existing = db.scalar(
+                    select(StoredExecutionFill).where(
+                        StoredExecutionFill.order_id == order_id,
+                        StoredExecutionFill.workspace_id == parsed_workspace,
+                        StoredExecutionFill.provider == fill.provider,
+                        StoredExecutionFill.provider_fill_id == fill.provider_fill_id,
+                    ).with_for_update()
+                )
+                if existing is not None:
+                    if existing.content_hash != digest:
+                        raise ExecutionIntegrityError("provider fill ID was reused with different contents")
+                    continue
+                if total_quantity + fill.quantity > requested_quantity:
+                    raise ExecutionIntegrityError("provider fills exceed the requested order quantity")
+                db.add(StoredExecutionFill(
+                    order_id=order_id,
+                    workspace_id=parsed_workspace,
+                    provider=fill.provider,
+                    provider_fill_id=fill.provider_fill_id,
+                    venue_order_id=fill.venue_order_id,
+                    client_order_id=fill.client_order_id,
+                    instrument_id=fill.instrument_id,
+                    side=fill.side.value,
+                    quantity=str(fill.quantity),
+                    price=str(fill.price),
+                    fees=[fee.to_payload() for fee in fill.fees],
+                    executed_at=fill.executed_at,
+                    payload=payload,
+                    content_hash=digest,
+                ))
+                db.flush()
+                self._append_order_event(
+                    db,
+                    order_id=order_id,
+                    workspace_id=parsed_workspace,
+                    event_type="provider_fill_recorded",
+                    occurred_at=fill.executed_at,
+                    payload={
+                        "provider": fill.provider,
+                        "provider_fill_id": fill.provider_fill_id,
+                        "content_hash": digest,
+                    },
+                )
+                total_quantity += fill.quantity
+                inserted += 1
+        return inserted
+
+    def list_fills(self, order_id: str, *, workspace_id: str) -> list[BrokerFill]:
+        try:
+            parsed_workspace = UUID(workspace_id)
+        except (TypeError, ValueError):
+            raise ValueError("workspace_id must be a UUID") from None
+        with self._session_factory() as db:
+            rows = db.scalars(
+                select(StoredExecutionFill)
+                .where(
+                    StoredExecutionFill.order_id == order_id,
+                    StoredExecutionFill.workspace_id == parsed_workspace,
+                )
+                .order_by(
+                    StoredExecutionFill.executed_at.asc(),
+                    StoredExecutionFill.provider_fill_id.asc(),
+                )
+            ).all()
+            return [
+                BrokerFill(
+                    provider=str(row.payload["provider"]),
+                    provider_fill_id=str(row.payload["provider_fill_id"]),
+                    venue_order_id=str(row.payload["venue_order_id"]),
+                    client_order_id=str(row.payload["client_order_id"]),
+                    instrument_id=str(row.payload["instrument_id"]),
+                    side=Side(str(row.payload["side"])),
+                    quantity=Decimal(str(row.payload["quantity"])),
+                    price=Decimal(str(row.payload["price"])),
+                    fees=tuple(
+                        BrokerFee(
+                            currency=str(fee["currency"]),
+                            amount=Decimal(str(fee["amount"])),
+                        )
+                        for fee in row.payload.get("fees", [])
+                    ),
+                    executed_at=_as_utc(row.executed_at),
+                )
+                for row in rows
+            ]
 
     def verify_audit_chain(self, order_id: str, *, workspace_id: str) -> bool:
         parsed_workspace = UUID(workspace_id)
