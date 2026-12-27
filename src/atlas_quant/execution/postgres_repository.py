@@ -75,6 +75,7 @@ class PostgreSQLExecutionRepository:
             venue_order_id=row.venue_order_id,
             receipt_json=row.receipt_json,
             account_connection_id=row.account_connection_id,
+            account_credential_fingerprint=row.account_credential_fingerprint,
         )
 
     @staticmethod
@@ -271,6 +272,7 @@ class PostgreSQLExecutionRepository:
         approved_at: datetime,
         expires_at: datetime,
         account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
     ) -> ExecutionRecord:
         if actor_type not in {"human", "mandate"}:
             raise ExecutionStateError("approval must come from a human or a verified human-approved mandate")
@@ -282,6 +284,13 @@ class PostgreSQLExecutionRepository:
             not account_connection_id.strip() or len(account_connection_id) > 128
         ):
             raise ValueError("account_connection_id must be a non-empty identifier")
+        if account_credential_fingerprint is not None and (
+            len(account_credential_fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint)
+        ):
+            raise ValueError("account_credential_fingerprint must be a lowercase SHA-256 digest")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
         with self._session_factory() as db, db.begin():
             parsed_workspace = self._workspace_lock(db, workspace_id)
             row = db.scalar(select(StoredExecutionOrder).where(
@@ -296,12 +305,20 @@ class PostgreSQLExecutionRepository:
                 raise ExecutionIntegrityError("approval fingerprint does not match the proposal")
             if (
                 row.account_connection_id is not None
-                and row.account_connection_id != account_connection_id
+                and (
+                    row.account_connection_id != account_connection_id
+                    or row.account_credential_fingerprint != account_credential_fingerprint
+                )
             ):
-                raise ExecutionIntegrityError("execution order is already bound to a different account")
-            if actor_type == "mandate" and account_connection_id is None:
-                raise ExecutionStateError("mandate-authorized orders require an exchange account binding")
+                raise ExecutionIntegrityError("execution order is already bound to different account credentials")
+            if actor_type == "mandate" and (
+                account_connection_id is None or account_credential_fingerprint is None
+            ):
+                raise ExecutionStateError("mandate-authorized orders require a credential-bound exchange account")
             row.account_connection_id = account_connection_id or row.account_connection_id
+            row.account_credential_fingerprint = (
+                account_credential_fingerprint or row.account_credential_fingerprint
+            )
             row.state = ExecutionState.APPROVED.value
             row.approval_actor_id = actor_id
             row.approved_at = approved_at.astimezone(UTC)
@@ -319,6 +336,7 @@ class PostgreSQLExecutionRepository:
                     "expires_at": _iso(expires_at),
                     "authority": actor_type,
                     "account_connection_id": row.account_connection_id,
+                    "account_credential_fingerprint": row.account_credential_fingerprint,
                 },
             )
             db.flush()

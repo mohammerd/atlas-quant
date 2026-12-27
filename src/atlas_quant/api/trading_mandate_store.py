@@ -85,6 +85,7 @@ def _mandate_payload(mandate: TradingMandate) -> dict[str, object]:
     }
     if mandate.account_connection_id is not None:
         payload["account_connection_id"] = mandate.account_connection_id
+        payload["account_credential_fingerprint"] = mandate.account_credential_fingerprint
     return payload
 
 
@@ -139,6 +140,10 @@ def _domain_mandate(record: StoredTradingMandate) -> TradingMandate:
             account_connection_id=(
                 str(payload["account_connection_id"])
                 if payload.get("account_connection_id") is not None else None
+            ),
+            account_credential_fingerprint=(
+                str(payload["account_credential_fingerprint"])
+                if payload.get("account_credential_fingerprint") is not None else None
             ),
         )
     except (KeyError, TypeError, ValueError, DecimalException) as exc:

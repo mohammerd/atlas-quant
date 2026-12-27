@@ -229,7 +229,11 @@ def approve_trading_mandate(
                 status_code=404,
                 detail="Exchange connection not found in this workspace",
             )
-        if account_connection.status != "connected" or not account_connection.credential_ciphertext:
+        if (
+            account_connection.status != "connected"
+            or account_connection.revoked_at is not None
+            or not account_connection.credential_ciphertext
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="Only an active exchange connection can be assigned to a trading mandate",
@@ -238,6 +242,7 @@ def approve_trading_mandate(
             mandate_id=uuid4().hex,
             workspace_id=str(workspace_id),
             account_connection_id=str(payload.account_connection_id),
+            account_credential_fingerprint=account_connection.credential_fingerprint,
             strategy_id=payload.strategy_id,
             strategy_version=payload.strategy_version,
             instrument_ids=tuple(payload.instrument_ids),

@@ -315,6 +315,7 @@ def test_http_mandate_approval_requires_authenticated_human_and_confirmation(tmp
         payload = created.json()
         assert payload["status"] == "active"
         assert payload["account_connection_id"] == str(TEST_CONNECTION_ID)
+        assert "account_credential_fingerprint" not in payload
         assert payload["audit_chain_verified"] is True
         assert payload["order_submission_enabled"] is False
 

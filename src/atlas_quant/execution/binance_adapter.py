@@ -84,9 +84,11 @@ class BinanceSpotBrokerAdapter:
         client: BinanceSpotClient,
         *,
         account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
     ) -> None:
         self._client = client
         self.account_connection_id = account_connection_id
+        self.account_credential_fingerprint = account_credential_fingerprint
 
     def submit_order(
         self,
