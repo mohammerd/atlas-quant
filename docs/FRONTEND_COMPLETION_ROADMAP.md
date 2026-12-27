@@ -1,7 +1,7 @@
 # Frontend completion roadmap
 
 **Status:** Design foundation, mobile navigation/accessibility, reusable tables and paper-workspace improvements are merged; final workflow QA and authenticated API integration remain.  
-**Scope:** Next.js dashboard in `apps/dashboard`  
+**Scope:** Next.js dashboard in the separate `atlas-quant-web` repository  
 **Product boundary:** Research, historical simulation and portfolio analysis only. This roadmap does not authorize live trading or money movement.
 
 ## Design-system decision
@@ -61,7 +61,7 @@ Acceptance: every displayed result identifies its source dataset, configuration,
 - Verify contrast and status communication without colour alone.
 - Playwright browser tests cover the mobile navigation drawer, keyboard focus containment, Escape dismissal, focus restoration, route navigation, skip-to-content behaviour and the production paper-workspace boundary.
 - Extend browser coverage across dataset inspection, experiment history, paper portfolio, theme switching and narrow-screen overflow checks.
-- Run Dashboard CI: TypeScript, ESLint and a production Next.js build.
+- Run Web CI in `atlas-quant-web`: TypeScript, ESLint, a production Next.js build and Playwright browser tests.
 - Review third-party notices, accessible labels, dependency licences and bundle size.
 
 Acceptance: the frontend is a polished local research application with complete, truthful UI states and repeatable CI.
@@ -80,4 +80,4 @@ Keep data schemas versioned and keep all financial calculations and policy decis
 
 ## What remains outside this frontend phase
 
-Authentication, shared PostgreSQL storage, background workers, remote multi-user access and any live exchange/broker integration belong to the separate backend phase. Do not expose the current localhost-only file APIs as a public service. Live execution remains a separately reviewed future capability, not a frontend feature.
+Neon Managed Better Auth UI and backend token verification have been implemented across the separate web and API repositories. Shared dataset/experiment storage, background research workers, remote multi-user access and any live exchange/broker integration remain separate backend milestones. Do not expose the current localhost-only file APIs as a public service. Live execution remains a separately reviewed future capability, not a frontend feature.

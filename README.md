@@ -7,6 +7,8 @@ Atlas is a local-first quantitative research and paper-portfolio platform. It he
 The product is designed for disciplined research rather than casino-style trading mechanics: no borrowing, margin, leverage, short selling, or derivatives. It separates research from execution and keeps missing or uncertain evidence visible instead of silently treating it as verified.
 
 
+The Python engine and FastAPI backend live in this repository. The independent Next.js application is maintained in [atlas-quant-web](https://github.com/mohammerd/atlas-quant-web) and connects to this API over the versioned `/api/v1` interface.
+
 ## Product principles
 
 - **Cash-funded and long-only:** the paper portfolio does not borrow, use margin, or create short positions.
