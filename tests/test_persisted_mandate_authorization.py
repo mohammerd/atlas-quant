@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from atlas_quant.api.mandate_authorization import authorize_persisted_mandate
 from atlas_quant.api.models import (
     Base,
+    StoredExchangeConnection,
     TradingMandateEvent,
     User,
     WorkspaceMembership,
@@ -36,6 +37,7 @@ from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprin
 
 
 NOW = datetime(2026, 12, 26, 8, 0, tzinfo=UTC)
+TEST_CONNECTION_ID = UUID("00000000-0000-4000-8000-000000000002")
 
 
 @pytest.fixture
@@ -155,7 +157,27 @@ def make_snapshot(*, market_data_at=NOW - timedelta(seconds=5)) -> MandateAccoun
 
 
 def persist_mandate(db, owner, workspace, **changes):
-    mandate = make_mandate(owner.id, workspace.id, **changes)
+    connection = StoredExchangeConnection(
+        id=TEST_CONNECTION_ID,
+        workspace_id=workspace.id,
+        created_by_user_id=owner.id,
+        exchange="binance_spot",
+        label="Test Binance",
+        api_key_hint="1234",
+        credential_fingerprint="b" * 64,
+        credential_ciphertext="encrypted-test-credentials",
+        credential_key_version=1,
+        permission_summary={"spot_trading": True, "withdrawals": False},
+        status="connected",
+    )
+    db.add(connection)
+    db.flush()
+    mandate = make_mandate(
+        owner.id,
+        workspace.id,
+        account_connection_id=str(TEST_CONNECTION_ID),
+        **changes,
+    )
     record = create_trading_mandate(
         db,
         user_id=owner.id,
@@ -175,6 +197,7 @@ def test_persisted_mandate_authorizes_order_only_after_audit_verification(db_ses
         user_id=owner.id,
         workspace_id=workspace.id,
         mandate_id=mandate.mandate_id,
+        account_connection_id=TEST_CONNECTION_ID,
         request=request,
         pretrade=make_pretrade(request),
         snapshot=make_snapshot(),
@@ -186,6 +209,19 @@ def test_persisted_mandate_authorizes_order_only_after_audit_verification(db_ses
     assert decision.mandate_id == mandate.mandate_id
     assert decision.mandate_fingerprint == mandate.fingerprint
     assert decision.order_notional == Decimal("200")
+    assert decision.account_connection_id == str(TEST_CONNECTION_ID)
+    with pytest.raises(TradingMandateIntegrityError, match="not bound to this exact exchange account"):
+        authorize_persisted_mandate(
+            db_session,
+            user_id=owner.id,
+            workspace_id=workspace.id,
+            mandate_id=mandate.mandate_id,
+            account_connection_id=uuid4(),
+            request=request,
+            pretrade=make_pretrade(request),
+            snapshot=make_snapshot(),
+            now=NOW,
+        )
     # This bridge returns a decision only; it never submits an order.
     assert not hasattr(decision, "venue_order_id")
 
@@ -208,6 +244,7 @@ def test_revoked_persisted_mandate_blocks_new_authorization(db_session):
         user_id=owner.id,
         workspace_id=workspace.id,
         mandate_id=mandate.mandate_id,
+        account_connection_id=TEST_CONNECTION_ID,
         request=request,
         pretrade=make_pretrade(request),
         snapshot=make_snapshot(),
@@ -228,6 +265,7 @@ def test_expired_persisted_mandate_blocks_new_authorization(db_session):
         user_id=owner.id,
         workspace_id=workspace.id,
         mandate_id=mandate.mandate_id,
+        account_connection_id=TEST_CONNECTION_ID,
         request=request,
         pretrade=make_pretrade(request),
         snapshot=make_snapshot(),
@@ -257,6 +295,7 @@ def test_corrupted_mandate_audit_is_rejected_before_policy_evaluation(db_session
             user_id=owner.id,
             workspace_id=workspace.id,
             mandate_id=mandate.mandate_id,
+            account_connection_id=TEST_CONNECTION_ID,
             request=request,
             pretrade=make_pretrade(request),
             snapshot=make_snapshot(),
@@ -284,6 +323,7 @@ def test_non_admin_workspace_member_cannot_use_persisted_mandate_bridge(db_sessi
             user_id=viewer.id,
             workspace_id=workspace.id,
             mandate_id=mandate.mandate_id,
+            account_connection_id=TEST_CONNECTION_ID,
             request=request,
             pretrade=make_pretrade(request),
             snapshot=make_snapshot(),
@@ -305,6 +345,7 @@ def test_persisted_mandate_bridge_applies_exact_strategy_and_notional_limits(db_
         user_id=owner.id,
         workspace_id=workspace.id,
         mandate_id=mandate.mandate_id,
+        account_connection_id=TEST_CONNECTION_ID,
         request=request,
         pretrade=make_pretrade(request),
         snapshot=make_snapshot(),
