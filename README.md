@@ -1,8 +1,8 @@
 # Atlas Quant
 
-**Research-first quantitative investing, built around cash-funded and long-only portfolios.**
+**AI-native quantitative research and portfolio intelligence, built for disciplined spot-market trading.**
 
-Atlas is a local-first quantitative research and paper-portfolio platform. It helps researchers prepare market data, test strategies, evaluate models, inspect portfolio assumptions, and retain an auditable record of simulated decisions.
+Atlas is being developed into an autonomous quantitative research and portfolio intelligence system. The current market-data milestone adds a live spot terminal for BTC, ETH and other selected USDT pairs, with exchange-native historical candles and public WebSocket updates from Binance Spot and Bitget Spot. The platform also provides reproducible strategy research, paper simulation and auditable decision foundations.
 
 The product is designed for disciplined research rather than casino-style trading mechanics: no borrowing, margin, leverage, short selling, or derivatives. It separates research from execution and keeps missing or uncertain evidence visible instead of silently treating it as verified.
 
@@ -273,7 +273,7 @@ Agent portfolio and audit reads are scoped to the AgentToolServices instance tha
 
 ## Atlas research dashboard
 
-The responsive analyst dashboard is in apps/dashboard. It uses Next.js App Router, React, TypeScript, Tailwind CSS, repository-owned UI components, Lucide icons, and local-only API routes for development data.
+The responsive Next.js dashboard is maintained in the separate [atlas-quant-web repository](https://github.com/mohammerd/atlas-quant-web). Its Markets workspace reads public spot ticker and candle data from the FastAPI `/api/v1/markets` routes and connects to the selected exchange's public candlestick WebSocket for live updates.
 
 Requires Node.js 22.3 or newer:
 
@@ -283,7 +283,7 @@ npm install
 npm run dev
 ~~~
 
-The dashboard is currently a local preview. It does not connect to live market feeds, a Python service, broker accounts, private exchange APIs, or order execution. Dataset and experiment APIs are disabled outside local development and have no production authentication or role-based access control. Do not expose them remotely.
+The Markets workspace uses live public exchange data and does not require an API key. This is separate from a private exchange-account connection: no real Binance or Bitget account is yet connected to the hosted dashboard, and the private account readers remain read-only source code. Live order submission, account reconciliation and automated execution are not yet production-enabled. Dataset and experiment file APIs remain development-only and must not be exposed remotely.
 
 ## Project structure
 
@@ -300,6 +300,6 @@ The dashboard is currently a local preview. It does not connect to live market f
 
 ## Current limitations
 
-Atlas is a local research and paper-simulation foundation, not a production financial service. Before any external or multi-user deployment, the project still needs licensed and correctly adjusted operational data, independently verified provider and instrument evidence, supervised forward observation, secure authentication and authorization, durable shared storage, backup and recovery, and access-controlled audit infrastructure.
+Atlas now includes a live public spot market-data terminal, but it is not yet a production autonomous trading service. Private exchange credential onboarding, live account and portfolio synchronization, venue-specific order submission, a separate live ledger, supervised trading, secure worker operations, backup and recovery, and audited agent-to-execution integration remain unfinished. Commercial use and redistribution of provider data also require independently verified rights.
 
 Never commit credentials or private datasets. Never treat historical performance, model output, or a software policy pass as proof of future results.
