@@ -84,8 +84,11 @@ def test_postgres_repository_records_workspace_order_and_hash_chain(tmp_path):
             approved_at=NOW,
             expires_at=NOW.replace(minute=5),
             account_connection_id=connection_id,
+            account_credential_fingerprint="c" * 64,
         )
         assert approved.state is ExecutionState.APPROVED
+        assert approved.account_connection_id == connection_id
+        assert approved.account_credential_fingerprint == "c" * 64
         assert approved.account_connection_id == connection_id
         submitting = repository.begin_submit(order.order_id, workspace_id=workspace_id, now=NOW)
         assert submitting.state is ExecutionState.SUBMITTING
