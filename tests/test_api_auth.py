@@ -141,7 +141,7 @@ def test_unverified_banned_or_unapproved_accounts_are_rejected(
         assert session.scalars(select(User)).all() == []
 
 
-def test_production_requires_neon_auth_and_an_explicit_account_allowlist():
+def test_production_requires_neon_auth_and_an_admission_policy():
     with pytest.raises(ValueError, match="NEON_AUTH_BASE_URL"):
         Settings(
             environment="production",
@@ -155,3 +155,58 @@ def test_production_requires_neon_auth_and_an_explicit_account_allowlist():
             neon_auth_base_url="https://auth.example.com/neondb/auth",
             neon_auth_jwks_url="https://auth.example.com/neondb/auth/.well-known/jwks.json",
         )
+
+
+def test_open_registration_accepts_any_verified_email_and_creates_private_workspace(
+    api_app, monkeypatch
+):
+    api_app.state.settings.open_registration = True
+    subject = uuid4()
+    api_app.state.neon_auth_verifier = FakeVerifier(
+        {"sub": str(subject), "iss": "https://auth.example.com"}
+    )
+    monkeypatch.setattr(
+        auth_module,
+        "_load_neon_auth_user",
+        lambda _session, candidate: {
+            "email": "new-researcher@example.com",
+            "name": "New Researcher",
+            "email_verified": True,
+            "banned": False,
+        }
+        if candidate == subject
+        else None,
+    )
+
+    with TestClient(api_app) as client:
+        response = client.get(
+            "/api/v1/me",
+            headers={"Authorization": "Bearer valid-token"},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "new-researcher@example.com"
+    assert len(body["workspaces"]) == 1
+    assert body["workspaces"][0]["name"] == "Atlas Quant"
+    assert body["workspaces"][0]["role"] == "owner"
+
+    with Session(api_app.state.database_engine) as session:
+        users = session.scalars(select(User)).all()
+        identities = session.scalars(select(UserIdentity)).all()
+        workspaces = session.scalars(select(Workspace)).all()
+        assert len(users) == len(identities) == len(workspaces) == 1
+        assert workspaces[0].created_by_user_id == users[0].id
+
+
+def test_production_allows_open_registration_only_when_explicitly_enabled():
+    settings = Settings(
+        environment="production",
+        database_url="postgresql+psycopg://atlas:password@db.example/atlas",
+        neon_auth_base_url="https://auth.example.com/neondb/auth",
+        neon_auth_jwks_url="https://auth.example.com/neondb/auth/.well-known/jwks.json",
+        open_registration=True,
+    )
+
+    assert settings.open_registration is True
+    assert settings.allowed_user_email_set == frozenset()
