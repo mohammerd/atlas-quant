@@ -14,6 +14,8 @@ class BrokerAdapter(Protocol):
     transfer operations through this interface.
     """
 
+    account_connection_id: str | None
+
     def submit_order(
         self,
         request: ExecutionRequest,

@@ -99,8 +99,14 @@ def _decision(request: ExecutionRequest, *, allowed: bool = True) -> PreTradeDec
 
 
 class FakeBroker:
-    def __init__(self, *, fail_submit: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fail_submit: bool = False,
+        account_connection_id: str | None = None,
+    ) -> None:
         self.fail_submit = fail_submit
+        self.account_connection_id = account_connection_id
         self.submissions = 0
         self.receipts: dict[str, BrokerOrderReceipt] = {}
         self.fills: dict[str, tuple[BrokerFill, ...]] = {}
@@ -686,6 +692,7 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         expires_at=NOW + timedelta(days=1),
         approved_by="human-owner-001",
         approved_at=NOW - timedelta(seconds=1),
+        account_connection_id="connection-test-001",
     )
     snapshot = MandateAccountSnapshot(
         quote_currency="USDT",
@@ -700,12 +707,25 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
     authorization = authorize_mandated_order(
         mandate, request, decision, snapshot,
         workspace_id=WORKSPACE, now=NOW,
+        account_connection_id="connection-test-001",
     )
     assert authorization.allowed is True
+    assert authorization.account_connection_id == "connection-test-001"
 
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
     )
+    with pytest.raises(ExecutionApprovalError, match="not bound to this exact exchange account"):
+        service.approve_under_mandate(
+            proposal.order_id,
+            request,
+            decision,
+            mandate,
+            authorization,
+            workspace_id=WORKSPACE,
+            account_connection_id="connection-other-002",
+            now=NOW,
+        )
     approved = service.approve_under_mandate(
         proposal.order_id,
         request,
@@ -713,13 +733,24 @@ def test_human_approved_standing_mandate_can_authorize_bounded_agent_order(tmp_p
         mandate,
         authorization,
         workspace_id=WORKSPACE,
+        account_connection_id="connection-test-001",
         now=NOW,
     )
     assert approved.state is ExecutionState.APPROVED
     assert approved.approval_actor_id == "human-owner-001"
+    assert approved.account_connection_id == "connection-test-001"
 
+    wrong_adapter = FakeBroker(account_connection_id="connection-other-002")
+    with pytest.raises(ExecutionApprovalError, match="adapter does not match"):
+        service.submit(
+            proposal.order_id, request, decision, wrong_adapter,
+            workspace_id=WORKSPACE, now=NOW,
+        )
+    assert wrong_adapter.submissions == 0
+
+    correct_adapter = FakeBroker(account_connection_id="connection-test-001")
     executed = service.submit(
-        proposal.order_id, request, decision, FakeBroker(),
+        proposal.order_id, request, decision, correct_adapter,
         workspace_id=WORKSPACE, now=NOW,
     )
     assert executed.state is ExecutionState.SUBMITTED
@@ -770,6 +801,17 @@ def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path)
     proposal = service.propose(
         request, decision, workspace_id=WORKSPACE, now=NOW
     )
+    with pytest.raises(ExecutionApprovalError, match="not bound to this exact exchange account"):
+        service.approve_under_mandate(
+            proposal.order_id,
+            request,
+            decision,
+            mandate,
+            authorization,
+            workspace_id=WORKSPACE,
+            account_connection_id="connection-test-001",
+            now=NOW,
+        )
     with pytest.raises(ExecutionApprovalError, match="blocked this order"):
         service.approve_under_mandate(
             proposal.order_id,
@@ -778,5 +820,6 @@ def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path)
             mandate,
             replace(authorization, allowed=False, rejection_codes=("INSUFFICIENT_BALANCE",)),
             workspace_id=WORKSPACE,
+            account_connection_id="connection-test-001",
             now=NOW,
         )

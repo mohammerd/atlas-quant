@@ -106,10 +106,19 @@ class SQLiteExecutionRepository:
                 approval_expires_at TEXT,
                 venue_order_id TEXT,
                 receipt_json TEXT,
+                account_connection_id TEXT,
                 UNIQUE(workspace_id, intent_id)
             )
             """
         )
+        order_columns = {
+            row["name"]
+            for row in self._connection.execute("PRAGMA table_info(execution_orders)").fetchall()
+        }
+        if "account_connection_id" not in order_columns:
+            self._connection.execute(
+                "ALTER TABLE execution_orders ADD COLUMN account_connection_id TEXT"
+            )
         self._connection.execute(
             """
             CREATE TABLE IF NOT EXISTS execution_fills (
@@ -257,6 +266,7 @@ class SQLiteExecutionRepository:
             ),
             venue_order_id=row["venue_order_id"],
             receipt_json=row["receipt_json"],
+            account_connection_id=row["account_connection_id"],
         )
 
     def get(self, order_id: str, *, workspace_id: str) -> ExecutionRecord:
@@ -333,6 +343,7 @@ class SQLiteExecutionRepository:
         actor_type: str,
         approved_at: datetime,
         expires_at: datetime,
+        account_connection_id: str | None = None,
     ) -> ExecutionRecord:
         if actor_type not in {"human", "mandate"}:
             raise ExecutionStateError("approval must come from a human or a verified human-approved mandate")
@@ -340,6 +351,10 @@ class SQLiteExecutionRepository:
             raise ValueError("actor_id must not be empty")
         if expires_at <= approved_at:
             raise ValueError("approval expiry must be after approval time")
+        if account_connection_id is not None and (
+            not account_connection_id.strip() or len(account_connection_id) > 128
+        ):
+            raise ValueError("account_connection_id must be a non-empty identifier")
         with self._transaction() as connection:
             row = connection.execute(
                 """
@@ -354,16 +369,24 @@ class SQLiteExecutionRepository:
                 raise ExecutionStateError("order is not awaiting human approval")
             if row["fingerprint"] != fingerprint:
                 raise ExecutionIntegrityError("approval fingerprint does not match the proposal")
+            if (
+                row["account_connection_id"] is not None
+                and row["account_connection_id"] != account_connection_id
+            ):
+                raise ExecutionIntegrityError("execution order is already bound to a different account")
+            if actor_type == "mandate" and account_connection_id is None:
+                raise ExecutionStateError("mandate-authorized orders require an exchange account binding")
+            bound_account = account_connection_id or row["account_connection_id"]
             connection.execute(
                 """
                 UPDATE execution_orders
                 SET state = ?, approval_actor_id = ?, approved_at = ?,
-                    approval_expires_at = ?, updated_at = ?
+                    approval_expires_at = ?, updated_at = ?, account_connection_id = ?
                 WHERE order_id = ? AND workspace_id = ?
                 """,
                 (
                     ExecutionState.APPROVED.value, actor_id, _iso(approved_at),
-                    _iso(expires_at), _iso(approved_at), order_id, workspace_id,
+                    _iso(expires_at), _iso(approved_at), bound_account, order_id, workspace_id,
                 ),
             )
             self._append_event(
@@ -375,6 +398,7 @@ class SQLiteExecutionRepository:
                     "fingerprint": fingerprint,
                     "expires_at": _iso(expires_at),
                     "authority": actor_type,
+                    "account_connection_id": bound_account,
                 },
             )
             updated = connection.execute(

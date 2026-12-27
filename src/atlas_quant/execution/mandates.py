@@ -78,6 +78,7 @@ class TradingMandate:
     approved_at: datetime
     approved_actor_type: str = "human"
     revoked_at: datetime | None = None
+    account_connection_id: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -86,6 +87,8 @@ class TradingMandate:
             _identifier(getattr(self, field_name), field_name)
         if self.approved_actor_type != "human":
             raise ValueError("only a verified human can approve a trading mandate")
+        if self.account_connection_id is not None:
+            _identifier(self.account_connection_id, "account_connection_id")
         if not isinstance(self.instrument_ids, tuple) or not self.instrument_ids:
             raise ValueError("instrument_ids must be a non-empty tuple")
         for instrument_id in self.instrument_ids:
@@ -180,6 +183,10 @@ class TradingMandate:
             "approved_actor_type": self.approved_actor_type,
             "approved_at": self.approved_at.isoformat(),
         }
+        # Preserve the identity of legacy audit records; account scope enters the
+        # fingerprint only for newly account-bound mandates.
+        if self.account_connection_id is not None:
+            payload["account_connection_id"] = self.account_connection_id
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -238,6 +245,7 @@ class MandateAuthorization:
     rejection_codes: tuple[str, ...]
     order_notional: Decimal
     estimated_slippage_bps: Decimal | None
+    account_connection_id: str | None = None
 
 
 def authorize_mandated_order(
@@ -248,6 +256,7 @@ def authorize_mandated_order(
     *,
     workspace_id: str,
     now: datetime,
+    account_connection_id: str | None = None,
 ) -> MandateAuthorization:
     """Authorize one strategy order within a human-approved mandate.
 
@@ -292,6 +301,15 @@ def authorize_mandated_order(
         rejections.append("TIME_IN_FORCE_NOT_ALLOWED")
     if snapshot.quote_currency != mandate.quote_currency:
         rejections.append("ACCOUNT_SNAPSHOT_CURRENCY_MISMATCH")
+    if account_connection_id is not None:
+        _identifier(account_connection_id, "account_connection_id")
+    if mandate.account_connection_id is not None:
+        if account_connection_id is None:
+            rejections.append("ACCOUNT_CONNECTION_REQUIRED")
+        elif account_connection_id != mandate.account_connection_id:
+            rejections.append("ACCOUNT_CONNECTION_MISMATCH")
+    elif account_connection_id is not None:
+        rejections.append("MANDATE_NOT_ACCOUNT_BOUND")
 
     expected_intent_fingerprint = order_intent_fingerprint(intent)
     try:
@@ -377,4 +395,5 @@ def authorize_mandated_order(
         rejection_codes=tuple(dict.fromkeys(rejections)),
         order_notional=order_notional,
         estimated_slippage_bps=estimated_slippage,
+        account_connection_id=account_connection_id,
     )

@@ -102,6 +102,7 @@ def _record_payload(record) -> dict[str, object]:
             if record.approval_expires_at else None
         ),
         "venue_order_id": record.venue_order_id,
+        "account_connection_id": record.account_connection_id,
     }
 
 
