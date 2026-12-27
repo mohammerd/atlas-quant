@@ -172,6 +172,78 @@ class BrokerOrderReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class BrokerFee:
+    """A provider-reported fee or rebate in its original asset denomination."""
+
+    currency: str
+    amount: Decimal
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.currency, str)
+            or not self.currency.isalnum()
+            or self.currency != self.currency.upper()
+            or not 2 <= len(self.currency) <= 16
+        ):
+            raise ValueError("fee currency must be an uppercase asset code")
+        _positive(self.amount, "fee amount", allow_zero=True)
+
+    def to_payload(self) -> dict[str, str]:
+        return {"currency": self.currency, "amount": str(self.amount)}
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerFill:
+    """One immutable execution fill reported by a provider."""
+
+    provider: str
+    provider_fill_id: str
+    venue_order_id: str
+    client_order_id: str
+    instrument_id: str
+    side: Side
+    quantity: Decimal
+    price: Decimal
+    fees: tuple[BrokerFee, ...]
+    executed_at: datetime
+
+    def __post_init__(self) -> None:
+        if self.provider not in {"binance_spot", "bitget_uta"}:
+            raise ValueError("provider must identify a supported Spot execution venue")
+        _identifier(self.provider_fill_id, "provider_fill_id")
+        _identifier(self.venue_order_id, "venue_order_id")
+        _identifier(self.client_order_id, "client_order_id")
+        if (
+            not isinstance(self.instrument_id, str)
+            or not re.fullmatch(r"[A-Z0-9]{2,20}/[A-Z0-9]{2,20}", self.instrument_id)
+        ):
+            raise ValueError("instrument_id must use canonical BASE/QUOTE notation")
+        if not isinstance(self.side, Side):
+            raise TypeError("side must be a Side")
+        _positive(self.quantity, "fill quantity")
+        _positive(self.price, "fill price")
+        if not isinstance(self.fees, tuple) or any(
+            not isinstance(fee, BrokerFee) for fee in self.fees
+        ):
+            raise TypeError("fees must be a tuple of BrokerFee values")
+        object.__setattr__(self, "executed_at", _utc(self.executed_at, "executed_at"))
+
+    def to_payload(self) -> dict[str, object]:
+        return {
+            "provider": self.provider,
+            "provider_fill_id": self.provider_fill_id,
+            "venue_order_id": self.venue_order_id,
+            "client_order_id": self.client_order_id,
+            "instrument_id": self.instrument_id,
+            "side": self.side.value,
+            "quantity": str(self.quantity),
+            "price": str(self.price),
+            "fees": [fee.to_payload() for fee in self.fees],
+            "executed_at": self.executed_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionRecord:
     order_id: str
     workspace_id: str

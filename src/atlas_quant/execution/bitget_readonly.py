@@ -217,24 +217,41 @@ class BitgetUTAClient:
         self,
         *,
         symbol: str | None = None,
-        start_time_ms: int,
-        end_time_ms: int,
+        order_id: str | None = None,
+        start_time_ms: int | None = None,
+        end_time_ms: int | None = None,
+        cursor: str | None = None,
         limit: int = 100,
     ) -> dict[str, object]:
-        """Read Spot execution fills for one bounded period within 30 days."""
-        self._validate_time_window(start_time_ms, end_time_ms)
+        """Read UTA Spot fills for one order or one bounded time window."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
         validated_symbol = self._validated_symbol(symbol) if symbol is not None else None
+        if order_id is not None and (
+            not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 128
+        ):
+            raise ValueError("order_id must be a non-empty venue order identifier")
+        if (start_time_ms is None) != (end_time_ms is None):
+            raise ValueError("start_time_ms and end_time_ms must be supplied together")
+        if order_id is None and start_time_ms is None:
+            raise ValueError("fills require an order_id or a bounded time window")
+        if start_time_ms is not None and end_time_ms is not None:
+            self._validate_time_window(start_time_ms, end_time_ms)
+        if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 512):
+            raise ValueError("cursor must be a string of at most 512 characters")
         self._require_trade_read_scope()
-        params = [
-            ("category", "SPOT"),
-            ("startTime", str(start_time_ms)),
-            ("endTime", str(end_time_ms)),
-            ("limit", str(limit)),
-        ]
+        params = [("category", "SPOT"), ("limit", str(limit))]
+        if order_id is not None:
+            params.append(("orderId", order_id))
+        if start_time_ms is not None and end_time_ms is not None:
+            params.extend([
+                ("startTime", str(start_time_ms)),
+                ("endTime", str(end_time_ms)),
+            ])
         if validated_symbol is not None:
             params.append(("symbol", validated_symbol))
+        if cursor:
+            params.append(("cursor", cursor))
         payload = self._get("/api/v3/trade/fills", params=params)
         self._validate_trade_list(payload, "fills")
         return payload

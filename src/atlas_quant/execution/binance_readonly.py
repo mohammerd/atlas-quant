@@ -202,14 +202,27 @@ class BinanceSpotClient:
             raise BinanceReadOnlyError("Binance returned an unexpected open-orders response")
         return payload
 
-    def fetch_my_trades(self, symbol: str, *, limit: int = 100) -> list[dict[str, object]]:
-        """Read recent Spot fills for one validated symbol."""
+    def fetch_my_trades(
+        self,
+        symbol: str,
+        *,
+        limit: int = 100,
+        order_id: int | None = None,
+    ) -> list[dict[str, object]]:
+        """Read recent Spot fills, optionally restricted to one venue order ID."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer between 1 and 1000")
+        if order_id is not None and (
+            isinstance(order_id, bool) or not isinstance(order_id, int) or order_id <= 0
+        ):
+            raise ValueError("order_id must be a positive integer")
+        params = [("symbol", _symbol(symbol)), ("limit", str(limit))]
+        if order_id is not None:
+            params.append(("orderId", str(order_id)))
         payload = self._get(
             "/api/v3/myTrades",
             signed=True,
-            params=[("symbol", _symbol(symbol)), ("limit", str(limit))],
+            params=params,
         )
         if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
             raise BinanceReadOnlyError("Binance returned an unexpected trade-history response")

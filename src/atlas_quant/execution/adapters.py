@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from atlas_quant.execution.contracts import BrokerOrderReceipt, ExecutionRequest
+from atlas_quant.execution.contracts import BrokerFill, BrokerOrderReceipt, ExecutionRequest
 
 
 class BrokerAdapter(Protocol):
@@ -29,4 +29,14 @@ class BrokerAdapter(Protocol):
 
     def cancel_order(self, *, client_order_id: str, symbol: str) -> BrokerOrderReceipt:
         """Cancel the unfilled remainder of an existing order."""
+        ...
+
+    def fetch_fills(
+        self,
+        *,
+        client_order_id: str,
+        venue_order_id: str,
+        symbol: str,
+    ) -> tuple[BrokerFill, ...]:
+        """Return every provider fill for this order, preserving fees and fill IDs."""
         ...
