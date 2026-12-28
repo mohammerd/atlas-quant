@@ -12,7 +12,11 @@ from atlas_quant.api.execution_risk import (
     build_binance_spot_account_valuation,
     required_binance_spot_symbols,
 )
-from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.binance_readonly import (
+    BinanceReadOnlyError,
+    BinanceSpotClient,
+    BinanceSpotPriceSnapshot,
+)
 from atlas_quant.execution.mandates import MandateAccountSnapshot
 
 
@@ -48,14 +52,21 @@ def build(account=None, prices=None, **changes):
         "quote_currency": "USDT",
         "account_connection_id": CONNECTION_ID,
         "account_credential_fingerprint": FINGERPRINT,
-        "market_data_at": NOW - timedelta(seconds=2),
         "now": NOW,
         "max_market_data_age_seconds": 30,
     }
+    mark_time = changes.pop("market_data_at", NOW - timedelta(seconds=2))
+    environment = changes.pop("price_environment", "testnet")
     values.update(changes)
+    marks = price_map() if prices is None else prices
+    snapshot = BinanceSpotPriceSnapshot(
+        environment=environment,
+        retrieved_at=mark_time,
+        prices=tuple(sorted(marks.items())),
+    )
     return build_binance_spot_account_valuation(
         account_payload() if account is None else account,
-        price_map() if prices is None else prices,
+        snapshot,
         **values,
     )
 
@@ -118,6 +129,11 @@ def test_stale_or_future_market_data_blocks_valuation():
         build(market_data_at=NOW - timedelta(minutes=2))
     with pytest.raises(SpotValuationError, match="future-dated"):
         build(market_data_at=NOW + timedelta(seconds=1))
+
+
+def test_production_mark_snapshot_is_rejected_by_testnet_risk_valuation():
+    with pytest.raises(SpotValuationError, match="Testnet marks only"):
+        build(price_environment="production")
 
 
 def test_invalid_account_scope_and_permissions_fail_closed():
@@ -220,6 +236,21 @@ def test_binance_fetch_spot_prices_rejects_missing_unrequested_or_invalid_marks(
     )
     with pytest.raises(BinanceReadOnlyError):
         client.fetch_spot_prices(("BTCUSDT", "BNBUSDT"))
+
+
+def test_binance_fetch_spot_price_snapshot_carries_its_environment_and_retrieval_time():
+    client = BinanceSpotClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b'[{"symbol":"BTCUSDT","price":"60000"}]',
+    )
+    snapshot = client.fetch_spot_price_snapshot(("BTCUSDT",))
+
+    assert isinstance(snapshot, BinanceSpotPriceSnapshot)
+    assert snapshot.environment == "testnet"
+    assert snapshot.retrieved_at.tzinfo is not None
+    assert snapshot.as_mapping() == {"BTCUSDT": Decimal("60000")}
 
 
 def test_binance_fetch_spot_prices_rejects_invalid_symbol_sets_and_production_is_separate():
