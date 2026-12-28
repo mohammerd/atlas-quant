@@ -4,6 +4,15 @@ from urllib.request import Request
 
 import pytest
 
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
+from atlas_quant.execution.binance_adapter import BinanceSpotBrokerAdapter
+from atlas_quant.execution.contracts import BrokerOrderStatus, ExecutionRequest, OrderType
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import OrderIntent
+
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 
 
@@ -91,15 +100,6 @@ def test_binance_ed25519_signing_supports_trade_permission_without_ip_restrictio
     assert signatures == ["GET"]
     assert "BEGIN PRIVATE KEY" not in repr(client)
     assert not hasattr(client, "withdraw")
-
-from datetime import UTC, datetime
-from decimal import Decimal
-
-from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
-from atlas_quant.execution.binance_adapter import BinanceSpotBrokerAdapter
-from atlas_quant.execution.contracts import BrokerOrderStatus, ExecutionRequest, OrderType
-from atlas_quant.models import AssetClass
-from atlas_quant.paper.contracts import OrderIntent
 
 
 TESTNET_NOW_MS = 1_777_000_000_000
