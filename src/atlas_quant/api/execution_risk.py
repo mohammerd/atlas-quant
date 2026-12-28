@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from atlas_quant.execution.binance_readonly import BinanceSpotPriceSnapshot
 from atlas_quant.execution.mandates import MandateAccountSnapshot
 
 
@@ -189,21 +190,20 @@ def required_binance_spot_symbols(
 
 def build_binance_spot_account_valuation(
     account: Mapping[str, object],
-    price_by_symbol: Mapping[str, Decimal],
+    price_snapshot: BinanceSpotPriceSnapshot,
     *,
     instrument_id: str,
     quote_currency: str,
     account_connection_id: str,
     account_credential_fingerprint: str,
-    market_data_at: datetime,
     now: datetime,
     max_market_data_age_seconds: int,
 ) -> BinanceSpotAccountValuation:
     """Build a strict, quote-currency valuation from trusted Binance evidence.
 
-    Every non-zero non-quote asset must have a direct BASE/QUOTE mark. No
-    unpriced asset, malformed balance, stale mark or mismatched account
-    identity is skipped or converted to zero.
+    Every non-zero non-quote asset must have a direct BASE/QUOTE mark. The
+    supplied price snapshot must be tagged Testnet. No unpriced asset,
+    malformed balance, stale mark or mismatched account identity is skipped.
     """
     if not isinstance(account_connection_id, str) or not account_connection_id.strip():
         raise SpotValuationError("account_connection_id is required")
@@ -216,8 +216,12 @@ def build_binance_spot_account_valuation(
     ) or max_market_data_age_seconds < 1:
         raise SpotValuationError("max_market_data_age_seconds must be a positive integer")
 
+    if not isinstance(price_snapshot, BinanceSpotPriceSnapshot):
+        raise SpotValuationError("a trusted Binance Spot price snapshot is required")
+    if price_snapshot.environment != "testnet":
+        raise SpotValuationError("risk valuation accepts Binance Spot Testnet marks only")
     captured = _normalize_utc(now, "now")
-    mark_time = _normalize_utc(market_data_at, "market_data_at")
+    mark_time = _normalize_utc(price_snapshot.retrieved_at, "price_snapshot.retrieved_at")
     age = (captured - mark_time).total_seconds()
     if age < 0 or age > max_market_data_age_seconds:
         raise SpotValuationError("Binance Spot marks are future-dated or stale")
@@ -229,14 +233,7 @@ def build_binance_spot_account_valuation(
     )
     balances = _account_balances(account)
 
-    normalized_prices: dict[str, Decimal] = {}
-    for symbol, raw_price in price_by_symbol.items():
-        if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
-            raise SpotValuationError("price map contains an invalid Binance symbol")
-        normalized_prices[symbol] = _parse_decimal(
-            raw_price, f"{symbol}.price", allow_zero=False
-        )
-
+    normalized_prices = price_snapshot.as_mapping()
     if target_symbol not in normalized_prices:
         raise SpotValuationError(f"fresh {target_symbol} mark is required")
 
