@@ -25,6 +25,16 @@ The V0.1 live request is restricted to spot, cash-funded, long-only orders. Borr
 
 The provider-neutral execution service depends only on the BrokerAdapter contract. The Binance implementation uses the existing signed Binance Spot client and exposes only Spot order submission, lookup, cancellation and fill reads. It does not expose deposit, withdrawal, transfer, margin, futures or wallet-signing operations. A trusted application host must construct the adapter with the exact verified account credentials and credential fingerprint, then inject it only after authorization and risk checks.
 
+## Binance Spot Testnet account onboarding
+
+The Accounts screen and backend API default new Binance connections to Spot Testnet and expose Production as an explicit, separate selection. Bitget remains Production-only and defaults to Production when the environment is omitted. The chosen environment is included in the encrypted credential payload and its credential fingerprint; account refresh and activity requests reconstruct the client from that authenticated environment value. Existing encrypted Binance records without an environment value continue to resolve to Production.
+
+Binance Spot Testnet does not expose the production `/sapi/v1/account/apiRestrictions` endpoint. For Testnet only, Atlas first verifies the signed `GET /api/v3/account` response and requires `canTrade: true` (and `SPOT` in `permissions` when that field is returned). This only verifies account-level Spot capability, not that the specific API key can write orders.
+
+A separate, explicit **Verify Testnet key** action calls the signed `POST /api/v3/order/test` endpoint with a small `BTCUSDT` market-buy validation request using `quoteOrderQty=10`. Binance validates the request but does not send it to the matching engine; Atlas records successful key-write validation only after that endpoint returns successfully. This action does not place an order or use a production API key. Production continues to use the existing API restriction and IP-restriction verification.
+
+Create Testnet API keys on [Binance Spot Testnet](https://testnet.binance.vision/), not in Production API Management. Binance documents that Spot Testnet funds are virtual, cannot be transferred in or out, and Testnet data/order state can be reset. Testnet is for integration testing only; its account snapshots must never be represented as real portfolio capital.
+
 ## Not yet production-enabled
 
 The repository now contains encrypted Binance Spot and Bitget UTA account onboarding, PostgreSQL execution persistence, a Binance Spot broker adapter, and an explicit Binance Spot Testnet endpoint mode. The Testnet mode uses `https://testnet.binance.vision`; it rejects `/sapi` calls because the Spot Test Network supports only `/api` endpoints. Production remains the default client environment. Testnet keys must be created on Binance's Spot Test Network and must never be mixed with production credentials.

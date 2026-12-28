@@ -156,3 +156,124 @@ def test_binance_api_restrictions_fail_closed_for_trade_transfer_or_withdrawal()
         )
         with pytest.raises(BinanceReadOnlyError, match="non-read permissions"):
             client.verify_read_only_permissions()
+
+
+def test_binance_testnet_access_uses_signed_spot_account_endpoint_only():
+    requests = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        assert urlparse(request.full_url).netloc == "testnet.binance.vision"
+        assert urlparse(request.full_url).path == "/api/v3/account"
+        return json.dumps({
+            "accountType": "SPOT",
+            "canTrade": True,
+            "permissions": ["SPOT"],
+            "balances": [],
+        }).encode()
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    report = client.verify_spot_testnet_access()
+
+    assert client.environment == "testnet"
+    assert report["reading"] is True
+    assert report["spot_trading"] is False
+    assert report["account_spot_trading_enabled"] is True
+    assert report["spot_trading_verified"] is False
+    assert report["key_trade_permission_verified"] is False
+    assert report["verification_method"] == "signed_spot_account_canTrade"
+    assert report["signature_type"] == "hmac"
+    assert report["withdrawals"] is False
+    assert report["transfers"] is False
+    assert len(requests) == 1
+    assert requests[0].method == "GET"
+    assert "signature=" in requests[0].full_url
+
+
+def test_binance_testnet_access_rejects_account_without_spot_trading():
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b'{"accountType":"SPOT","canTrade":false,"permissions":[],"balances":[]}',
+    )
+    with pytest.raises(BinanceReadOnlyError, match="Spot trading enabled"):
+        client.verify_spot_testnet_access()
+
+
+def test_binance_testnet_access_check_cannot_be_used_for_production():
+    client = BinanceSpotReadOnlyClient(
+        "production-key",
+        "production-secret",
+        transport=lambda request, timeout: b'{"accountType":"SPOT","canTrade":true,"permissions":["SPOT"],"balances":[]}',
+    )
+    with pytest.raises(ValueError, match="environment='testnet'"):
+        client.verify_spot_testnet_access()
+
+
+def test_binance_testnet_order_permission_uses_signed_non_executing_order_test_endpoint():
+    requests = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        parsed = urlparse(request.full_url)
+        assert parsed.netloc == "testnet.binance.vision"
+        assert parsed.path == "/api/v3/order/test"
+        assert request.method == "POST"
+        params = parse_qs(parsed.query)
+        assert params["symbol"] == ["BTCUSDT"]
+        assert params["side"] == ["BUY"]
+        assert params["type"] == ["MARKET"]
+        assert params["quoteOrderQty"] == ["10"]
+        signature = params.pop("signature")[0]
+        unsigned_query = request.full_url.split("?", 1)[1].rsplit("&signature=", 1)[0]
+        expected = hmac.new(b"testnet-secret", unsigned_query.encode(), hashlib.sha256).hexdigest()
+        assert hmac.compare_digest(signature, expected)
+        headers = {key.casefold(): value for key, value in request.header_items()}
+        assert headers["x-mbx-apikey"] == "testnet-key"
+        return b"{}"
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    result = client.test_spot_order_permission(symbol="BTCUSDT", quote_order_qty="10")
+
+    assert result == {
+        "validated": True,
+        "matching_engine_submission": False,
+        "symbol": "BTCUSDT",
+        "quote_order_qty": "10",
+    }
+    assert len(requests) == 1
+
+
+def test_binance_order_test_endpoint_is_unavailable_in_production():
+    client = BinanceSpotReadOnlyClient(
+        "production-key",
+        "production-secret",
+        transport=lambda request, timeout: b"{}",
+    )
+    with pytest.raises(ValueError, match="environment='testnet'"):
+        client.test_spot_order_permission()
+
+
+def test_binance_testnet_order_permission_rejects_invalid_quote_amount():
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b"{}",
+    )
+    for amount in ("0", "-1", "NaN", "Infinity", "not-a-number"):
+        with pytest.raises(ValueError, match="positive decimal"):
+            client.test_spot_order_permission(quote_order_qty=amount)
