@@ -761,6 +761,64 @@ def read_exchange_activity(
     }
 
 
+@router.post("/{connection_id}/verify-trading")
+def verify_binance_testnet_trading_permission(
+    workspace_id: UUID,
+    connection_id: UUID,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Validate Testnet order-write permission without creating a matching-engine order."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    record = _get_connection(db, workspace_id=workspace_id, connection_id=connection_id)
+    if record.exchange != "binance_spot":
+        raise HTTPException(status_code=409, detail="This verification is only available for Binance Spot Testnet")
+    settings: Settings = request.app.state.settings
+    key = _encryption_key(settings)
+    credentials = _decrypt_connection(record, key=key)
+    if credentials.get("api_environment", "production") != "testnet":
+        raise HTTPException(status_code=409, detail="This verification is only available for Binance Spot Testnet")
+
+    clients = _clients_for(record.exchange, credentials)
+    client = clients.trading
+    assert isinstance(client, BinanceSpotClient)
+    try:
+        client.sync_server_time()
+        client.verify_spot_testnet_access()
+        validation = client.test_spot_order_permission(
+            symbol="BTCUSDT",
+            quote_order_qty="10",
+        )
+    except BinanceReadOnlyError as exc:
+        raise _translate_provider_error(exc) from exc
+
+    verified_at = datetime.now(UTC)
+    permission_summary = dict(record.permission_summary)
+    permission_summary.update({
+        "environment": "testnet",
+        "spot_trading": True,
+        "spot_trading_verified": True,
+        "key_trade_permission_verified": True,
+        "trade_permission_verification_method": "signed_test_order_endpoint",
+        "test_order_validation": validation,
+        "test_order_validated_at": verified_at.isoformat(),
+    })
+    record.permission_summary = permission_summary
+    record.last_synced_at = verified_at
+    record.last_error_code = None
+    db.flush()
+    db.commit()
+    return {
+        "connection": _connection_response(record).model_dump(mode="json"),
+        "validation": {
+            **validation,
+            "validated_at": verified_at.isoformat(),
+            "note": "Binance validated the Testnet order request; it was not sent to the matching engine.",
+        },
+    }
+
+
 @router.delete("/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_exchange_connection(
     workspace_id: UUID,
