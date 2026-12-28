@@ -79,14 +79,15 @@ class BinanceSpotAccountValuation:
     def to_mandate_account_snapshot(
         self,
         *,
-        daily_loss: Decimal,
-        orders_today: int,
+        daily_loss: Decimal | None,
+        orders_today: int | None,
     ) -> MandateAccountSnapshot:
         """Attach separately derived risk-history values to this live valuation.
 
         daily_loss and orders_today must be obtained by trusted host services
-        from persisted, complete account/session history. This method does not
-        infer either value from current balances.
+        from persisted, complete account/session history. Passing None preserves
+        an unavailable value so mandate authorization can fail closed; this
+        method never infers either value from current balances.
         """
         return MandateAccountSnapshot(
             quote_currency=self.quote_currency,
