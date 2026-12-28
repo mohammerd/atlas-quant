@@ -212,12 +212,12 @@ class BinanceSpotClient:
         account = self.fetch_account()
         if account.get("canTrade") is not True:
             raise BinanceReadOnlyError(
-                "Binance Spot Testnet account does not report Spot trading enabled"
+                "Binance Spot Testnet account permissions do not report Spot trading enabled"
             )
         permissions = account.get("permissions")
         if isinstance(permissions, list) and "SPOT" not in permissions:
             raise BinanceReadOnlyError(
-                "Binance Spot Testnet account does not include the SPOT permission"
+                "Binance Spot Testnet account permissions do not include the SPOT permission"
             )
         return {
             "reading": True,
