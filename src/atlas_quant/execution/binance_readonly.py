@@ -13,6 +13,8 @@ import json
 import re
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
@@ -52,6 +54,44 @@ def _json_payload(raw: bytes) -> object:
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise BinanceReadOnlyError("Binance returned a non-JSON response") from None
+
+
+@dataclass(frozen=True, slots=True)
+class BinanceSpotPriceSnapshot:
+    """Immutable price set tagged with the Binance environment that supplied it."""
+
+    environment: Literal["production", "testnet"]
+    retrieved_at: datetime
+    prices: tuple[tuple[str, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        if self.environment not in {"production", "testnet"}:
+            raise ValueError("price snapshot environment is invalid")
+        if (
+            not isinstance(self.retrieved_at, datetime)
+            or self.retrieved_at.tzinfo is None
+            or self.retrieved_at.utcoffset() is None
+        ):
+            raise ValueError("price snapshot retrieved_at must be timezone-aware")
+        object.__setattr__(self, "retrieved_at", self.retrieved_at.astimezone(UTC))
+        if not isinstance(self.prices, tuple) or not self.prices:
+            raise ValueError("price snapshot requires an immutable non-empty price tuple")
+        seen: set[str] = set()
+        for entry in self.prices:
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                raise ValueError("price snapshot entries must be (symbol, Decimal) pairs")
+            symbol, price = entry
+            if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
+                raise ValueError("price snapshot contains an invalid symbol")
+            if symbol in seen:
+                raise ValueError("price snapshot cannot contain duplicate symbols")
+            if not isinstance(price, Decimal) or not price.is_finite() or price <= 0:
+                raise ValueError("price snapshot marks must be positive finite Decimals")
+            seen.add(symbol)
+
+    def as_mapping(self) -> dict[str, Decimal]:
+        """Return a fresh mapping so callers cannot mutate the stored snapshot."""
+        return dict(self.prices)
 
 
 class BinanceSpotClient:
@@ -356,6 +396,18 @@ class BinanceSpotClient:
                 "Binance omitted requested Spot prices: " + ", ".join(sorted(missing))
             )
         return prices
+
+    def fetch_spot_price_snapshot(
+        self,
+        symbols: Sequence[str],
+    ) -> BinanceSpotPriceSnapshot:
+        """Return a Testnet/Production-tagged snapshot from this exact client."""
+        prices = self.fetch_spot_prices(symbols)
+        return BinanceSpotPriceSnapshot(
+            environment=self._environment,
+            retrieved_at=datetime.now(UTC),
+            prices=tuple(sorted(prices.items())),
+        )
 
     def place_spot_order(
         self,
