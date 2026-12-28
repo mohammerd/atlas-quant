@@ -47,6 +47,7 @@ router = APIRouter(
 
 ExchangeName = Literal["binance_spot", "bitget_uta"]
 BinanceKeyType = Literal["hmac", "ed25519"]
+ExchangeEnvironment = Literal["production", "testnet"]
 
 
 class ExchangeConnectionCreate(BaseModel):
@@ -55,6 +56,7 @@ class ExchangeConnectionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     exchange: ExchangeName
+    environment: ExchangeEnvironment = "production"
     binance_key_type: BinanceKeyType = "hmac"
     label: str = Field(min_length=1, max_length=80)
     api_key: SecretStr = Field(min_length=8, max_length=256)
@@ -67,6 +69,8 @@ class ExchangeConnectionCreate(BaseModel):
     @model_validator(mode="after")
     def validate_provider_credentials(self) -> ExchangeConnectionCreate:
         if self.exchange == "bitget_uta":
+            if self.environment != "production":
+                raise ValueError("Bitget UTA currently supports production accounts only")
             if any(value is None for value in (
                 self.api_passphrase,
                 self.trade_api_key,
@@ -91,6 +95,7 @@ class ExchangeConnectionCreate(BaseModel):
 class ExchangeConnectionResponse(BaseModel):
     id: UUID
     exchange: str
+    environment: ExchangeEnvironment = "production"
     label: str
     api_key_hint: str
     status: str
@@ -261,6 +266,7 @@ def _credential_dict(request: ExchangeConnectionCreate) -> dict[str, str]:
     }
     if request.exchange == "binance_spot":
         values["api_key_type"] = request.binance_key_type
+        values["api_environment"] = request.environment
     else:
         assert request.api_passphrase is not None
         assert request.trade_api_key is not None
@@ -315,10 +321,14 @@ class ExchangeClients:
 
 def _clients_for(exchange: str, credentials: dict[str, str]) -> ExchangeClients:
     if exchange == "binance_spot":
+        environment = credentials.get("api_environment", "production")
+        if environment not in {"production", "testnet"}:
+            raise HTTPException(status_code=409, detail="Stored Binance environment is invalid")
         client = BinanceSpotClient(
             credentials["api_key"],
             credentials["api_secret"],
             key_type=credentials.get("api_key_type", "hmac"),
+            environment=environment,
         )
         return ExchangeClients(account=client, trading=client)
     if exchange == "bitget_uta":
@@ -344,8 +354,17 @@ def _verify_exchange_permissions(
         client = clients.account
         assert isinstance(client, BinanceSpotClient)
         client.sync_server_time()
-        report = client.verify_spot_trading_permissions()
-        return {**report, "account_key": report, "trade_key": report, "same_account": True}
+        if client.environment == "testnet":
+            report = client.verify_spot_testnet_access()
+        else:
+            report = client.verify_spot_trading_permissions()
+        return {
+            **report,
+            "environment": client.environment,
+            "account_key": report,
+            "trade_key": report,
+            "same_account": True,
+        }
 
     account_client = clients.account
     trading_client = clients.trading
@@ -360,6 +379,7 @@ def _verify_exchange_permissions(
             "Bitget account-read and trade keys do not belong to the same account"
         )
     return {
+        "environment": "production",
         "account_key": account_report,
         "trade_key": trade_report,
         "same_account": True,
@@ -378,7 +398,8 @@ def _read_account_snapshot(
         open_orders = client.fetch_open_orders()
         return {
             "exchange": exchange,
-            "account_scope": "Binance Spot",
+            "environment": client.environment,
+            "account_scope": "Binance Spot Testnet" if client.environment == "testnet" else "Binance Spot",
             "account_mode": str(account.get("accountType", "SPOT")),
             "equity_usd": None,
             "assets": _binance_assets(account),
@@ -434,6 +455,11 @@ def _connection_response(record: StoredExchangeConnection) -> ExchangeConnection
     return ExchangeConnectionResponse(
         id=record.id,
         exchange=record.exchange,
+        environment=(
+            record.permission_summary.get("environment", "production")
+            if record.permission_summary.get("environment") in {"production", "testnet"}
+            else "production"
+        ),
         label=record.label,
         api_key_hint=record.api_key_hint,
         status=record.status,
@@ -483,11 +509,25 @@ def create_exchange_connection(
     if not normalized_label:
         raise HTTPException(status_code=422, detail="Connection label must not be blank")
     fingerprint_material = credentials["api_key"] + "|" + credentials.get("trade_api_key", "")
+    legacy_fingerprint: str | None = None
+    if body.exchange == "binance_spot":
+        environment = credentials.get("api_environment", "production")
+        fingerprint_material = f"binance_spot|{environment}|{fingerprint_material}"
+        if environment == "production":
+            # Recognize pre-environment Binance records so existing production
+            # connections remain unique and can be safely reconnected in place.
+            legacy_fingerprint = credential_fingerprint(
+                credentials["api_key"] + "|" + credentials.get("trade_api_key", ""),
+                key,
+            )
     fingerprint = credential_fingerprint(fingerprint_material, key)
+    lookup_fingerprints = [fingerprint]
+    if legacy_fingerprint is not None:
+        lookup_fingerprints.append(legacy_fingerprint)
     existing = db.scalar(select(StoredExchangeConnection).where(
         StoredExchangeConnection.workspace_id == workspace_id,
         StoredExchangeConnection.exchange == body.exchange,
-        StoredExchangeConnection.credential_fingerprint == fingerprint,
+        StoredExchangeConnection.credential_fingerprint.in_(lookup_fingerprints),
     ))
     if existing is not None:
         if existing.status != "permission_changed":
@@ -505,6 +545,7 @@ def create_exchange_connection(
             raise HTTPException(status_code=503, detail="Could not securely store exchange credentials") from exc
         existing.label = normalized_label
         existing.api_key_hint = credentials.get("trade_api_key", credentials["api_key"])[-4:] if body.exchange == "bitget_uta" else credentials["api_key"][-4:]
+        existing.credential_fingerprint = fingerprint
         existing.permission_summary = permission_report
         existing.status = "connected"
         existing.last_synced_at = datetime.now(UTC)
@@ -584,6 +625,7 @@ def refresh_exchange_account(
         raise _translate_provider_error(exc) from exc
     captured_at = datetime.now(UTC)
     snapshot_payload = {
+        "environment": snapshot.get("environment", "production"),
         "account_scope": snapshot["account_scope"],
         "assets": snapshot["assets"],
         "open_orders": snapshot["open_orders"],
@@ -709,6 +751,7 @@ def read_exchange_activity(
     db.commit()
     return {
         "exchange": record.exchange,
+        "environment": clients.account.environment if isinstance(clients.account, BinanceSpotClient) else "production",
         "symbol": symbol.upper(),
         "orders": orders[:100],
         "fills": fills[:100],
