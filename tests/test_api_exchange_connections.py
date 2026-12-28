@@ -682,3 +682,46 @@ def test_binance_production_connection_cannot_call_testnet_key_verification(tmp_
         assert result.status_code == 409
 
 
+
+
+class FakeBinanceTestnetReadOnlyOrderKey(FakeBinanceReadOnlyClient):
+    def test_spot_order_permission(self, *, symbol="BTCUSDT", quote_order_qty="10"):
+        self.calls.append(("non_executing_order_test_rejected", symbol, quote_order_qty))
+        raise exchange_connections.BinanceReadOnlyError(
+            "Binance rejected the order request (error code -2015)"
+        )
+
+
+def test_binance_testnet_key_without_order_write_scope_stays_unverified(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(
+        exchange_connections,
+        "BinanceSpotClient",
+        FakeBinanceTestnetReadOnlyOrderKey,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        created = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=binance_request(environment="testnet"),
+        )
+        assert created.status_code == 201, created.text
+        connection_id = created.json()["id"]
+
+        rejected = client.post(
+            f"{path}/{connection_id}/verify-trading",
+            headers={"x-test-user": "owner"},
+        )
+        assert rejected.status_code == 403, rejected.text
+        assert rejected.json()["detail"]["code"] == "exchange_permissions_rejected"
+
+        listed = client.get(path, headers={"x-test-user": "owner"})
+        assert listed.status_code == 200, listed.text
+        connection = next(row for row in listed.json() if row["id"] == connection_id)
+        assert connection["status"] == "connected"
+        assert connection["permission_summary"]["account_spot_trading_enabled"] is True
+        assert connection["permission_summary"]["spot_trading_verified"] is False
+        assert connection["permission_summary"]["key_trade_permission_verified"] is False
+
