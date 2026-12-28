@@ -253,7 +253,7 @@ def test_binance_fetch_spot_price_snapshot_carries_its_environment_and_retrieval
     assert snapshot.as_mapping() == {"BTCUSDT": Decimal("60000")}
 
 
-def test_binance_fetch_spot_prices_rejects_invalid_symbol_sets_and_production_is_separate():
+def test_binance_fetch_spot_prices_rejects_invalid_symbol_sets():
     client = BinanceSpotClient(
         "testnet-key",
         "testnet-secret",
