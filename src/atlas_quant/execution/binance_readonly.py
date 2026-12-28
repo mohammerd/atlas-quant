@@ -352,13 +352,11 @@ class BinanceSpotClient:
             raise BinanceReadOnlyError("Binance returned an unexpected trade-history response")
         return payload
 
-    def fetch_spot_prices(self, symbols: Sequence[str]) -> dict[str, Decimal]:
-        """Fetch exact, current Spot prices for up to 100 requested symbols.
-
-        The request uses the client's selected environment, so Testnet risk
-        valuation cannot accidentally mix Production price feeds or credentials.
-        Missing or unexpected symbols fail closed.
-        """
+    def _fetch_spot_ticker_data(
+        self,
+        symbols: Sequence[str],
+    ) -> tuple[dict[str, Decimal], datetime]:
+        """Fetch marks and the oldest exchange closeTime for the requested pairs."""
         if not isinstance(symbols, Sequence) or isinstance(symbols, (str, bytes)):
             raise TypeError("symbols must be a sequence of Binance Spot symbols")
         normalized = tuple(dict.fromkeys(_symbol(value) for value in symbols))
@@ -366,46 +364,64 @@ class BinanceSpotClient:
             raise ValueError("request between 1 and 100 unique Spot symbols")
 
         payload = self._get(
-            "/api/v3/ticker/price",
+            "/api/v3/ticker/24hr",
             signed=False,
             params=[("symbols", json.dumps(normalized, separators=(",", ":")))],
         )
         rows = [payload] if isinstance(payload, dict) else payload
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise BinanceReadOnlyError("Binance returned an invalid Spot price collection")
+            raise BinanceReadOnlyError("Binance returned an invalid Spot ticker collection")
 
         prices: dict[str, Decimal] = {}
+        close_times: list[int] = []
         requested = set(normalized)
         for row in rows:
             symbol = row.get("symbol")
             if not isinstance(symbol, str) or symbol not in requested:
                 raise BinanceReadOnlyError("Binance returned an unrequested Spot symbol")
             if symbol in prices:
-                raise BinanceReadOnlyError("Binance repeated a Spot symbol in its price response")
+                raise BinanceReadOnlyError("Binance repeated a Spot symbol in its ticker response")
             try:
-                price = Decimal(str(row.get("price")))
+                price = Decimal(str(row.get("lastPrice")))
+                close_time = row.get("closeTime")
             except (InvalidOperation, TypeError, ValueError):
-                raise BinanceReadOnlyError("Binance returned an invalid Spot price") from None
+                raise BinanceReadOnlyError("Binance returned an invalid Spot ticker") from None
             if not price.is_finite() or price <= 0:
                 raise BinanceReadOnlyError("Binance returned a non-positive Spot price")
+            if (
+                isinstance(close_time, bool)
+                or not isinstance(close_time, int)
+                or close_time <= 0
+            ):
+                raise BinanceReadOnlyError("Binance returned an invalid Spot ticker timestamp")
             prices[symbol] = price
+            close_times.append(close_time)
 
         missing = requested.difference(prices)
         if missing:
             raise BinanceReadOnlyError(
                 "Binance omitted requested Spot prices: " + ", ".join(sorted(missing))
             )
+        try:
+            oldest_close = datetime.fromtimestamp(min(close_times) / 1000, tz=UTC)
+        except (ValueError, OverflowError, OSError):
+            raise BinanceReadOnlyError("Binance returned an out-of-range Spot ticker timestamp") from None
+        return prices, oldest_close
+
+    def fetch_spot_prices(self, symbols: Sequence[str]) -> dict[str, Decimal]:
+        """Fetch exact Spot marks from this client's selected environment."""
+        prices, _ = self._fetch_spot_ticker_data(symbols)
         return prices
 
     def fetch_spot_price_snapshot(
         self,
         symbols: Sequence[str],
     ) -> BinanceSpotPriceSnapshot:
-        """Return a Testnet/Production-tagged snapshot from this exact client."""
-        prices = self.fetch_spot_prices(symbols)
+        """Return an environment-tagged snapshot using exchange closeTime freshness."""
+        prices, close_time = self._fetch_spot_ticker_data(symbols)
         return BinanceSpotPriceSnapshot(
             environment=self._environment,
-            retrieved_at=datetime.now(UTC),
+            retrieved_at=close_time,
             prices=tuple(sorted(prices.items())),
         )
 
@@ -561,7 +577,7 @@ class BinanceSpotClient:
             "/api/v3/account",
             "/api/v3/openOrders",
             "/api/v3/myTrades",
-            "/api/v3/ticker/price",
+            "/api/v3/ticker/24hr",
             "/sapi/v1/account/apiRestrictions",
         }
         if path not in allowed_paths:
