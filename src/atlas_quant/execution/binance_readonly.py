@@ -109,6 +109,11 @@ class BinanceSpotClient:
     def __repr__(self) -> str:
         return f"BinanceSpotClient(timeout={self._timeout!r}, key_type={self._key_type!r}, environment={self._environment!r})"
 
+    @property
+    def environment(self) -> Literal["production", "testnet"]:
+        """Return the immutable API environment selected when this client was built."""
+        return self._environment
+
     def sync_server_time(self) -> dict[str, object]:
         """Synchronize the local request clock with Binance's public server time."""
         payload = self._get("/api/v3/time", signed=False)
@@ -189,6 +194,38 @@ class BinanceSpotClient:
             "spot_trading": True,
             "ip_restricted": payload.get("ipRestrict") is True,
             "signature_type": self._key_type,
+            "withdrawals": False,
+            "transfers": False,
+            "margin": False,
+            "futures": False,
+        }
+
+    def verify_spot_testnet_access(self) -> dict[str, object]:
+        """Verify Testnet read access and its Spot trading flag without calling /sapi.
+
+        Binance Spot Testnet does not expose the production API-restrictions
+        endpoint. This check therefore uses the signed Spot account endpoint and
+        requires its canTrade flag. It does not submit a test order.
+        """
+        if self._environment != "testnet":
+            raise ValueError("Spot Testnet access checks require environment='testnet'")
+        account = self.fetch_account()
+        if account.get("canTrade") is not True:
+            raise BinanceReadOnlyError(
+                "Binance Spot Testnet account does not report Spot trading enabled"
+            )
+        permissions = account.get("permissions")
+        if isinstance(permissions, list) and "SPOT" not in permissions:
+            raise BinanceReadOnlyError(
+                "Binance Spot Testnet account does not include the SPOT permission"
+            )
+        return {
+            "reading": True,
+            "spot_trading": True,
+            "spot_trading_verified": True,
+            "verification_method": "signed_spot_account_canTrade",
+            "signature_type": self._key_type,
+            "ip_restricted": None,
             "withdrawals": False,
             "transfers": False,
             "margin": False,
