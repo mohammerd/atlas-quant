@@ -104,6 +104,13 @@ def test_valuation_includes_locked_balances_but_only_free_units_are_sellable():
     assert snapshot.daily_loss == Decimal("12.50")
     assert snapshot.orders_today == 2
 
+    unknown_history = valuation.to_mandate_account_snapshot(
+        daily_loss=None,
+        orders_today=None,
+    )
+    assert unknown_history.daily_loss is None
+    assert unknown_history.orders_today is None
+
 
 def test_target_pair_must_be_priced_even_when_the_account_holds_no_base_asset():
     valuation = build(
