@@ -419,6 +419,7 @@ def _read_account_snapshot(
     account_data = account.get("data")
     return {
         "exchange": exchange,
+        "environment": "production",
         "account_scope": "Bitget Unified Trading Account",
         "account_mode": settings_data.get("accountMode") if isinstance(settings_data, dict) else None,
         "account_level": settings_data.get("accountLevel") if isinstance(settings_data, dict) else None,
