@@ -156,3 +156,59 @@ def test_binance_api_restrictions_fail_closed_for_trade_transfer_or_withdrawal()
         )
         with pytest.raises(BinanceReadOnlyError, match="non-read permissions"):
             client.verify_read_only_permissions()
+
+
+def test_binance_testnet_access_uses_signed_spot_account_endpoint_only():
+    requests = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        assert urlparse(request.full_url).netloc == "testnet.binance.vision"
+        assert urlparse(request.full_url).path == "/api/v3/account"
+        return json.dumps({
+            "accountType": "SPOT",
+            "canTrade": True,
+            "permissions": ["SPOT"],
+            "balances": [],
+        }).encode()
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    report = client.verify_spot_testnet_access()
+
+    assert client.environment == "testnet"
+    assert report["reading"] is True
+    assert report["spot_trading"] is True
+    assert report["verification_method"] == "signed_spot_account_canTrade"
+    assert report["signature_type"] == "hmac"
+    assert report["withdrawals"] is False
+    assert report["transfers"] is False
+    assert len(requests) == 1
+    assert requests[0].method == "GET"
+    assert "signature=" in requests[0].full_url
+
+
+def test_binance_testnet_access_rejects_account_without_spot_trading():
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b'{"accountType":"SPOT","canTrade":false,"permissions":[],"balances":[]}',
+    )
+    with pytest.raises(BinanceReadOnlyError, match="Spot trading enabled"):
+        client.verify_spot_testnet_access()
+
+
+def test_binance_testnet_access_check_cannot_be_used_for_production():
+    client = BinanceSpotReadOnlyClient(
+        "production-key",
+        "production-secret",
+        transport=lambda request, timeout: b'{"accountType":"SPOT","canTrade":true,"permissions":["SPOT"],"balances":[]}',
+    )
+    with pytest.raises(ValueError, match="environment='testnet'"):
+        client.verify_spot_testnet_access()
