@@ -19,7 +19,6 @@ from atlas_quant.execution.contracts import (
     BrokerOrderStatus,
     ExecutionRequest,
 )
-from atlas_quant.execution.adapters import BrokerAdapter
 
 
 _INSTRUMENT = re.compile(r"^[A-Z0-9]{2,20}/[A-Z0-9]{2,20}$")
@@ -285,5 +284,3 @@ class BinanceSpotBrokerAdapter:
                 raise ValueError("Binance fill history exceeded the reconciliation page limit")
         raise ValueError("Binance fill history could not be fully paginated")
 
-
-__all__ = ["BinanceSpotBrokerAdapter"]
