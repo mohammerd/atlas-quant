@@ -196,14 +196,14 @@ def test_binance_fetch_spot_prices_uses_selected_testnet_and_exact_symbol_set():
         requests.append(request)
         parsed = urlparse(request.full_url)
         assert parsed.netloc == "testnet.binance.vision"
-        assert parsed.path == "/api/v3/ticker/price"
+        assert parsed.path == "/api/v3/ticker/24hr"
         assert request.method == "GET"
         params = parse_qs(parsed.query)
         assert json.loads(params["symbols"][0]) == ["BTCUSDT", "BNBUSDT"]
         assert "x-mbx-apikey" not in {
             key.casefold() for key, _ in request.header_items()
         }
-        return b'[{"symbol":"BTCUSDT","price":"60000.01"},{"symbol":"BNBUSDT","price":"501.25"}]'
+        return b'[{"symbol":"BTCUSDT","lastPrice":"60000.01","closeTime":1798459200000},{"symbol":"BNBUSDT","lastPrice":"501.25","closeTime":1798459200000}]'
 
     client = BinanceSpotClient(
         "testnet-key",
@@ -221,10 +221,10 @@ def test_binance_fetch_spot_prices_uses_selected_testnet_and_exact_symbol_set():
 @pytest.mark.parametrize(
     "response",
     [
-        b'[{"symbol":"BTCUSDT","price":"60000"}]',
-        b'[{"symbol":"BTCUSDT","price":"60000"},{"symbol":"BNBUSDT","price":"0"}]',
-        b'[{"symbol":"BTCUSDT","price":"60000"},{"symbol":"BNBUSDT","price":"NaN"}]',
-        b'[{"symbol":"BTCUSDT","price":"60000"},{"symbol":"ETHUSDT","price":"3000"}]',
+        b'[{"symbol":"BTCUSDT","lastPrice":"60000","closeTime":1798459200000}]',
+        b'[{"symbol":"BTCUSDT","lastPrice":"60000","closeTime":1798459200000},{"symbol":"BNBUSDT","lastPrice":"0","closeTime":1798459200000}]',
+        b'[{"symbol":"BTCUSDT","lastPrice":"60000","closeTime":1798459200000},{"symbol":"BNBUSDT","lastPrice":"NaN","closeTime":1798459200000}]',
+        b'[{"symbol":"BTCUSDT","lastPrice":"60000","closeTime":1798459200000},{"symbol":"ETHUSDT","lastPrice":"3000","closeTime":1798459200000}]',
     ],
 )
 def test_binance_fetch_spot_prices_rejects_missing_unrequested_or_invalid_marks(response):
@@ -243,13 +243,13 @@ def test_binance_fetch_spot_price_snapshot_carries_its_environment_and_retrieval
         "testnet-key",
         "testnet-secret",
         environment="testnet",
-        transport=lambda request, timeout: b'[{"symbol":"BTCUSDT","price":"60000"}]',
+        transport=lambda request, timeout: b'[{"symbol":"BTCUSDT","lastPrice":"60000","closeTime":1798459200000}]',
     )
     snapshot = client.fetch_spot_price_snapshot(("BTCUSDT",))
 
     assert isinstance(snapshot, BinanceSpotPriceSnapshot)
     assert snapshot.environment == "testnet"
-    assert snapshot.retrieved_at.tzinfo is not None
+    assert snapshot.retrieved_at == NOW
     assert snapshot.as_mapping() == {"BTCUSDT": Decimal("60000")}
 
 
