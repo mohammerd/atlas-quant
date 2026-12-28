@@ -13,6 +13,7 @@ from atlas_quant.api.execution_risk import (
     required_binance_spot_symbols,
 )
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.mandates import MandateAccountSnapshot
 
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
@@ -158,12 +159,8 @@ def test_quote_balance_is_not_invented_when_account_has_no_quote_asset():
 
 
 def test_mandate_snapshot_rejects_sellable_position_above_total_position():
-    valuation = build()
     with pytest.raises(ValueError, match="cannot exceed"):
-        valuation.to_mandate_account_snapshot(
-            daily_loss=Decimal("0"),
-            orders_today=0,
-        ).__class__(
+        MandateAccountSnapshot(
             quote_currency="USDT",
             current_price=Decimal("60000"),
             market_data_at=NOW,
