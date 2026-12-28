@@ -447,6 +447,9 @@ def _translate_provider_error(exc: Exception) -> HTTPException:
             or "read-only" in text.lower()
             or "whitelist" in text.lower()
             or "trusted ip" in text.lower()
+            or "error code -2015" in text.lower()
+            or "error code -2014" in text.lower()
+            or "error code -1022" in text.lower()
         ):
             return HTTPException(status_code=403, detail={"code": "exchange_permissions_rejected", "message": text})
         return HTTPException(status_code=502, detail={"code": "exchange_request_failed", "message": text})
