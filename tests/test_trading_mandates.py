@@ -200,6 +200,49 @@ def test_mandate_rejects_exposure_daily_loss_and_order_count_limits():
     assert "DAILY_ORDER_LIMIT_REACHED" in result.rejection_codes
 
 
+@pytest.mark.parametrize("side", [Side.BUY, Side.SELL])
+def test_mandate_blocks_orders_when_daily_history_is_unavailable(side):
+    order = request(side=side)
+    result = authorize_mandated_order(
+        mandate(),
+        order,
+        pretrade(order),
+        snapshot(
+            daily_loss=None,
+            orders_today=None,
+            current_position_notional=Decimal("300"),
+            available_position_notional=Decimal("300"),
+        ),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+
+    assert not result.allowed
+    assert "DAILY_LOSS_EVIDENCE_UNAVAILABLE" in result.rejection_codes
+    assert "DAILY_ORDER_COUNT_EVIDENCE_UNAVAILABLE" in result.rejection_codes
+
+
+def test_mandate_applies_daily_loss_and_order_limits_to_sell_orders():
+    order = request(side=Side.SELL)
+    result = authorize_mandated_order(
+        mandate(max_daily_loss=Decimal("10"), max_orders_per_day=1),
+        order,
+        pretrade(order),
+        snapshot(
+            daily_loss=Decimal("10"),
+            orders_today=1,
+            current_position_notional=Decimal("200"),
+            available_position_notional=Decimal("200"),
+        ),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+
+    assert not result.allowed
+    assert "DAILY_LOSS_LIMIT_REACHED" in result.rejection_codes
+    assert "DAILY_ORDER_LIMIT_REACHED" in result.rejection_codes
+
+
 def test_mandate_rejects_expired_or_revoked_mandate_and_wrong_workspace():
     order = request()
     expired = authorize_mandated_order(
