@@ -23,7 +23,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
-_BASE_URL = "https://api.binance.com"
+_PRODUCTION_BASE_URL = "https://api.binance.com"
+_TESTNET_BASE_URL = "https://testnet.binance.vision"
 _SYMBOL = re.compile(r"^[A-Z0-9]{2,32}$")
 
 
@@ -56,7 +57,7 @@ def _json_payload(raw: bytes) -> object:
 class BinanceSpotClient:
     """Authenticated Spot client; writes are limited to place/cancel order endpoints."""
 
-    __slots__ = ("_api_key", "_api_secret", "_ed25519_signer", "_key_type", "_timeout", "_transport", "_clock_ms", "_time_offset_ms")
+    __slots__ = ("_api_key", "_api_secret", "_ed25519_signer", "_key_type", "_timeout", "_transport", "_clock_ms", "_time_offset_ms", "_environment", "_base_url")
 
     def __init__(
         self,
@@ -67,6 +68,7 @@ class BinanceSpotClient:
         transport: Callable[[Request, float], bytes] | None = None,
         clock_ms: Callable[[], int] | None = None,
         key_type: Literal["hmac", "ed25519"] = "hmac",
+        environment: Literal["production", "testnet"] = "production",
     ) -> None:
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError("Binance API key must be a non-empty string")
@@ -74,6 +76,8 @@ class BinanceSpotClient:
             raise ValueError("Binance API secret must be a non-empty string")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        if environment not in {"production", "testnet"}:
+            raise ValueError("environment must be production or testnet")
         if key_type not in {"hmac", "ed25519"}:
             raise ValueError("Binance key_type must be hmac or ed25519")
         self._api_key = api_key.strip()
@@ -97,9 +101,13 @@ class BinanceSpotClient:
         self._transport = transport or _urlopen_bytes
         self._clock_ms = clock_ms or _timestamp_ms
         self._time_offset_ms = 0
+        self._environment = environment
+        self._base_url = (
+            _TESTNET_BASE_URL if environment == "testnet" else _PRODUCTION_BASE_URL
+        )
 
     def __repr__(self) -> str:
-        return f"BinanceSpotClient(timeout={self._timeout!r}, key_type={self._key_type!r}, mode='spot_trade_only')"
+        return f"BinanceSpotClient(timeout={self._timeout!r}, key_type={self._key_type!r}, environment={self._environment!r})"
 
     def sync_server_time(self) -> dict[str, object]:
         """Synchronize the local request clock with Binance's public server time."""
@@ -345,7 +353,7 @@ class BinanceSpotClient:
         query = urlencode(query_params)
         signature = self._sign(query)
         request = Request(
-            f"{_BASE_URL}{path}?{query}&{urlencode({'signature': signature})}",
+            f"{self._base_url}{path}?{query}&{urlencode({'signature': signature})}",
             headers={
                 "X-MBX-APIKEY": self._api_key,
                 "Accept": "application/json",
@@ -386,6 +394,8 @@ class BinanceSpotClient:
         }
         if path not in allowed_paths:
             raise ValueError("unsupported Binance read-only path")
+        if self._environment == "testnet" and path.startswith("/sapi/"):
+            raise ValueError("Binance Spot Testnet does not support SAPI endpoints")
         query_params = list(params)
         headers = {
             "Accept": "application/json",
@@ -404,7 +414,7 @@ class BinanceSpotClient:
         else:
             query = urlencode(query_params)
         request = Request(
-            f"{_BASE_URL}{path}" + (f"?{query}" if query else ""),
+            f"{self._base_url}{path}" + (f"?{query}" if query else ""),
             headers=headers,
             method="GET",
         )
