@@ -27,10 +27,22 @@ _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _symbol(instrument_id: str) -> str:
-    """Convert canonical Atlas BASE/QUOTE identifiers to Binance symbols."""
-    if not isinstance(instrument_id, str) or not _INSTRUMENT.fullmatch(instrument_id):
-        raise ValueError("instrument_id must use canonical BASE/QUOTE notation")
-    return instrument_id.replace("/", "")
+    """Normalize a canonical Atlas pair or a validated Binance symbol."""
+    if not isinstance(instrument_id, str) or not instrument_id:
+        raise ValueError("instrument_id must be a non-empty symbol")
+    normalized = instrument_id.upper()
+    if _INSTRUMENT.fullmatch(normalized):
+        return normalized.replace("/", "")
+    if re.fullmatch(r"[A-Z0-9]{4,32}", normalized):
+        return normalized
+    raise ValueError("instrument_id must be BASE/QUOTE or a compact Binance symbol")
+
+
+def _canonical_instrument(instrument_id: str) -> str:
+    """Require Atlas BASE/QUOTE notation when persisting a normalized fill."""
+    if not isinstance(instrument_id, str) or not _INSTRUMENT.fullmatch(instrument_id.upper()):
+        raise ValueError("fill instrument_id must use canonical BASE/QUOTE notation")
+    return instrument_id.upper()
 
 
 def _decimal(
@@ -209,6 +221,7 @@ class BinanceSpotBrokerAdapter:
         if numeric_order_id <= 0:
             raise ValueError("Binance venue_order_id must be positive")
         exchange_symbol = _symbol(symbol)
+        canonical_instrument = _canonical_instrument(symbol)
         result: list[BrokerFill] = []
         seen_fill_ids: set[str] = set()
         from_id: int | None = None
@@ -265,7 +278,7 @@ class BinanceSpotBrokerAdapter:
                     provider_fill_id=fill_id,
                     venue_order_id=str(numeric_order_id),
                     client_order_id=stable_id,
-                    instrument_id=symbol,
+                    instrument_id=canonical_instrument,
                     side=Side.BUY if row["isBuyer"] else Side.SELL,
                     quantity=quantity,
                     price=price,
