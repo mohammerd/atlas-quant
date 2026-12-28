@@ -80,6 +80,7 @@ class TradingMandate:
     revoked_at: datetime | None = None
     account_connection_id: str | None = None
     account_credential_fingerprint: str | None = None
+    available_position_notional: Decimal | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -250,6 +251,16 @@ class MandateAccountSnapshot:
             "daily_loss",
         ):
             _decimal(getattr(self, field_name), field_name, allow_zero=True)
+        if self.available_position_notional is not None:
+            _decimal(
+                self.available_position_notional,
+                "available_position_notional",
+                allow_zero=True,
+            )
+            if self.available_position_notional > self.current_position_notional:
+                raise ValueError(
+                    "available_position_notional cannot exceed current_position_notional"
+                )
         object.__setattr__(self, "market_data_at", _utc(self.market_data_at, "market_data_at"))
         if isinstance(self.orders_today, bool) or not isinstance(self.orders_today, int):
             raise TypeError("orders_today must be an integer")
@@ -420,7 +431,12 @@ def authorize_mandated_order(
         if projected_gross > mandate.max_gross_exposure:
             rejections.append("MAX_GROSS_EXPOSURE_EXCEEDED")
     else:
-        if snapshot.current_position_notional < order_notional:
+        sellable_position = (
+            snapshot.available_position_notional
+            if snapshot.available_position_notional is not None
+            else snapshot.current_position_notional
+        )
+        if sellable_position < order_notional:
             rejections.append("SELL_EXCEEDS_CONFIRMED_POSITION")
 
     return MandateAuthorization(
