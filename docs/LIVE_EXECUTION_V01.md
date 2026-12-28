@@ -23,20 +23,23 @@ Atlas now has a separate execution domain. It does not convert the paper ledger 
 
 The V0.1 live request is restricted to spot, cash-funded, long-only orders. Borrowing, leverage, margin, short selling, interest/swap charges and derivatives remain excluded. Sell proposals require confirmed ownership. Atlas continues to use its existing instrument policy and risk engine; execution cannot override either result.
 
-The execution package has no exchange SDK dependency, network client, credential storage, deposit, withdrawal, wallet or signing API. A trusted application host injects a BrokerAdapter implementation. The adapter contract exposes only submit, fetch/reconcile and cancel. The adapter must map Atlas client IDs to venue idempotency/client-order fields and normalize venue responses.
+The provider-neutral execution service depends only on the BrokerAdapter contract. The Binance implementation uses the existing signed Binance Spot client and exposes only Spot order submission, lookup, cancellation and fill reads. It does not expose deposit, withdrawal, transfer, margin, futures or wallet-signing operations. A trusted application host must construct the adapter with the exact verified account credentials and credential fingerprint, then inject it only after authorization and risk checks.
 
 ## Not yet production-enabled
 
-This PR provides the execution contracts, local persistence adapter and service boundary. It does **not** include a live exchange adapter, credential onboarding, authenticated HTTP endpoints, production PostgreSQL persistence, account-balance/position synchronization, streaming fills, fee/settlement reconciliation, or production operational monitoring for the local halt. It does not connect live balances to the existing paper ledger.
+The repository now contains encrypted Binance Spot and Bitget UTA account onboarding, PostgreSQL execution persistence, a Binance Spot broker adapter, and an explicit Binance Spot Testnet endpoint mode. The Testnet mode uses `https://testnet.binance.vision`; it rejects `/sapi` calls because the Spot Test Network supports only `/api` endpoints. Production remains the default client environment. Testnet keys must be created on Binance's Spot Test Network and must never be mixed with production credentials.
+
+This adapter is not yet wired to authenticated live-order HTTP routes. The repo still needs the trusted adapter factory, complete proposal/approval/submit/reconcile/cancel API flow, live account snapshot-to-risk integration, Bitget broker adapter, worker deployment, and end-to-end failure-injection qualification. Account reads and persisted snapshots do not yet form a complete, independently reconciled live portfolio ledger. Live exchange fills must remain separate from the paper ledger.
 
 Before using real funds, the next steps are:
 
-1. Implement and qualify at least one provider adapter against venue sandbox/testnet and contract tests.
-2. Integrate read-only account/balance/position sync and explicit market-data freshness with the existing risk context.
-3. Reconcile every venue execution, fee, partial fill and cancellation into a separate live-account ledger; do not write broker fills into the paper ledger.
-4. Replace the local SQLite repository with a workspace-scoped PostgreSQL implementation and apply trusted OIDC/JWT authentication and authorization.
-5. Add secret-manager backed API credentials, least-privilege trading-only keys, withdrawal/transfer permissions disabled, IP restrictions where supported, and an operational halt drill.
-6. Run failure injection for timeouts, duplicate requests, out-of-order updates, venue outages, partial fills, clock skew and stale market data.
+1. Qualify the Binance adapter against Spot Testnet, including duplicate submission, timeout, partial-fill, cancellation and fee-reconciliation cases.
+2. Implement the trusted account-bound adapter factory and authenticated proposal, approval, submit, reconcile and cancel endpoints.
+3. Integrate current account balances, positions, open orders and market-data freshness into trusted deterministic pre-trade risk checks.
+4. Reconcile every venue execution, fee, partial fill and cancellation into a separate live-account ledger; do not write broker fills into the paper ledger.
+5. Implement and qualify the Bitget UTA broker adapter against the same provider-neutral contract.
+6. Deploy the agent worker only after its live execution authority is restricted to verified standing mandates; add least-privilege keys, disabled withdrawals/transfers, IP restrictions where supported, and an operational halt drill.
+7. Run failure injection for timeouts, duplicate requests, out-of-order updates, venue outages, partial fills, clock skew and stale market data.
 
 Until those steps pass, this is execution infrastructure groundwork, not a production-ready route to a live account. Never test a new adapter with real-money credentials before its testnet and reconciliation suites pass.
 
