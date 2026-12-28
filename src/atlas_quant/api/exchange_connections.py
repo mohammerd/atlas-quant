@@ -361,6 +361,7 @@ def _verify_exchange_permissions(
         return {
             **report,
             "environment": client.environment,
+            "spot_trading_verified": report.get("spot_trading") is True,
             "account_key": report,
             "trade_key": report,
             "same_account": True,
