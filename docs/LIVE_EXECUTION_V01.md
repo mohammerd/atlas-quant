@@ -27,7 +27,7 @@ The provider-neutral execution service depends only on the BrokerAdapter contrac
 
 ## Binance Spot Testnet account onboarding
 
-The Accounts screen defaults new Binance connections to Spot Testnet and exposes Production as an explicit, separate selection. The chosen environment is included in the encrypted credential payload and its credential fingerprint; account refresh and activity requests reconstruct the client from that authenticated environment value. Existing Binance records without an environment value continue to resolve to Production.
+The Accounts screen and backend API default new Binance connections to Spot Testnet and expose Production as an explicit, separate selection. Bitget remains Production-only and defaults to Production when the environment is omitted. The chosen environment is included in the encrypted credential payload and its credential fingerprint; account refresh and activity requests reconstruct the client from that authenticated environment value. Existing encrypted Binance records without an environment value continue to resolve to Production.
 
 Binance Spot Testnet does not expose the production `/sapi/v1/account/apiRestrictions` endpoint. For Testnet only, Atlas first verifies the signed `GET /api/v3/account` response and requires `canTrade: true` (and `SPOT` in `permissions` when that field is returned). This only verifies account-level Spot capability, not that the specific API key can write orders.
 
