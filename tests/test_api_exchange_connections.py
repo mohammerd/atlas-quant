@@ -441,6 +441,8 @@ def test_bitget_trade_read_scope_enables_spot_orders_and_fills_only(tmp_path, mo
         assert connection["permission_summary"]["trade_key"]["spot_trading"] is True
         assert connection["permission_summary"]["account_key"]["account_read"] is True
         assert connection["permission_summary"]["same_account"] is True
+        assert connection["environment"] == "production"
+        assert connection["permission_summary"]["environment"] == "production"
 
         activity = client.get(
             f"{path}/{connection['id']}/activity?symbol=BTCUSDT&limit=10",
@@ -724,4 +726,26 @@ def test_binance_testnet_key_without_order_write_scope_stays_unverified(tmp_path
         assert connection["permission_summary"]["account_spot_trading_enabled"] is True
         assert connection["permission_summary"]["spot_trading_verified"] is False
         assert connection["permission_summary"]["key_trade_permission_verified"] is False
+
+
+
+def test_binance_environment_defaults_to_testnet_when_omitted(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    FakeBinanceReadOnlyClient.instances = []
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    body = binance_request(environment="testnet")
+    body.pop("environment")
+
+    with TestClient(app) as client:
+        response = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=body,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["environment"] == "testnet"
+        assert response.json()["permission_summary"]["environment"] == "testnet"
+        assert FakeBinanceReadOnlyClient.instances[-1].environment == "testnet"
+
 
