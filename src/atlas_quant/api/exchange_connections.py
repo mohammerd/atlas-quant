@@ -56,7 +56,7 @@ class ExchangeConnectionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     exchange: ExchangeName
-    environment: ExchangeEnvironment = "production"
+    environment: ExchangeEnvironment = "testnet"
     binance_key_type: BinanceKeyType = "hmac"
     label: str = Field(min_length=1, max_length=80)
     api_key: SecretStr = Field(min_length=8, max_length=256)
@@ -65,6 +65,20 @@ class ExchangeConnectionCreate(BaseModel):
     trade_api_key: SecretStr | None = Field(default=None, min_length=8, max_length=256)
     trade_api_secret: SecretStr | None = Field(default=None, min_length=8, max_length=256)
     trade_api_passphrase: SecretStr | None = Field(default=None, max_length=256)
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_bitget_to_production(cls, values: object) -> object:
+        # Binance is Testnet-first for new connections. Bitget's current
+        # connector is Production-only, so preserve that default for callers
+        # that omit the environment field.
+        if (
+            isinstance(values, dict)
+            and values.get("exchange") == "bitget_uta"
+            and "environment" not in values
+        ):
+            return {**values, "environment": "production"}
+        return values
 
     @model_validator(mode="after")
     def validate_provider_credentials(self) -> ExchangeConnectionCreate:
