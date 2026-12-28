@@ -276,7 +276,7 @@ def test_binance_broker_adapter_rejects_mismatched_client_ids_and_malformed_symb
         adapter.fetch_order(client_order_id=ATLAS_CLIENT_ORDER_ID, symbol="BTC/USDT")
 
     with pytest.raises(ValueError, match="BASE/QUOTE"):
-        adapter.fetch_order(client_order_id=ATLAS_CLIENT_ORDER_ID, symbol="BTCUSDT")
+        adapter.fetch_order(client_order_id=ATLAS_CLIENT_ORDER_ID, symbol="BTC-USDT")
 
 
 def test_binance_broker_adapter_binds_connected_account_to_credential_fingerprint():
