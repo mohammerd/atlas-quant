@@ -45,8 +45,10 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
         assert self.environment == "testnet"
         return {
             "reading": True,
-            "spot_trading": True,
-            "spot_trading_verified": True,
+            "account_spot_trading_enabled": True,
+            "spot_trading": False,
+            "spot_trading_verified": False,
+            "key_trade_permission_verified": False,
             "verification_method": "signed_spot_account_canTrade",
             "signature_type": "hmac",
             "ip_restricted": None,
@@ -54,6 +56,16 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
             "transfers": False,
             "margin": False,
             "futures": False,
+        }
+
+    def test_spot_order_permission(self, *, symbol="BTCUSDT", quote_order_qty="10"):
+        assert self.environment == "testnet"
+        self.calls.append(("non_executing_order_test", symbol, quote_order_qty))
+        return {
+            "validated": True,
+            "matching_engine_submission": False,
+            "symbol": symbol,
+            "quote_order_qty": quote_order_qty,
         }
 
     def verify_spot_trading_permissions(self):
@@ -542,7 +554,9 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         assert linked["label"] == "Binance Spot Testnet"
         assert linked["permission_summary"]["environment"] == "testnet"
         assert linked["permission_summary"]["verification_method"] == "signed_spot_account_canTrade"
-        assert linked["permission_summary"]["spot_trading_verified"] is True
+        assert linked["permission_summary"]["spot_trading_verified"] is False
+        assert linked["permission_summary"]["account_spot_trading_enabled"] is True
+        assert linked["permission_summary"]["key_trade_permission_verified"] is False
         assert FakeBinanceReadOnlyClient.instances[0].environment == "testnet"
         assert "testnet_account_capability" in FakeBinanceReadOnlyClient.instances[0].calls
         assert "permissions" not in FakeBinanceReadOnlyClient.instances[0].calls
@@ -615,3 +629,56 @@ def test_bitget_rejects_testnet_environment(tmp_path):
             json=body,
         )
         assert response.status_code == 422, response.text
+
+def test_binance_testnet_key_verification_uses_non_executing_order_test(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    FakeBinanceReadOnlyClient.instances = []
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        created = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=binance_request(environment="testnet"),
+        )
+        assert created.status_code == 201, created.text
+        connection_id = created.json()["id"]
+        assert created.json()["permission_summary"]["key_trade_permission_verified"] is False
+
+        result = client.post(
+            f"{path}/{connection_id}/verify-trading",
+            headers={"x-test-user": "owner"},
+        )
+        assert result.status_code == 200, result.text
+        payload = result.json()
+        assert payload["connection"]["environment"] == "testnet"
+        assert payload["connection"]["permission_summary"]["spot_trading_verified"] is True
+        assert payload["connection"]["permission_summary"]["key_trade_permission_verified"] is True
+        assert payload["validation"]["validated"] is True
+        assert payload["validation"]["matching_engine_submission"] is False
+        assert payload["validation"]["symbol"] == "BTCUSDT"
+        assert payload["validation"]["quote_order_qty"] == "10"
+        assert "not sent to the matching engine" in payload["validation"]["note"]
+        assert ("non_executing_order_test", "BTCUSDT", "10") in FakeBinanceReadOnlyClient.instances[0].calls
+
+
+def test_binance_production_connection_cannot_call_testnet_key_verification(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceReadOnlyClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        created = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=binance_request(environment="production"),
+        )
+        assert created.status_code == 201, created.text
+        result = client.post(
+            f"{path}/{created.json()['id']}/verify-trading",
+            headers={"x-test-user": "owner"},
+        )
+        assert result.status_code == 409
+
+
