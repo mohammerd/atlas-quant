@@ -47,7 +47,9 @@ The Testnet client can now request exact Spot marks through the selected client'
 
 The host-side valuation builder uses the signed account response and those fresh marks to value every non-zero balance in one quote currency. Any non-quote asset without a direct market against that quote currency blocks valuation. It includes locked asset units in equity and gross exposure, but records only free base units as available for a new sell. Available quote cash is derived from the free quote balance; locked quote funds are not spendable.
 
-The valuation can be converted into the existing account-bound mandate snapshot, but daily loss and orders-today are deliberately separate required inputs from a trusted history service. Current balances and a ticker snapshot do not establish a daily-loss baseline or a complete order count. The builder never invents those values and is not yet wired to an authenticated order route.
+The valuation can be converted into the existing account-bound mandate snapshot, but daily loss and orders-today are deliberately separate inputs from a trusted history service. Both fields can remain unknown; mandate authorization then blocks the order with explicit evidence-unavailable rejection codes instead of treating missing history as zero. Daily loss and the order-count cap apply to both buys and sells. Current balances and a ticker snapshot do not establish a daily-loss baseline or a complete order count.
+
+The current exchange activity endpoint is diagnostic only: it retrieves recent fills for one requested symbol and is not a complete account-wide history feed. Binance Spot REST trade-history queries are symbol-scoped, so a single-symbol response cannot prove full-account order-count or PnL coverage. The history pipeline must establish explicit coverage before it supplies numeric daily risk values.
 
 ## Not yet production-enabled
 
