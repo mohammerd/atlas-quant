@@ -41,6 +41,14 @@ The resulting adapter is bound to the connection ID and credential fingerprint. 
 
 Create Testnet API keys on [Binance Spot Testnet](https://testnet.binance.vision/), not in Production API Management. Testnet funds are virtual and cannot be transferred to or from Production. Testnet data and order state can be reset. Its account snapshots must never be represented as real portfolio capital.
 
+## Trusted Binance Spot valuation primitives
+
+The Testnet client can now request exact Spot marks through the selected client's own environment. The price reader uses Binance `GET /api/v3/ticker/24hr`, validates the complete requested symbol set, and rejects missing, duplicate, unrequested or non-positive marks. It returns an immutable snapshot tagged with the source environment and the oldest exchange-provided `closeTime` among the marks. The valuation builder rejects snapshots tagged Production and checks mark age against that exchange timestamp; it does not silently mix Production marks into Testnet account risk.
+
+The host-side valuation builder uses the signed account response and those fresh marks to value every non-zero balance in one quote currency. Any non-quote asset without a direct market against that quote currency blocks valuation. It includes locked asset units in equity and gross exposure, but records only free base units as available for a new sell. Available quote cash is derived from the free quote balance; locked quote funds are not spendable.
+
+The valuation can be converted into the existing account-bound mandate snapshot, but daily loss and orders-today are deliberately separate required inputs from a trusted history service. Current balances and a ticker snapshot do not establish a daily-loss baseline or a complete order count. The builder never invents those values and is not yet wired to an authenticated order route.
+
 ## Not yet production-enabled
 
 The repository contains encrypted Binance Spot and Bitget UTA account onboarding, PostgreSQL execution persistence, a Binance Spot broker adapter, a Testnet-only trusted adapter factory, immutable account-bound standing mandates, and provider-fill reconciliation.
