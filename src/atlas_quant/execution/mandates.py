@@ -80,7 +80,6 @@ class TradingMandate:
     revoked_at: datetime | None = None
     account_connection_id: str | None = None
     account_credential_fingerprint: str | None = None
-    available_position_notional: Decimal | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -224,6 +223,7 @@ class MandateAccountSnapshot:
     orders_today: int
     account_connection_id: str | None = None
     account_credential_fingerprint: str | None = None
+    available_position_notional: Decimal | None = None
 
     def __post_init__(self) -> None:
         if self.account_connection_id is not None:
