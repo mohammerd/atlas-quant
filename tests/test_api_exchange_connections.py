@@ -660,7 +660,7 @@ def test_binance_testnet_key_verification_uses_non_executing_order_test(tmp_path
         assert payload["validation"]["symbol"] == "BTCUSDT"
         assert payload["validation"]["quote_order_qty"] == "10"
         assert "not sent to the matching engine" in payload["validation"]["note"]
-        assert ("non_executing_order_test", "BTCUSDT", "10") in FakeBinanceReadOnlyClient.instances[0].calls
+        assert ("non_executing_order_test", "BTCUSDT", "10") in FakeBinanceReadOnlyClient.instances[-1].calls
 
 
 def test_binance_production_connection_cannot_call_testnet_key_verification(tmp_path, monkeypatch):
