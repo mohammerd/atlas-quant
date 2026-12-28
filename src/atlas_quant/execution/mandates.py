@@ -209,8 +209,9 @@ class MandateAccountSnapshot:
     """Fresh host-read account and market snapshot for one order evaluation.
 
     All notional balances, daily loss and exposures must be denominated in the
-    mandate's quote currency. daily_loss is the risk engine's current daily loss
-    measure, including the realised/unrealised components defined by that engine.
+    mandate's quote currency. daily_loss and orders_today are optional only so a
+    host can represent unavailable history explicitly; missing history blocks
+    authorization and must never be replaced with zero.
     """
 
     quote_currency: str
@@ -219,8 +220,8 @@ class MandateAccountSnapshot:
     available_quote_balance: Decimal
     current_position_notional: Decimal
     current_gross_exposure: Decimal
-    daily_loss: Decimal
-    orders_today: int
+    daily_loss: Decimal | None
+    orders_today: int | None
     account_connection_id: str | None = None
     account_credential_fingerprint: str | None = None
     available_position_notional: Decimal | None = None
@@ -248,9 +249,10 @@ class MandateAccountSnapshot:
             "available_quote_balance",
             "current_position_notional",
             "current_gross_exposure",
-            "daily_loss",
         ):
             _decimal(getattr(self, field_name), field_name, allow_zero=True)
+        if self.daily_loss is not None:
+            _decimal(self.daily_loss, "daily_loss", allow_zero=True)
         if self.available_position_notional is not None:
             _decimal(
                 self.available_position_notional,
@@ -262,10 +264,11 @@ class MandateAccountSnapshot:
                     "available_position_notional cannot exceed current_position_notional"
                 )
         object.__setattr__(self, "market_data_at", _utc(self.market_data_at, "market_data_at"))
-        if isinstance(self.orders_today, bool) or not isinstance(self.orders_today, int):
-            raise TypeError("orders_today must be an integer")
-        if self.orders_today < 0:
-            raise ValueError("orders_today must not be negative")
+        if self.orders_today is not None:
+            if isinstance(self.orders_today, bool) or not isinstance(self.orders_today, int):
+                raise TypeError("orders_today must be an integer or None")
+            if self.orders_today < 0:
+                raise ValueError("orders_today must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,11 +420,16 @@ def authorize_mandated_order(
             rejections.append("LIMIT_PRICE_DEVIATION_EXCEEDED")
     if order_notional > mandate.max_order_notional:
         rejections.append("MAX_ORDER_NOTIONAL_EXCEEDED")
+    if snapshot.daily_loss is None:
+        rejections.append("DAILY_LOSS_EVIDENCE_UNAVAILABLE")
+    elif snapshot.daily_loss >= mandate.max_daily_loss:
+        rejections.append("DAILY_LOSS_LIMIT_REACHED")
+    if snapshot.orders_today is None:
+        rejections.append("DAILY_ORDER_COUNT_EVIDENCE_UNAVAILABLE")
+    elif snapshot.orders_today >= mandate.max_orders_per_day:
+        rejections.append("DAILY_ORDER_LIMIT_REACHED")
+
     if proposal.side is Side.BUY:
-        if snapshot.daily_loss >= mandate.max_daily_loss:
-            rejections.append("DAILY_LOSS_LIMIT_REACHED")
-        if snapshot.orders_today >= mandate.max_orders_per_day:
-            rejections.append("DAILY_ORDER_LIMIT_REACHED")
         if snapshot.available_quote_balance < order_notional:
             rejections.append("INSUFFICIENT_AVAILABLE_BALANCE")
         projected_position = snapshot.current_position_notional + order_notional
