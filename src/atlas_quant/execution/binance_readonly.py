@@ -201,12 +201,7 @@ class BinanceSpotClient:
         }
 
     def verify_spot_testnet_access(self) -> dict[str, object]:
-        """Verify Testnet read access and its Spot trading flag without calling /sapi.
-
-        Binance Spot Testnet does not expose the production API-restrictions
-        endpoint. This check therefore uses the signed Spot account endpoint and
-        requires its canTrade flag. It does not submit a test order.
-        """
+        """Verify signed Testnet account access without calling unsupported /sapi."""
         if self._environment != "testnet":
             raise ValueError("Spot Testnet access checks require environment='testnet'")
         account = self.fetch_account()
@@ -221,8 +216,10 @@ class BinanceSpotClient:
             )
         return {
             "reading": True,
-            "spot_trading": True,
-            "spot_trading_verified": True,
+            "account_spot_trading_enabled": True,
+            "spot_trading": False,
+            "spot_trading_verified": False,
+            "key_trade_permission_verified": False,
             "verification_method": "signed_spot_account_canTrade",
             "signature_type": self._key_type,
             "ip_restricted": None,
@@ -230,6 +227,41 @@ class BinanceSpotClient:
             "transfers": False,
             "margin": False,
             "futures": False,
+        }
+
+    def test_spot_order_permission(
+        self,
+        *,
+        symbol: str = "BTCUSDT",
+        quote_order_qty: str = "10",
+    ) -> dict[str, object]:
+        """Validate Testnet order-write permission without matching or executing an order."""
+        if self._environment != "testnet":
+            raise ValueError("Testnet order permission checks require environment='testnet'")
+        ticker = _symbol(symbol)
+        try:
+            amount = Decimal(quote_order_qty)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("quote_order_qty must be a positive decimal string") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("quote_order_qty must be a positive decimal string")
+        payload = self._signed_order_request(
+            "POST",
+            "/api/v3/order/test",
+            [
+                ("symbol", ticker),
+                ("side", "BUY"),
+                ("type", "MARKET"),
+                ("quoteOrderQty", format(amount, "f")),
+            ],
+        )
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected Testnet order-test response")
+        return {
+            "validated": True,
+            "matching_engine_submission": False,
+            "symbol": ticker,
+            "quote_order_qty": format(amount, "f"),
         }
 
     def fetch_account(self) -> dict[str, object]:
@@ -380,8 +412,13 @@ class BinanceSpotClient:
         params: Sequence[tuple[str, str]],
     ) -> object:
         """Signed order endpoint allowlist; deliberately excludes all wallet routes."""
-        if method not in {"GET", "POST", "DELETE"} or path != "/api/v3/order":
-            raise ValueError("unsupported Binance Spot order operation")
+        if method not in {"GET", "POST", "DELETE"} or path not in {
+            "/api/v3/order",
+            "/api/v3/order/test",
+        }:
+            raise ValueError("unsupported Binance Spot trading operation")
+        if path == "/api/v3/order/test" and (method != "POST" or self._environment != "testnet"):
+            raise ValueError("Binance order-test is only available as a Testnet POST")
         query_params = list(params)
         query_params.extend([
             ("recvWindow", "5000"),
