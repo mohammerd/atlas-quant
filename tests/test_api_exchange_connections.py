@@ -33,7 +33,7 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
 
     def __init__(self, *args, **kwargs):
         self.calls = []
-        self.environment = kwargs.get("environment", "production")
+        self._environment = kwargs.get("environment", "production")
         self.__class__.instances.append(self)
 
     def sync_server_time(self):
