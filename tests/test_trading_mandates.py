@@ -231,6 +231,39 @@ def test_mandate_rejects_sell_above_existing_position():
     assert "SELL_EXCEEDS_CONFIRMED_POSITION" in result.rejection_codes
 
 
+def test_mandate_rejects_sell_that_exceeds_unlocked_base_balance():
+    order = request(side=Side.SELL, quantity=Decimal("1.5"))
+    result = authorize_mandated_order(
+        mandate(),
+        order,
+        pretrade(order),
+        snapshot(
+            current_position_notional=Decimal("200"),
+            available_position_notional=Decimal("100"),
+        ),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert "SELL_EXCEEDS_CONFIRMED_POSITION" in result.rejection_codes
+
+
+def test_mandate_allows_sell_within_unlocked_base_balance():
+    order = request(side=Side.SELL, quantity=Decimal("1.5"))
+    result = authorize_mandated_order(
+        mandate(),
+        order,
+        pretrade(order),
+        snapshot(
+            current_position_notional=Decimal("200"),
+            available_position_notional=Decimal("150"),
+        ),
+        workspace_id=WORKSPACE,
+        now=NOW,
+    )
+    assert result.allowed
+    assert result.rejection_codes == ()
+
+
 def test_only_humans_can_approve_a_mandate():
     with pytest.raises(ValueError, match="human"):
         mandate(approved_actor_type="agent")
