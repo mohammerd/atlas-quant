@@ -537,6 +537,19 @@ def _build_testnet_risk_valuation_evidence(
     }
 
 
+def _public_exchange_snapshot_payload(
+    payload: dict[str, object],
+) -> dict[str, object]:
+    """Remove server-side credential identity metadata from every API snapshot view."""
+    result = dict(payload)
+    risk_valuation = result.get("risk_valuation")
+    if isinstance(risk_valuation, dict):
+        public_valuation = dict(risk_valuation)
+        public_valuation.pop("account_credential_fingerprint", None)
+        result["risk_valuation"] = public_valuation
+    return result
+
+
 def _translate_provider_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (BinanceReadOnlyError, BitgetReadOnlyError)):
         text = str(exc)
@@ -817,11 +830,7 @@ def refresh_exchange_account(
     record.last_error_code = None
     db.flush()
     db.commit()
-    response_snapshot = dict(snapshot)
-    if isinstance(response_snapshot.get("risk_valuation"), dict):
-        public_valuation = dict(response_snapshot["risk_valuation"])
-        public_valuation.pop("account_credential_fingerprint", None)
-        response_snapshot["risk_valuation"] = public_valuation
+    response_snapshot = _public_exchange_snapshot_payload(snapshot)
     return {
         "connection": _connection_response(record).model_dump(mode="json"),
         "account": response_snapshot,
@@ -861,7 +870,7 @@ def list_exchange_account_snapshots(
             "exchange": row.exchange,
             "captured_at": captured_at.isoformat(),
             "content_hash": row.content_hash,
-            "account": row.payload,
+            "account": _public_exchange_snapshot_payload(row.payload),
         })
     return {"snapshots": snapshots}
 
