@@ -502,6 +502,9 @@ def test_bitget_demo_factory_rejects_uid_mismatch_and_changed_fingerprint(
     FakeBitgetUTAClient.account_uid = "mismatched-demo-uid"
 
     class MismatchedBitgetClient(FakeBitgetUTAClient):
+        # Keep this scenario's clients separate from the base class fixture list.
+        instances = []
+
         def verify_spot_trading_permissions(self):
             self.calls.append("verify_spot_trading_permissions")
             return {
