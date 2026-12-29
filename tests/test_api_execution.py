@@ -17,22 +17,193 @@ from atlas_quant.api.models import (
     StoredDailyAccountBaseline,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
     User,
     WorkspaceMembership,
     WorkspaceRole,
 )
 from atlas_quant.api.settings import Settings
-from atlas_quant.compliance.policy import Side
+from atlas_quant.compliance.policy import ComplianceDecision, Side, TradeProposal, TransactionKind
 from atlas_quant.execution.binance_readonly import BinanceSpotClient
 from atlas_quant.execution.contracts import (
     BrokerFee,
     BrokerFill,
     BrokerOrderReceipt,
     BrokerOrderStatus,
+    ExecutionRequest,
+    OrderType,
 )
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import OrderIntent, RiskDecision, RiskOutcome
+from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.api.workspaces import create_workspace
+
+
+def seed_active_testnet_session(app, workspace_id):
+    connection_id = seed_session_connection(app, workspace_id)
+    now = datetime.now(UTC)
+    with app.state.session_factory() as db:
+        owner = db.query(User).filter(User.email == "owner@example.test").one()
+        snapshot_id = uuid4()
+        payload = {
+            "environment": "testnet",
+            "account_scope": "Binance Spot Testnet",
+            "capture_kind": "execution_session_baseline",
+            "allowed_instrument_ids": ["BTC/USDT"],
+            "assets": [
+                {"asset": "BTC", "available": "0.1", "locked": "0", "total": "0.1"},
+                {"asset": "USDT", "available": "1000", "locked": "0", "total": "1000"},
+            ],
+            "open_orders": [],
+            "spot_symbol_universe": [
+                {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"}
+            ],
+        }
+        snapshot_hash = execution_api._session_snapshot_hash(
+            workspace_id, connection_id, "binance_spot", now, payload
+        )
+        snapshot = StoredExchangeAccountSnapshot(
+            id=snapshot_id,
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            exchange="binance_spot",
+            captured_at=now,
+            payload=payload,
+            content_hash=snapshot_hash,
+        )
+        db.add(snapshot)
+        session = StoredExecutionSession(
+            id=uuid4(),
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            baseline_snapshot_id=snapshot_id,
+            exchange="binance_spot",
+            environment="testnet",
+            credential_fingerprint="a" * 64,
+            baseline_snapshot_hash=snapshot_hash,
+            quote_currency="USDT",
+            baseline_equity="1000",
+            peak_equity="1000",
+            started_at=now,
+            status="active",
+            created_by_user_id=owner.id,
+        )
+        db.add(session)
+        db.commit()
+        return connection_id, session.id
+
+
+def _approved_order_context(db, *, workspace_id, body, now):
+    connection = db.get(StoredExchangeConnection, body.connection_id)
+    session = db.query(StoredExecutionSession).filter(
+        StoredExecutionSession.workspace_id == workspace_id,
+        StoredExecutionSession.connection_id == body.connection_id,
+        StoredExecutionSession.status == "active",
+    ).one()
+    side = Side(body.side)
+    intent = OrderIntent(
+        intent_id=str(body.intent_id),
+        proposal=TradeProposal(
+            instrument_id=body.instrument_id,
+            asset_class=AssetClass.CRYPTO,
+            side=side,
+            transaction_kind=TransactionKind.SPOT,
+            cash_funded=True,
+            ownership_confirmed=side is Side.SELL,
+            possession_confirmed=True,
+        ),
+        quantity=body.quantity,
+        quote_currency="USDT",
+        strategy_id="manual",
+        strategy_version="test-v1",
+        proposed_at=now,
+        reference_price=Decimal("50000"),
+    )
+    execution_request = ExecutionRequest(
+        intent=intent,
+        order_type=OrderType(body.order_type),
+        limit_price=body.limit_price,
+        time_in_force=body.time_in_force,
+    )
+    compliance = ComplianceDecision(
+        policy_checks_passed=True,
+        code="policy_checks_passed",
+        explanation="test policy approval",
+        policy_version="0.2.0",
+        review_required=False,
+    )
+    risk = RiskDecision(
+        decision_id=f"risk-{uuid4().hex}",
+        intent_id=intent.intent_id,
+        outcome=RiskOutcome.APPROVED,
+        evaluated_at=now,
+        policy_version="risk-v1",
+        applied_rules=("manual_halt", "market_data_quality"),
+        rejection_codes=(),
+        explanation="test risk approval",
+    )
+    decision = PreTradeDecision(
+        decision_id=f"decision-{uuid4().hex}",
+        intent_id=intent.intent_id,
+        evaluated_at=now,
+        compliance_decision=compliance,
+        risk_decision=risk,
+        review=None,
+        allowed=True,
+        intent_fingerprint=order_intent_fingerprint(intent),
+    )
+    return execution_request, decision, session, connection, {
+        "environment": "testnet",
+        "account_equity": "1000",
+        "daily_loss_scope": "session_start_equity_only",
+    }
+
+
+class FakeBoundTestnetBroker:
+    def __init__(self, connection_id, credential_fingerprint):
+        self.account_connection_id = str(connection_id)
+        self.account_credential_fingerprint = credential_fingerprint
+        self.submissions = 0
+        self.current_status = BrokerOrderStatus.OPEN
+        self.last_client_order_id = None
+
+    def submit_order(self, request, *, client_order_id):
+        self.submissions += 1
+        self.last_client_order_id = client_order_id
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-venue-1",
+            status=self.current_status,
+            updated_at=datetime.now(UTC),
+            executed_quantity=Decimal("0"),
+            average_price=None,
+        )
+
+    def fetch_order(self, *, client_order_id, symbol):
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-venue-1",
+            status=self.current_status,
+            updated_at=datetime.now(UTC),
+            executed_quantity=Decimal("0"),
+            average_price=None,
+        )
+
+    def cancel_order(self, *, client_order_id, symbol):
+        self.current_status = BrokerOrderStatus.CANCELLED
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-venue-1",
+            status=self.current_status,
+            updated_at=datetime.now(UTC),
+            executed_quantity=Decimal("0"),
+            average_price=None,
+        )
+
+    def fetch_fills(self, *, client_order_id, venue_order_id, symbol):
+        return ()
 
 
 def build_app(tmp_path, *, members=()):
@@ -509,7 +680,7 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         }
         assert "utc_daily_baseline_missing" in blocker_codes
         assert "allowed_instrument_activity_coverage_not_established" in blocker_codes
-        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "autonomous_order_execution_not_enabled" in blocker_codes
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
 
@@ -889,3 +1060,491 @@ def test_execution_fill_history_is_workspace_scoped_and_preserves_fees(tmp_path)
         assert len(result) == 1
         assert result[0]["provider_fill_id"] == "api-fill-1"
         assert result[0]["fees"] == [{"currency": "BNB", "amount": "0.00001"}]
+
+
+def test_testnet_order_execution_requires_explicit_confirmation_and_admin(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER),),
+    )
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/execute"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": False,
+    }
+
+    with TestClient(app) as client:
+        assert client.post(path, headers={"x-test-user": "viewer"}, json={**body, "confirm": True}).status_code == 403
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 422
+    assert broker.submissions == 0
+
+
+def test_testnet_order_execute_is_account_bound_idempotent_and_human_approved(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/execute"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        first = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert first.status_code == 200, first.text
+        payload = first.json()
+        assert payload["order"]["state"] == "submitted"
+        assert payload["order"]["approval_actor_id"]
+        assert payload["order"]["account_connection_id"] == str(connection_id)
+        assert payload["order"]["account_connection_id"] == broker.account_connection_id
+        assert "account_credential_fingerprint" not in payload["order"]
+        with app.state.session_factory() as db:
+            stored = db.get(StoredExecutionOrder, payload["order"]["order_id"])
+            assert stored is not None
+            assert stored.account_connection_id == str(connection_id)
+            assert stored.account_credential_fingerprint == "a" * 64
+        assert payload["risk_evidence"]["environment"] == "testnet"
+        persisted_evidence = payload["order"]["pretrade"]["account_evidence"]
+        assert persisted_evidence["environment"] == "testnet"
+        assert persisted_evidence["account_equity"] == "1000"
+        assert "account_credential_fingerprint" not in persisted_evidence
+
+        duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["duplicate_request"] is True
+        assert duplicate.json()["order"]["order_id"] == payload["order"]["order_id"]
+
+        changed = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json={**body, "quantity": "0.002"},
+        )
+        assert changed.status_code == 409
+
+    assert broker.submissions == 1
+
+
+def test_testnet_order_reconcile_and_human_cancel_use_bound_adapter(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    monkeypatch.setattr(execution_api, "_account_bound_testnet_adapter", lambda db, *, request, workspace_id, record: broker)
+
+    base_path = f"/api/v1/workspaces/{workspace_id}/execution"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        created = client.post(
+            f"{base_path}/orders/execute",
+            headers={"x-test-user": "owner"},
+            json=body,
+        )
+        assert created.status_code == 200, created.text
+        order_id = created.json()["order"]["order_id"]
+
+        reconciled = client.post(
+            f"{base_path}/orders/{order_id}/reconcile",
+            headers={"x-test-user": "owner"},
+        )
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["order"]["state"] == "submitted"
+
+        cancelled = client.post(
+            f"{base_path}/orders/{order_id}/cancel",
+            headers={"x-test-user": "owner"},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["order"]["state"] == "cancelled"
+
+    assert broker.submissions == 1
+
+
+def test_blocked_pretrade_is_persisted_but_never_submitted(tmp_path, monkeypatch):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def blocked_context(db, *, request, workspace_id, body, principal, now):
+        execution_request, decision, session, connection, evidence = _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+        blocked = PreTradeDecision(
+            decision_id=f"decision-{uuid4().hex}",
+            intent_id=execution_request.intent.intent_id,
+            evaluated_at=now,
+            compliance_decision=ComplianceDecision(
+                policy_checks_passed=False,
+                code="asset_class_disabled",
+                explanation="test compliance rejection",
+                policy_version="0.2.0",
+                review_required=False,
+            ),
+            risk_decision=decision.risk_decision,
+            review=None,
+            allowed=False,
+            intent_fingerprint=order_intent_fingerprint(execution_request.intent),
+        )
+        return execution_request, blocked, session, connection, evidence
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", blocked_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/execute"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 200, response.text
+        assert response.json()["order"]["state"] == "blocked"
+        assert response.json()["order"]["account_connection_id"] == str(connection_id)
+
+        duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["duplicate_request"] is True
+        assert duplicate.json()["order"]["state"] == "blocked"
+
+    assert broker.submissions == 0
+
+
+
+
+
+def test_testnet_order_execute_is_account_bound_idempotent_and_human_approved(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/execute"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        first = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert first.status_code == 200, first.text
+        payload = first.json()
+        assert payload["order"]["state"] == "submitted"
+        assert payload["order"]["approval_actor_id"]
+        assert payload["order"]["account_connection_id"] == str(connection_id)
+        assert payload["order"]["account_connection_id"] == broker.account_connection_id
+        assert "account_credential_fingerprint" not in payload["order"]
+        with app.state.session_factory() as db:
+            stored = db.get(StoredExecutionOrder, payload["order"]["order_id"])
+            assert stored is not None
+            assert stored.account_connection_id == str(connection_id)
+            assert stored.account_credential_fingerprint == "a" * 64
+        assert payload["risk_evidence"]["environment"] == "testnet"
+        persisted_evidence = payload["order"]["pretrade"]["account_evidence"]
+        assert persisted_evidence["environment"] == "testnet"
+        assert persisted_evidence["account_equity"] == "1000"
+        assert "account_credential_fingerprint" not in persisted_evidence
+
+        duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["duplicate_request"] is True
+        assert duplicate.json()["order"]["order_id"] == payload["order"]["order_id"]
+
+        changed = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json={**body, "quantity": "0.002"},
+        )
+        assert changed.status_code == 409
+
+    assert broker.submissions == 1
+
+
+def test_testnet_order_reconcile_and_human_cancel_use_bound_adapter(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    monkeypatch.setattr(execution_api, "_account_bound_testnet_adapter", lambda db, *, request, workspace_id, record: broker)
+
+    base_path = f"/api/v1/workspaces/{workspace_id}/execution"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        created = client.post(
+            f"{base_path}/orders/execute",
+            headers={"x-test-user": "owner"},
+            json=body,
+        )
+        assert created.status_code == 200, created.text
+        order_id = created.json()["order"]["order_id"]
+
+        reconciled = client.post(
+            f"{base_path}/orders/{order_id}/reconcile",
+            headers={"x-test-user": "owner"},
+        )
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["order"]["state"] == "submitted"
+
+        cancelled = client.post(
+            f"{base_path}/orders/{order_id}/cancel",
+            headers={"x-test-user": "owner"},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["order"]["state"] == "cancelled"
+
+    assert broker.submissions == 1
+
+
+
+
+
+def test_testnet_order_reconcile_and_human_cancel_use_bound_adapter(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def fake_context(db, *, request, workspace_id, body, principal, now):
+        return _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", fake_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    monkeypatch.setattr(execution_api, "_account_bound_testnet_adapter", lambda db, *, request, workspace_id, record: broker)
+
+    base_path = f"/api/v1/workspaces/{workspace_id}/execution"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        created = client.post(
+            f"{base_path}/orders/execute",
+            headers={"x-test-user": "owner"},
+            json=body,
+        )
+        assert created.status_code == 200, created.text
+        order_id = created.json()["order"]["order_id"]
+
+        reconciled = client.post(
+            f"{base_path}/orders/{order_id}/reconcile",
+            headers={"x-test-user": "owner"},
+        )
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["order"]["state"] == "submitted"
+
+        cancelled = client.post(
+            f"{base_path}/orders/{order_id}/cancel",
+            headers={"x-test-user": "owner"},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["order"]["state"] == "cancelled"
+
+    assert broker.submissions == 1
+
+
+
+
+
+def test_blocked_pretrade_is_persisted_but_never_submitted(tmp_path, monkeypatch):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    broker = FakeBoundTestnetBroker(connection_id, "a" * 64)
+
+    def blocked_context(db, *, request, workspace_id, body, principal, now):
+        execution_request, decision, session, connection, evidence = _approved_order_context(
+            db, workspace_id=workspace_id, body=body, now=now
+        )
+        blocked = PreTradeDecision(
+            decision_id=f"decision-{uuid4().hex}",
+            intent_id=execution_request.intent.intent_id,
+            evaluated_at=now,
+            compliance_decision=ComplianceDecision(
+                policy_checks_passed=False,
+                code="asset_class_disabled",
+                explanation="test compliance rejection",
+                policy_version="0.2.0",
+                review_required=False,
+            ),
+            risk_decision=decision.risk_decision,
+            review=None,
+            allowed=False,
+            intent_fingerprint=order_intent_fingerprint(execution_request.intent),
+        )
+        return execution_request, blocked, session, connection, evidence
+
+    monkeypatch.setattr(execution_api, "_build_testnet_order_pretrade", blocked_context)
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: broker,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/execute"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm": True,
+    }
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 200, response.text
+        assert response.json()["order"]["state"] == "blocked"
+        assert response.json()["order"]["account_connection_id"] == str(connection_id)
+
+        duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["duplicate_request"] is True
+        assert duplicate.json()["order"]["state"] == "blocked"
+
+    assert broker.submissions == 0
+
+
+
+def test_testnet_order_preview_fails_closed_without_utc_baseline_and_activity_evidence(tmp_path):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _ = seed_active_testnet_session(app, workspace_id)
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/preview"
+    body = {
+        "intent_id": str(uuid4()),
+        "connection_id": str(connection_id),
+        "instrument_id": "BTC/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+    }
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == "daily_activity_evidence_not_ready"
+        assert detail["daily_baseline"]["status"] != "available"
+        assert detail["activity_coverage"]["status"] != "complete"
+
+
