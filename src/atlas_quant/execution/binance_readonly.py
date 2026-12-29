@@ -304,6 +304,65 @@ class BinanceSpotClient:
             "quote_order_qty": format(amount, "f"),
         }
 
+    def test_spot_order(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: str,
+        price: str | None = None,
+        time_in_force: str = "GTC",
+    ) -> dict[str, object]:
+        """Validate the exact Spot order on Testnet without matching or execution."""
+        if self._environment != "testnet":
+            raise ValueError("Testnet order validation requires environment='testnet'")
+        ticker = _symbol(symbol)
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side must be BUY or SELL")
+        if order_type not in {"MARKET", "LIMIT"}:
+            raise ValueError("order_type must be MARKET or LIMIT")
+        try:
+            amount = Decimal(quantity)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("quantity must be a positive decimal string") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("quantity must be a positive decimal string")
+        params = [
+            ("symbol", ticker),
+            ("side", side),
+            ("type", order_type),
+            ("quantity", format(amount, "f")),
+        ]
+        limit_price: Decimal | None = None
+        if order_type == "LIMIT":
+            try:
+                limit_price = Decimal(price) if price is not None else Decimal(0)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("limit orders require a positive price") from None
+            if not limit_price.is_finite() or limit_price <= 0:
+                raise ValueError("limit orders require a positive price")
+            if time_in_force not in {"GTC", "IOC", "FOK"}:
+                raise ValueError("time_in_force must be GTC, IOC or FOK")
+            params.extend([
+                ("price", format(limit_price, "f")),
+                ("timeInForce", time_in_force),
+            ])
+        elif price is not None:
+            raise ValueError("market orders must not specify a price")
+        payload = self._signed_order_request("POST", "/api/v3/order/test", params)
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected Testnet order-test response")
+        return {
+            "validated": True,
+            "matching_engine_submission": False,
+            "symbol": ticker,
+            "side": side,
+            "order_type": order_type,
+            "quantity": format(amount, "f"),
+            "price": format(limit_price, "f") if limit_price is not None else None,
+        }
+
     def fetch_account(self) -> dict[str, object]:
         """Read the authenticated Binance Spot account and balances."""
         payload = self._get("/api/v3/account", signed=True)
