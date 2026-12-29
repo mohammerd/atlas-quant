@@ -21,6 +21,7 @@ from atlas_quant.api.exchange_connections import (
     _decrypt_connection,
     _encryption_key,
     _read_account_snapshot,
+    _spot_symbol_universe_from_snapshot,
     _verify_exchange_permissions,
 )
 from atlas_quant.api.models import (
@@ -152,6 +153,7 @@ def _capture_connection_baseline(
     account_observed_at = snapshot.pop("_account_observed_at", None)
 
     risk_valuation: dict[str, object]
+    spot_symbol_universe: dict[str, tuple[str, str]] | None = None
     if not isinstance(account_observed_at, datetime) or not _is_in_daily_baseline_window(
         account_observed_at,
         day=utc_day,
@@ -167,6 +169,11 @@ def _capture_connection_baseline(
         }
     else:
         try:
+            # Capture the complete current Spot symbol universe beside the daily
+            # account snapshot. This is a point-in-time registry seed for later
+            # activity reconciliation; it is not by itself proof that no market
+            # was listed and delisted between registry observations.
+            spot_symbol_universe = _spot_symbol_universe_from_snapshot(snapshot)
             risk_valuation = _build_testnet_risk_valuation_evidence(
                 raw_account,
                 clients.account,
@@ -178,7 +185,11 @@ def _capture_connection_baseline(
         except BinanceReadOnlyError:
             risk_valuation = {
                 "status": "unavailable",
-                "reason_code": "spot_mark_data_unavailable",
+                "reason_code": (
+                    "spot_symbol_universe_unavailable"
+                    if spot_symbol_universe is None
+                    else "spot_mark_data_unavailable"
+                ),
             }
         except (TypeError, ValueError):
             risk_valuation = {
@@ -192,6 +203,10 @@ def _capture_connection_baseline(
         "assets": snapshot["assets"],
         "open_orders": snapshot["open_orders"],
         "activity_read_available": snapshot.get("activity_read_available", False),
+        "spot_symbol_universe": [
+            {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+            for symbol, pair in sorted((spot_symbol_universe or {}).items())
+        ],
         "risk_valuation": risk_valuation,
         "capture_kind": "scheduled_utc_daily_baseline",
     }

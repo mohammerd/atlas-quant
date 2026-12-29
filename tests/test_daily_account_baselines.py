@@ -41,6 +41,7 @@ class FrozenDateTime(datetime):
 class FakeBinanceBaselineClient(BinanceSpotClient):
     observed_at = BASELINE_AT
     unpriceable = False
+    symbol_universe_unavailable = False
 
     def __init__(self, *args, **kwargs):
         self._environment = kwargs.get("environment", "production")
@@ -87,6 +88,15 @@ class FakeBinanceBaselineClient(BinanceSpotClient):
     def fetch_open_orders(self, symbol=None):
         self.calls.append(("open_orders", symbol))
         return []
+
+    def fetch_spot_symbol_universe(self):
+        self.calls.append("symbol_universe")
+        if self.symbol_universe_unavailable:
+            raise daily_account_baselines.BinanceReadOnlyError("symbol registry unavailable")
+        return {
+            "BTCUSDT": ("BTC", "USDT"),
+            "ETHUSDT": ("ETH", "USDT"),
+        }
 
     def fetch_spot_price_snapshot(self, symbols):
         self.calls.append(("prices", tuple(symbols)))
@@ -194,6 +204,7 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
     FakeBinanceBaselineClient.observed_at = BASELINE_AT
     FrozenDateTime.current = BASELINE_AT
     FakeBinanceBaselineClient.unpriceable = False
+    FakeBinanceBaselineClient.symbol_universe_unavailable = False
     monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
     monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
     monkeypatch.setattr(daily_account_baselines, "_utc_now", lambda: BASELINE_AT + timedelta(minutes=2))
@@ -234,6 +245,10 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert baseline.source_snapshot_hash == snapshot.content_hash
         assert len(baseline.content_hash) == 64
         assert snapshot.payload["capture_kind"] == "scheduled_utc_daily_baseline"
+        assert snapshot.payload["spot_symbol_universe"] == [
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+        ]
         assert snapshot.payload["risk_valuation"]["total_equity"] == "10200.000"
         assert snapshot.payload["risk_valuation"]["valuation_checked_at"] == (
             BASELINE_AT + timedelta(seconds=2)
@@ -242,6 +257,48 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
             snapshot.payload["risk_valuation"]["account_credential_fingerprint"]
             == connection.credential_fingerprint
         )
+
+
+def test_daily_baseline_is_unavailable_when_symbol_universe_cannot_be_captured(
+    tmp_path, monkeypatch
+):
+    app, _, connection_id = build_app(tmp_path)
+    FakeBinanceBaselineClient.observed_at = BASELINE_AT
+    FakeBinanceBaselineClient.unpriceable = False
+    FakeBinanceBaselineClient.symbol_universe_unavailable = True
+    FrozenDateTime.current = BASELINE_AT
+    monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
+    monkeypatch.setattr(
+        daily_account_baselines,
+        "_utc_now",
+        lambda: BASELINE_AT + timedelta(minutes=2),
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/cron/daily-account-baselines",
+            headers=cron_headers(),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["baseline_created"] == 0
+        assert response.json()["valuation_unavailable"] == 1
+
+    with app.state.session_factory() as db:
+        assert db.scalars(
+            select(StoredDailyAccountBaseline).where(
+                StoredDailyAccountBaseline.connection_id == connection_id
+            )
+        ).all() == []
+        snapshot = db.scalars(
+            select(StoredExchangeAccountSnapshot).where(
+                StoredExchangeAccountSnapshot.connection_id == connection_id
+            )
+        ).one()
+        assert snapshot.payload["risk_valuation"]["status"] == "unavailable"
+        assert snapshot.payload["risk_valuation"]["reason_code"] == "spot_symbol_universe_unavailable"
+        assert snapshot.payload["spot_symbol_universe"] == []
+    FakeBinanceBaselineClient.symbol_universe_unavailable = False
 
 
 def test_baseline_window_miss_never_uses_a_midday_snapshot(tmp_path, monkeypatch):
