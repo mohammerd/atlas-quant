@@ -759,7 +759,7 @@ def test_refresh_execution_evidence_reconciles_btc_usdt_and_updates_readiness(
         assert session_result["activity_coverage"]["daily_loss"] == "0"
         blockers = {item["code"] for item in session_result["readiness_blockers"]}
         assert "allowed_instrument_activity_coverage_not_established" not in blockers
-        assert "authenticated_order_lifecycle_not_enabled" in blockers
+        assert "autonomous_order_execution_not_enabled" in blockers
         assert readiness.json()["execution_ready"] is False
         assert readiness.json()["order_submission_enabled"] is False
 
