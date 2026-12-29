@@ -20,7 +20,7 @@ _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
 
 def _bus(request: Request) -> RedisMarketDataBus:
     bus = getattr(request.app.state, "market_data_bus", None)
-    required_methods = ("ping", "latest", "latest_stream_id", "read_events")
+    required_methods = ("ping", "latest", "latest_with_id", "latest_stream_id", "read_events")
     if bus is None or any(not callable(getattr(bus, method, None)) for method in required_methods):
         raise HTTPException(
             status_code=503,
@@ -75,15 +75,21 @@ async def read_shared_market_snapshot(
         raise HTTPException(status_code=422, detail="symbol must be an uppercase spot pair")
     bus = _bus(request)
     try:
-        event = await bus.latest(exchange, normalized)
+        snapshot = await bus.latest_with_id(exchange, normalized)
     except MarketDataUnavailable as exc:
         raise HTTPException(status_code=503, detail="shared market-data store unavailable") from exc
-    if event is None:
+    if snapshot is None:
         raise HTTPException(status_code=503, detail="shared market-data snapshot not available")
+    last_event_id, event = snapshot
     age_ms = max(0, int(time.time() * 1000) - event.received_at_ms)
     if age_ms > max_age_seconds * 1000:
         raise HTTPException(status_code=503, detail="shared market-data snapshot is stale")
-    return {"event": event.model_dump(mode="json"), "age_ms": age_ms, "fresh": True}
+    return {
+        "event": event.model_dump(mode="json"),
+        "age_ms": age_ms,
+        "fresh": True,
+        "last_event_id": last_event_id,
+    }
 
 
 @router.get("/stream")
@@ -92,6 +98,7 @@ async def stream_shared_market_events(
     exchange: Exchange = "binance",
     symbols: str = Query(default="BTCUSDT", min_length=5, max_length=500),
     event_types: str = Query(default="market_snapshot", min_length=1, max_length=40),
+    after_event_id: str | None = Query(default=None, min_length=3, max_length=32),
 ) -> StreamingResponse:
     """Stream coalesced symbol snapshots over SSE with Redis Streams reconnect cursors."""
     selected_symbols = set(_symbols(symbols))
@@ -99,12 +106,17 @@ async def stream_shared_market_events(
     if selected_types != {"market_snapshot"}:
         raise HTTPException(status_code=422, detail="event_types must be market_snapshot")
     bus = _bus(request)
-    last_event_id = request.headers.get("last-event-id")
-    if last_event_id is not None and (
-        len(last_event_id) > 32
-        or not re.fullmatch(r"^[0-9]{1,20}-[0-9]{1,10}$", last_event_id)
-    ):
-        raise HTTPException(status_code=400, detail="Last-Event-ID is invalid")
+    header_cursor = request.headers.get("last-event-id")
+    query_cursor = after_event_id
+    for cursor_value in (header_cursor, query_cursor):
+        if cursor_value is not None and (
+            len(cursor_value) > 32
+            or not re.fullmatch(r"^[0-9]{1,20}-[0-9]{1,10}$", cursor_value)
+        ):
+            raise HTTPException(status_code=400, detail="Last-Event-ID is invalid")
+    # On first connection, the cursor comes from the preceding snapshot read.
+    # On automatic EventSource reconnects, the browser-supplied header wins.
+    last_event_id = header_cursor or query_cursor
 
     async def generate() -> AsyncIterator[str]:
         cursor = last_event_id
