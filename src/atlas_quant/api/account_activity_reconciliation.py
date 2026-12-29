@@ -209,16 +209,16 @@ def _apply_symbol_activity(
     symbol: str,
     evidence: SymbolActivityEvidence,
     *,
+    base_asset: str,
+    quote_currency: str,
     start_time_ms: int,
     end_time_ms: int,
     deltas: dict[str, Decimal],
 ) -> int:
     if evidence.symbol != symbol or not _SYMBOL.fullmatch(evidence.symbol):
         raise ActivityReconciliationError("activity evidence symbol does not match its key")
-    base_asset: str | None = None
-    # Binance concatenates base and quote codes; the quote suffix is resolved
-    # by the caller before this helper is used.
-    deltas.setdefault(symbol, Decimal(0))
+    deltas.setdefault(base_asset, Decimal(0))
+    deltas.setdefault(quote_currency, Decimal(0))
 
     orders_by_id: dict[int, Mapping[str, object]] = {}
     for row in evidence.orders:
@@ -254,15 +254,10 @@ def _apply_symbol_activity(
         if not isinstance(is_buyer, bool):
             raise ActivityReconciliationError("fill.isBuyer must be a boolean")
 
-        # Resolve the symbol's quote using the canonical quote suffix provided by
-        # the coordinator; a fill row's quoteQty is the exact executed quote amount.
-        if base_asset is None:
-            raise ActivityReconciliationError("symbol base asset was not resolved")
         deltas[base_asset] = deltas.get(base_asset, Decimal(0)) + (
             quantity if is_buyer else -quantity
         )
-        # The quote delta is applied by the coordinator because its code is known.
-        deltas[f"@QUOTE:{symbol}"] = deltas.get(f"@QUOTE:{symbol}", Decimal(0)) + (
+        deltas[quote_currency] = deltas.get(quote_currency, Decimal(0)) + (
             -quote_quantity if is_buyer else quote_quantity
         )
         deltas[commission_asset] = deltas.get(commission_asset, Decimal(0)) - commission
@@ -345,12 +340,9 @@ def reconcile_daily_account_activity(
             continue
         if not isinstance(item.orders_complete, bool) or not isinstance(item.fills_complete, bool):
             raise ActivityReconciliationError("activity completeness flags must be boolean")
-        base_asset = next(
-            asset for asset in set(baseline) | set(current) | {
-                instrument.split("/", 1)[0] for instrument in allowed_instrument_ids
-            }
-            if symbol == f"{asset}{quote_currency}"
-        )
+        base_asset = symbol[:-len(quote_currency)]
+        if not _ASSET.fullmatch(base_asset) or base_asset == quote_currency:
+            raise ActivityReconciliationError("required Spot symbol has an invalid base asset")
         resolved = SymbolActivityEvidence(
             symbol=item.symbol,
             orders_complete=item.orders_complete,
@@ -361,6 +353,8 @@ def reconcile_daily_account_activity(
         count = _apply_symbol_activity(
             symbol,
             resolved,
+            base_asset=base_asset,
+            quote_currency=quote_currency,
             start_time_ms=start_time_ms,
             end_time_ms=end_time_ms,
             deltas=deltas,
@@ -369,11 +363,6 @@ def reconcile_daily_account_activity(
         # fees are included only when both feeds are proven complete.
         if count:
             order_count += count
-        quote_delta_key = f"@QUOTE:{symbol}"
-        if quote_delta_key in deltas:
-            deltas[quote_currency] = deltas.get(quote_currency, Decimal(0)) + deltas.pop(
-                quote_delta_key
-            )
         deltas.setdefault(base_asset, Decimal(0))
 
     expected = dict(baseline)
