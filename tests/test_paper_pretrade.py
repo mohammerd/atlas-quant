@@ -267,3 +267,44 @@ def test_pretrade_rejects_mismatched_risk_intent_and_timestamp():
             allowed=False,
             intent_fingerprint=order_intent_fingerprint(make_intent()),
         )
+
+
+def test_pretrade_payload_round_trips_account_evidence_binding():
+    intent = make_intent()
+    context = make_context()
+    decision = evaluate_pretrade(
+        intent,
+        None,
+        RiskEngine(),
+        context,
+        decision_id="pretrade-persisted-evidence",
+        account_evidence_snapshot_id="snapshot-123",
+        account_evidence_snapshot_hash="a" * 64,
+    )
+
+    restored = PreTradeDecision.from_payload(decision.to_payload())
+
+    assert restored.to_payload() == decision.to_payload()
+    assert restored.account_evidence_snapshot_id == "snapshot-123"
+    assert restored.account_evidence_snapshot_hash == "a" * 64
+
+
+def test_pretrade_payload_rejects_partial_or_malformed_evidence_binding():
+    decision = evaluate_pretrade(
+        make_intent(),
+        None,
+        RiskEngine(),
+        make_context(),
+        decision_id="pretrade-persisted-evidence-invalid",
+        account_evidence_snapshot_id="snapshot-123",
+        account_evidence_snapshot_hash="a" * 64,
+    )
+    payload = decision.to_payload()
+    payload["account_evidence_snapshot_hash"] = "not-a-hash"
+    with pytest.raises(ValueError, match="SHA-256"):
+        PreTradeDecision.from_payload(payload)
+
+    payload = decision.to_payload()
+    payload["account_evidence_snapshot_hash"] = None
+    with pytest.raises(ValueError, match="supplied together"):
+        PreTradeDecision.from_payload(payload)
