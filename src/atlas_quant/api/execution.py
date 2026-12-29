@@ -93,8 +93,7 @@ class ExecutionSessionCloseRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
+        "account_wide_activity_evidence_not_yet_bound_to_autonomous_risk",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -108,6 +107,10 @@ def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
         "status": record.status,
         "ended_at": record.ended_at.isoformat() if record.ended_at else None,
         "execution_ready": False,
+        "autonomous_execution_ready": False,
+        "supervised_testnet_order_api_available": record.status == "active",
+        "human_confirmation_required": record.status == "active",
+        "readiness_scope": "autonomous_and_standing_mandate_authority",
         "readiness_blockers": blockers,
     }
 
@@ -1192,10 +1195,6 @@ def read_execution_readiness(
             "code": "account_wide_activity_coverage_not_established",
             "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
         })
-        blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
-        })
         if halted:
             blockers.append({
                 "code": "workspace_execution_halted",
@@ -1214,7 +1213,19 @@ def read_execution_readiness(
                 "daily_loss": None,
             },
             "execution_ready": False,
+            "autonomous_execution_ready": False,
             "order_submission_enabled": False,
+            "supervised_testnet_order_api_available": (
+                connection is not None
+                and connection.status == "connected"
+                and connection.revoked_at is None
+                and session_record.exchange == "binance_spot"
+                and session_record.environment == "testnet"
+                and opening_snapshot_valid
+                and not halted
+            ),
+            "human_confirmation_required": True,
+            "readiness_scope": "autonomous_and_standing_mandate_authority",
             "readiness_blockers": blockers,
         })
 
@@ -1235,7 +1246,14 @@ def read_execution_readiness(
         "checked_at": checked_at.isoformat(),
         "halted": halted,
         "execution_ready": False,
+        "autonomous_execution_ready": False,
         "order_submission_enabled": False,
+        "supervised_testnet_order_api_available": any(
+            bool(item["supervised_testnet_order_api_available"])
+            for item in session_results
+        ),
+        "human_confirmation_required": True,
+        "readiness_scope": "autonomous_and_standing_mandate_authority",
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
