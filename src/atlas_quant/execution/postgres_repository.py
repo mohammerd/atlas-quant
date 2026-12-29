@@ -222,6 +222,13 @@ class PostgreSQLExecutionRepository:
                     raise ExecutionIntegrityError(
                         "intent_id already exists in this workspace with a different payload"
                     )
+                if (
+                    existing.account_connection_id != account_connection_id
+                    or existing.account_credential_fingerprint != account_credential_fingerprint
+                ):
+                    raise ExecutionIntegrityError(
+                        "intent_id already exists with a different exchange account binding"
+                    )
                 return self._record(existing)
             record = StoredExecutionOrder(
                 order_id=order_id,
