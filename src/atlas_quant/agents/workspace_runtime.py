@@ -1,0 +1,277 @@
+"""Built-in, fail-closed runtime factory for durable workspace agent jobs.
+
+Workspace manifests are operator-managed files on the worker's persistent volume.
+Agent prompts and job context never supply dataset paths, provider configuration,
+credentials, ledgers, or tool implementations.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from atlas_quant.agents.runtime import AgentRuntime
+from atlas_quant.agents.services import AgentToolServices, build_agent_tool_registry
+from atlas_quant.agents.providers.openai_compatible import (
+    OpenAICompatibleConfig,
+    OpenAICompatibleProvider,
+)
+from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
+from atlas_quant.paper.ledger import PaperLedger
+
+_MANIFEST_NAME = "workspace.json"
+_MAX_MANIFEST_BYTES = 256 * 1024
+_MAX_DATASETS = 100
+_MAX_REVIEWS = 500
+_DEFAULT_MAX_OBSERVATIONS = 100_000
+
+
+def _require_mapping(value: object, field_name: str) -> Mapping[str, object]:
+    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
+        raise ValueError(f"{field_name} must be a JSON object with string keys")
+    return value
+
+
+def _require_text(value: object, field_name: str, *, max_length: int = 500) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    normalized = value.strip()
+    if not normalized or len(normalized) > max_length:
+        raise ValueError(f"{field_name} must contain 1-{max_length} characters")
+    return normalized
+
+
+def _workspace_path(
+    workspace_dir: Path,
+    relative_value: object,
+    field_name: str,
+    *,
+    must_exist: bool,
+) -> Path:
+    raw = _require_text(relative_value, field_name, max_length=1024)
+    relative = Path(raw)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"{field_name} must be a relative path within its workspace")
+    try:
+        resolved = (workspace_dir / relative).resolve(strict=must_exist)
+        resolved.relative_to(workspace_dir)
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError(f"{field_name} must resolve within its workspace") from None
+    return resolved
+
+
+def _parse_timestamp(value: object, field_name: str) -> datetime:
+    raw = _require_text(value, field_name, max_length=80)
+    candidate = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        raise ValueError(f"{field_name} must be an ISO-8601 timestamp") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field_name} must include a timezone")
+    return parsed
+
+
+def _load_reviews(value: object) -> dict[str, ShariahReview]:
+    if value is None:
+        return {}
+    raw_reviews = _require_mapping(value, "shariah_reviews")
+    if len(raw_reviews) > _MAX_REVIEWS:
+        raise ValueError(f"shariah_reviews must not contain more than {_MAX_REVIEWS} entries")
+
+    reviews: dict[str, ShariahReview] = {}
+    expected = {
+        "instrument_id",
+        "status",
+        "reviewer",
+        "methodology",
+        "decision_reference",
+        "reviewed_at",
+        "expires_at",
+        "transaction_scope",
+    }
+    required = expected - {"transaction_scope"}
+
+    for key, raw_review in raw_reviews.items():
+        review = _require_mapping(raw_review, f"shariah_reviews.{key}")
+        missing = required - set(review)
+        unexpected = set(review) - expected
+        if missing or unexpected:
+            raise ValueError(f"shariah_reviews.{key} has missing or unsupported fields")
+        instrument_id = _require_text(key, "review instrument_id", max_length=160)
+        declared_id = _require_text(review["instrument_id"], "review instrument_id", max_length=160)
+        if declared_id != instrument_id:
+            raise ValueError("review map key must match its instrument_id")
+        try:
+            status = ReviewStatus(_require_text(review["status"], "review status", max_length=40))
+        except ValueError:
+            raise ValueError(f"shariah_reviews.{key}.status is unsupported") from None
+
+        transaction_scope = _require_text(
+            review.get("transaction_scope", "spot"),
+            "review transaction_scope",
+            max_length=40,
+        )
+        if transaction_scope != "spot":
+            raise ValueError("agent workspace reviews are restricted to spot scope")
+
+        reviews[instrument_id] = ShariahReview(
+            instrument_id=instrument_id,
+            status=status,
+            reviewer=_require_text(review["reviewer"], "reviewer", max_length=200),
+            methodology=_require_text(review["methodology"], "methodology", max_length=1000),
+            decision_reference=_require_text(
+                review["decision_reference"], "decision_reference", max_length=500
+            ),
+            reviewed_at=_parse_timestamp(review["reviewed_at"], "reviewed_at"),
+            expires_at=_parse_timestamp(review["expires_at"], "expires_at"),
+            transaction_scope=transaction_scope,
+        )
+    return reviews
+
+
+def _load_workspace_manifest(workspace_root: Path, workspace_id: UUID) -> dict[str, Any]:
+    if not isinstance(workspace_id, UUID):
+        raise TypeError("workspace_id must be a UUID")
+
+    try:
+        workspace_dir = (workspace_root / str(workspace_id)).resolve(strict=True)
+        workspace_dir.relative_to(workspace_root)
+    except (OSError, RuntimeError, ValueError):
+        raise FileNotFoundError("agent workspace directory is missing or outside the configured root") from None
+    if not workspace_dir.is_dir():
+        raise FileNotFoundError("agent workspace directory is missing")
+
+    manifest_path = workspace_dir / _MANIFEST_NAME
+    try:
+        resolved_manifest = manifest_path.resolve(strict=True)
+        resolved_manifest.relative_to(workspace_dir)
+        if not resolved_manifest.is_file():
+            raise ValueError("workspace manifest must be a file")
+        raw_bytes = resolved_manifest.read_bytes()
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("workspace manifest is missing or outside its workspace") from None
+    if len(raw_bytes) > _MAX_MANIFEST_BYTES:
+        raise ValueError("workspace manifest exceeds the 256 KB limit")
+    try:
+        document = json.loads(raw_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("workspace manifest must contain valid UTF-8 JSON") from None
+
+    manifest = _require_mapping(document, "workspace manifest")
+    allowed = {"datasets", "paper_ledger", "run_dir", "shariah_reviews", "max_dataset_observations"}
+    required = {"datasets"}
+    if required - set(manifest) or set(manifest) - allowed:
+        raise ValueError("workspace manifest has missing or unsupported fields")
+
+    raw_datasets = _require_mapping(manifest["datasets"], "datasets")
+    if not raw_datasets or len(raw_datasets) > _MAX_DATASETS:
+        raise ValueError(f"datasets must contain 1-{_MAX_DATASETS} registered datasets")
+
+    datasets: dict[str, Path] = {}
+    resolved_sources: set[Path] = set()
+    for dataset_id, relative_path in raw_datasets.items():
+        normalized_id = _require_text(dataset_id, "dataset_id", max_length=80)
+        source_path = _workspace_path(
+            workspace_dir,
+            relative_path,
+            f"datasets.{normalized_id}",
+            must_exist=True,
+        )
+        if not source_path.is_file():
+            raise ValueError(f"dataset {normalized_id} must resolve to a file")
+        if source_path in resolved_sources:
+            raise ValueError("a dataset file may be registered only once per workspace")
+        if source_path.suffix.casefold() not in {".csv", ".parquet"}:
+            raise ValueError(f"dataset {normalized_id} must be CSV or Parquet")
+        resolved_sources.add(source_path)
+        datasets[normalized_id] = source_path
+
+    ledger_path = _workspace_path(
+        workspace_dir,
+        manifest.get("paper_ledger", "paper-ledger.sqlite3"),
+        "paper_ledger",
+        must_exist=False,
+    )
+    if ledger_path.suffix.casefold() not in {".sqlite", ".sqlite3", ".db"}:
+        raise ValueError("paper_ledger must use a SQLite database file")
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path = _workspace_path(
+        workspace_dir, str(ledger_path.relative_to(workspace_dir)), "paper_ledger", must_exist=False
+    )
+
+    run_dir = _workspace_path(
+        workspace_dir,
+        manifest.get("run_dir", "runs"),
+        "run_dir",
+        must_exist=False,
+    )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = _workspace_path(
+        workspace_dir, str(run_dir.relative_to(workspace_dir)), "run_dir", must_exist=True
+    )
+    if not run_dir.is_dir():
+        raise ValueError("run_dir must resolve to a directory")
+
+    max_observations = manifest.get("max_dataset_observations", _DEFAULT_MAX_OBSERVATIONS)
+    if (
+        not isinstance(max_observations, int)
+        or isinstance(max_observations, bool)
+        or not 3 <= max_observations <= 1_000_000
+    ):
+        raise ValueError("max_dataset_observations must be between 3 and 1,000,000")
+
+    return {
+        "workspace_dir": workspace_dir,
+        "datasets": datasets,
+        "ledger_path": ledger_path,
+        "run_dir": run_dir,
+        "shariah_reviews": _load_reviews(manifest.get("shariah_reviews", {})),
+        "max_dataset_observations": max_observations,
+    }
+
+
+def build_runtime_factory():
+    """Return the built-in UUID-to-AgentRuntime factory for atlas-agent-worker.
+
+    Required environment:
+      ATLAS_AGENT_WORKSPACE_ROOT: persistent directory containing one UUID folder
+          per workspace, each with an operator-managed workspace.json.
+      ATLAS_AGENT_BASE_URL and ATLAS_AGENT_MODEL: fixed OpenAI-compatible endpoint
+          and model. ATLAS_AGENT_API_KEY is optional and remains process-only.
+
+    Set ATLAS_AGENT_RUNTIME_FACTORY to
+    atlas_quant.agents.workspace_runtime:build_runtime_factory.
+    """
+    raw_root = os.environ.get("ATLAS_AGENT_WORKSPACE_ROOT", "").strip()
+    if not raw_root:
+        raise ValueError("ATLAS_AGENT_WORKSPACE_ROOT must be configured")
+    try:
+        workspace_root = Path(raw_root).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError("ATLAS_AGENT_WORKSPACE_ROOT must be an existing directory") from None
+    if not workspace_root.is_dir():
+        raise ValueError("ATLAS_AGENT_WORKSPACE_ROOT must be an existing directory")
+
+    provider = OpenAICompatibleProvider(OpenAICompatibleConfig.from_environment())
+
+    def runtime_factory(workspace_id: UUID) -> AgentRuntime:
+        config = _load_workspace_manifest(workspace_root, workspace_id)
+        services = AgentToolServices(
+            datasets=config["datasets"],
+            ledger=PaperLedger(config["ledger_path"]),
+            run_dir=config["run_dir"],
+            shariah_reviews=config["shariah_reviews"],
+            max_dataset_observations=config["max_dataset_observations"],
+        )
+        return AgentRuntime(
+            provider=provider,
+            tools=build_agent_tool_registry(services),
+        )
+
+    return runtime_factory
