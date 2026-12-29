@@ -397,6 +397,7 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         assert payload["halted"] is False
         assert payload["execution_ready"] is False
         assert payload["order_submission_enabled"] is False
+        assert payload["order_submission_route_enabled"] is True
         assert len(payload["sessions"]) == 1
         session_result = payload["sessions"][0]
         assert session_result["daily_baseline"]["status"] == "unavailable"
@@ -409,7 +410,7 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         }
         assert "utc_daily_baseline_missing" in blocker_codes
         assert "account_wide_activity_coverage_not_established" in blocker_codes
-        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "session_ledger_reconciliation_required_at_submission" in blocker_codes
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
 
