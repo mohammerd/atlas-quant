@@ -204,12 +204,17 @@ class BitgetUTAClient:
         start_time_ms: int,
         end_time_ms: int,
         limit: int = 100,
+        cursor: str | None = None,
     ) -> dict[str, object]:
-        """Read Spot order history for one bounded period within 30 days."""
+        """Read one Spot order-history page for a bounded period within 30 days."""
         self._require_trade_read_scope()
         self._validate_time_window(start_time_ms, end_time_ms)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
+        if cursor is not None and (
+            not isinstance(cursor, str) or not cursor or len(cursor) > 512
+        ):
+            raise ValueError("cursor must be a non-empty string of at most 512 characters")
         params = [
             ("category", "SPOT"),
             ("startTime", str(start_time_ms)),
@@ -218,6 +223,8 @@ class BitgetUTAClient:
         ]
         if symbol is not None:
             params.append(("symbol", self._validated_symbol(symbol)))
+        if cursor is not None:
+            params.append(("cursor", cursor))
         payload = self._get("/api/v3/trade/history-orders", params=params)
         self._validate_trade_list(payload, "order-history")
         return payload
@@ -264,6 +271,130 @@ class BitgetUTAClient:
         payload = self._get("/api/v3/trade/fills", params=params)
         self._validate_trade_list(payload, "fills")
         return payload
+
+    def fetch_all_spot_activity(
+        self,
+        *,
+        start_time_ms: int,
+        end_time_ms: int,
+        limit: int = 100,
+        max_pages: int = 100,
+    ) -> dict[str, tuple[dict[str, object], ...]]:
+        """Fetch complete account-wide UTA Spot orders and fills for one bounded window.
+
+        Bitget permits account-wide SPOT history queries without a symbol. Every
+        page must be traversed and cross-linked before the result is called
+        complete. The hard page limit deliberately fails closed rather than
+        returning a truncated history as risk evidence.
+        """
+        self._validate_time_window(start_time_ms, end_time_ms)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= 100:
+            raise ValueError("max_pages must be an integer between 1 and 100")
+
+        def collect_pages(fetch_page, label: str, identifier_field: str) -> tuple[dict[str, object], ...]:
+            collected: dict[str, dict[str, object]] = {}
+            seen_cursors: set[str] = set()
+            cursor: str | None = None
+            for _ in range(max_pages):
+                payload = fetch_page(cursor)
+                data = payload.get("data")
+                if not isinstance(data, dict) or not isinstance(data.get("list"), list):
+                    raise BitgetReadOnlyError(f"Bitget returned an invalid {label} page")
+                rows = data["list"]
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise BitgetReadOnlyError(f"Bitget returned a malformed {label} record")
+                    identifier = row.get(identifier_field)
+                    if not isinstance(identifier, str) or not identifier.strip():
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} record omitted its {identifier_field}"
+                        )
+                    if row.get("category") != "SPOT":
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} response contained a non-Spot record"
+                        )
+                    symbol = row.get("symbol")
+                    if not isinstance(symbol, str):
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} record omitted its symbol"
+                        )
+                    self._validated_symbol(symbol)
+                    timestamp_field = "createdTime"
+                    raw_timestamp = row.get(timestamp_field)
+                    try:
+                        timestamp_ms = int(raw_timestamp)
+                    except (TypeError, ValueError, OverflowError):
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} record has an invalid {timestamp_field}"
+                        ) from None
+                    if not start_time_ms <= timestamp_ms <= end_time_ms:
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} record is outside the requested time window"
+                        )
+                    previous = collected.get(identifier)
+                    if previous is not None and previous != row:
+                        raise BitgetReadOnlyError(
+                            f"Bitget {label} history contains conflicting duplicate identifiers"
+                        )
+                    collected[identifier] = row
+
+                next_cursor = data.get("cursor") or payload.get("cursor")
+                if next_cursor is None or next_cursor == "":
+                    return tuple(collected[key] for key in sorted(collected))
+                if not isinstance(next_cursor, str) or len(next_cursor) > 512:
+                    raise BitgetReadOnlyError(f"Bitget {label} page returned an invalid cursor")
+                if next_cursor in seen_cursors or next_cursor == cursor:
+                    raise BitgetReadOnlyError(f"Bitget {label} pagination repeated a cursor")
+                if not rows:
+                    raise BitgetReadOnlyError(
+                        f"Bitget {label} returned an empty page with more pages available"
+                    )
+                seen_cursors.add(next_cursor)
+                cursor = next_cursor
+            raise BitgetReadOnlyError(
+                f"Bitget {label} history exceeded the configured {max_pages}-page limit"
+            )
+
+        orders = collect_pages(
+            lambda cursor: self.fetch_order_history(
+                start_time_ms=start_time_ms,
+                end_time_ms=end_time_ms,
+                limit=limit,
+                cursor=cursor,
+            ),
+            "Spot order history",
+            "orderId",
+        )
+        fills = collect_pages(
+            lambda cursor: self.fetch_fills(
+                start_time_ms=start_time_ms,
+                end_time_ms=end_time_ms,
+                limit=limit,
+                cursor=cursor,
+            ),
+            "Spot fill history",
+            "execId",
+        )
+
+        orders_by_id = {row["orderId"]: row for row in orders}
+        for fill in fills:
+            order_id = fill.get("orderId")
+            order = orders_by_id.get(order_id)
+            if order is None:
+                raise BitgetReadOnlyError(
+                    "Bitget returned a Spot fill without its matching account-wide order record"
+                )
+            if (
+                fill.get("symbol") != order.get("symbol")
+                or fill.get("clientOid") != order.get("clientOid")
+                or fill.get("side") != order.get("side")
+            ):
+                raise BitgetReadOnlyError(
+                    "Bitget Spot fill does not match its order symbol, client ID or side"
+                )
+        return {"orders": orders, "fills": fills}
 
     def place_spot_order(
         self,
