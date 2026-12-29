@@ -120,6 +120,7 @@ class _SymbolState:
     candle_exchange_time_ms: int = 0
     ticker_received_at_ms: int = 0
     candle_received_at_ms: int = 0
+    revision: int = 0
     dirty: bool = False
 
 
@@ -129,6 +130,7 @@ class MarketDataAggregator:
 
     max_source_age_seconds: int = 15
     states: dict[tuple[Exchange, str], _SymbolState] = field(default_factory=dict)
+    pending_revisions: dict[tuple[Exchange, str], int] = field(default_factory=dict)
 
     def _state(self, exchange: Exchange, symbol: str) -> _SymbolState:
         key = (exchange, symbol.strip().upper())
@@ -149,6 +151,7 @@ class MarketDataAggregator:
         state.ticker = dict(data)
         state.ticker_exchange_time_ms = exchange_time_ms
         state.ticker_received_at_ms = received
+        state.revision += 1
         state.dirty = True
 
     def update_candle_1m(
@@ -164,6 +167,7 @@ class MarketDataAggregator:
         state.candle_1m = dict(data)
         state.candle_exchange_time_ms = exchange_time_ms
         state.candle_received_at_ms = received
+        state.revision += 1
         state.dirty = True
 
     def build_batch(
@@ -199,12 +203,15 @@ class MarketDataAggregator:
                     },
                 )
             )
+            self.pending_revisions[(exchange, symbol)] = state.revision
         return result
 
     def mark_published(self, events: list[MarketEvent]) -> None:
         for event in events:
-            state = self.states.get((event.exchange, event.symbol))
-            if state is not None:
+            key = (event.exchange, event.symbol)
+            state = self.states.get(key)
+            published_revision = self.pending_revisions.pop(key, None)
+            if state is not None and published_revision == state.revision:
                 state.dirty = False
 
 
