@@ -333,6 +333,9 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
             return {"status": valuation_status, "reason_code": "test"}
         return {
             "status": "available",
+            "environment": "testnet",
+            "account_connection_id": str(kwargs["connection_id"]),
+            "account_credential_fingerprint": kwargs["credential_fingerprint_value"],
             "quote_currency": "USDT",
             "total_equity": "7000",
             "gross_exposure": "6000",
