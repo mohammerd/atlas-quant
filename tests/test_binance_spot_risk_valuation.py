@@ -10,6 +10,8 @@ import pytest
 from atlas_quant.api.execution_risk import (
     SpotValuationError,
     build_binance_spot_account_valuation,
+    build_binance_spot_risk_portfolio,
+    build_binance_testnet_risk_context,
     required_binance_spot_symbols,
 )
 from atlas_quant.execution.binance_readonly import (
@@ -180,6 +182,86 @@ def test_quote_balance_is_not_invented_when_account_has_no_quote_asset():
     valuation = build(account=account)
     assert valuation.available_quote_balance == 0
 
+
+
+
+def test_risk_portfolio_snapshot_preserves_locked_funds_and_sellable_units():
+    valuation = build()
+    portfolio = build_binance_spot_risk_portfolio(
+        valuation,
+        snapshot_id="risk-only-snapshot",
+    )
+
+    assert portfolio.snapshot_id == "risk-only-snapshot"
+    assert portfolio.base_currency == "USDT"
+    assert portfolio.equity == Decimal("8600")
+    assert portfolio.gross_exposure == Decimal("8450")
+    cash = portfolio.cash_balances[0]
+    assert cash.settled_amount == Decimal("150")
+    assert cash.reserved_amount == Decimal("50")
+    assert cash.available_amount == Decimal("100")
+
+    positions = {item.instrument_id: item for item in portfolio.positions}
+    btc = positions["BTC/USDT"]
+    assert btc.quantity == Decimal("0.12")
+    assert btc.available_quantity == Decimal("0.1")
+    assert btc.mark_price == Decimal("60000")
+    bnb = positions["BNB/USDT"]
+    assert bnb.quantity == Decimal("2.5")
+    assert bnb.available_quantity == Decimal("2")
+
+
+def test_risk_portfolio_snapshot_adds_zero_cash_without_inventing_quote_balance():
+    account = {
+        "accountType": "SPOT",
+        "canTrade": True,
+        "permissions": ["SPOT"],
+        "balances": [{"asset": "BTC", "free": "0.1", "locked": "0"}],
+    }
+    valuation = build(account=account, prices={"BTCUSDT": Decimal("60000")})
+    portfolio = build_binance_spot_risk_portfolio(valuation)
+
+    cash = portfolio.cash_balances[0]
+    assert cash.currency == "USDT"
+    assert cash.settled_amount == cash.available_amount == Decimal("0")
+    assert portfolio.equity == Decimal("6000")
+
+
+def test_testnet_risk_context_uses_only_supplied_trusted_session_and_order_evidence():
+    valuation = build()
+    order_time = NOW - timedelta(minutes=10)
+    context = build_binance_testnet_risk_context(
+        valuation,
+        session_start_equity=Decimal("9000"),
+        peak_equity=Decimal("9100"),
+        recent_order_times=(order_time,),
+        snapshot_id="risk-context-snapshot",
+    )
+
+    assert context.portfolio.snapshot_id == "risk-context-snapshot"
+    assert context.portfolio.equity == valuation.total_equity
+    assert context.session_start_equity == Decimal("9000")
+    assert context.peak_equity == Decimal("9100")
+    assert context.recent_order_times == (order_time,)
+    assert context.market_data_timestamp == valuation.market_data_at
+
+
+def test_testnet_risk_context_rejects_missing_or_invalid_session_evidence():
+    valuation = build()
+    with pytest.raises(ValueError, match="session_start_equity"):
+        build_binance_testnet_risk_context(
+            valuation,
+            session_start_equity=Decimal("0"),
+            peak_equity=Decimal("0"),
+            recent_order_times=(),
+        )
+    with pytest.raises(TypeError, match="recent_order_times must be a tuple"):
+        build_binance_testnet_risk_context(  # type: ignore[arg-type]
+            valuation,
+            session_start_equity=Decimal("8600"),
+            peak_equity=Decimal("8600"),
+            recent_order_times=[],
+        )
 
 def test_mandate_snapshot_rejects_sellable_position_above_total_position():
     with pytest.raises(ValueError, match="cannot exceed"):
