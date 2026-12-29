@@ -190,6 +190,14 @@ def test_outbound_account_position_requires_unique_exact_asset_balances():
     ]
 
 
+def test_retired_listen_key_expiry_event_is_not_accepted_by_signature_stream_parser():
+    with pytest.raises(BinanceUserDataStreamError):
+        parse_binance_spot_user_data_message({
+            "e": "listenKeyExpired",
+            "E": 1_777_000_000_222,
+        })
+
+
 def test_balance_update_keeps_signed_amount_and_event_termination_is_a_gap_marker():
     balance = parse_binance_spot_user_data_message({
         "e": "balanceUpdate",
