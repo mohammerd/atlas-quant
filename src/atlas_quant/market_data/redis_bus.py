@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -19,7 +17,8 @@ def stream_key(exchange: Exchange) -> str:
     return f"atlas:market:v1:stream:{exchange}"
 
 
-def snapshot_key(exchange: Exchange, symbol: str, event_type: EventType, interval: str | None = None) -> str:
+def snapshot_key(exchange: Exchange, symbol: str, event_type: EventType,
+                 interval: str | None = None) -> str:
     suffix = interval or "none"
     return f"atlas:market:v1:snapshot:{exchange}:{symbol}:{event_type}:{suffix}"
 
@@ -47,8 +46,13 @@ class RedisMarketDataBus:
     def from_url(cls, url: str, *, max_stream_events: int = 50_000) -> RedisMarketDataBus:
         if not isinstance(url, str) or not url.strip():
             raise ValueError("market-data Redis URL must not be empty")
-        client = Redis.from_url(url.strip(), decode_responses=True, socket_connect_timeout=5,
-                                socket_timeout=5, health_check_interval=30)
+        client = Redis.from_url(
+            url.strip(),
+            decode_responses=True,
+            socket_connect_timeout=5,
+            socket_timeout=5,
+            health_check_interval=30,
+        )
         return cls(client, max_stream_events=max_stream_events)
 
     async def ping(self) -> bool:
@@ -63,10 +67,17 @@ class RedisMarketDataBus:
         encoded = event.model_dump_json()
         try:
             async with self._client.pipeline(transaction=True) as pipeline:
-                pipeline.xadd(stream_key(event.exchange), {"event": encoded},
-                              maxlen=self._max_stream_events, approximate=True)
-                pipeline.set(snapshot_key(event.exchange, event.symbol, event.event_type, event.interval),
-                             encoded, ex=snapshot_ttl(event))
+                pipeline.xadd(
+                    stream_key(event.exchange),
+                    {"event": encoded},
+                    maxlen=self._max_stream_events,
+                    approximate=True,
+                )
+                pipeline.set(
+                    snapshot_key(event.exchange, event.symbol, event.event_type, event.interval),
+                    encoded,
+                    ex=snapshot_ttl(event),
+                )
                 result = await pipeline.execute()
         except RedisError as exc:
             raise MarketDataUnavailable("could not publish shared market data") from exc
@@ -85,19 +96,30 @@ class RedisMarketDataBus:
         except ValueError as exc:
             raise MarketDataUnavailable("shared market-data snapshot is invalid") from exc
 
-    async def read_events(self, exchange: Exchange, *, last_event_id: str = "$",
+    async def latest_stream_id(self, exchange: Exchange) -> str:
+        """Resolve a stable starting cursor before an SSE client begins blocking reads."""
+        try:
+            rows = await self._client.xrevrange(stream_key(exchange), max="+", min="-", count=1)
+        except RedisError as exc:
+            raise MarketDataUnavailable("could not inspect shared market-data stream") from exc
+        return str(rows[0][0]) if rows else "0-0"
+
+    async def read_events(self, exchange: Exchange, *, last_event_id: str = "0-0",
                           count: int = 100, block_ms: int = 1000) -> list[tuple[str, MarketEvent]]:
         if not isinstance(count, int) or not 1 <= count <= 500:
             raise ValueError("count must be between 1 and 500")
         if not isinstance(block_ms, int) or not 100 <= block_ms <= 10_000:
             raise ValueError("block_ms must be between 100 and 10000")
         try:
-            rows: Sequence[tuple[str, dict[str, str]]] = await self._client.xread(
-                {stream_key(exchange): last_event_id}, count=count, block=block_ms)
+            rows = await self._client.xread(
+                {stream_key(exchange): last_event_id},
+                count=count,
+                block=block_ms,
+            )
         except RedisError as exc:
             raise MarketDataUnavailable("could not read shared market-data events") from exc
         events: list[tuple[str, MarketEvent]] = []
-        for _, records in rows:
+        for _, records in rows or []:
             for redis_id, fields in records:
                 encoded = fields.get("event")
                 if encoded is None:
