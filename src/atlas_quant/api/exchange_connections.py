@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
 from atlas_quant.api.execution_risk import (
-    SpotValuationError,
     build_binance_spot_account_valuation,
     required_binance_spot_symbols,
 )
@@ -759,7 +758,7 @@ def refresh_exchange_account(
                 "status": "unavailable",
                 "reason_code": "spot_mark_data_unavailable",
             }
-        except (SpotValuationError, ValueError):
+        except ValueError:
             risk_valuation = {
                 "status": "unavailable",
                 "reason_code": "account_valuation_rejected",
