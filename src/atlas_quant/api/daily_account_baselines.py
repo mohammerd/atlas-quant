@@ -35,7 +35,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["scheduled-risk-history"])
 
-DAILY_BASELINE_SCHEDULE = "0 0 * * *"
 DAILY_BASELINE_WINDOW = timedelta(minutes=5)
 
 
@@ -312,7 +311,7 @@ def capture_daily_account_baselines(
     request: Request,
     db: Annotated[Session, Depends(get_session)],
 ) -> dict[str, object]:
-    """Capture a once-daily, five-minute UTC baseline window using Vercel Cron."""
+    """Capture a UTC-day baseline when called by an authorized precision scheduler."""
     settings: Settings = request.app.state.settings
     configured_secret = settings.cron_secret
     if configured_secret is None:
@@ -325,9 +324,6 @@ def capture_daily_account_baselines(
     supplied_authorization = request.headers.get("authorization", "")
     if not secrets.compare_digest(supplied_authorization, expected_authorization):
         raise HTTPException(status_code=401, detail={"code": "cron_unauthorized"})
-
-    if request.headers.get("x-vercel-cron-schedule") != DAILY_BASELINE_SCHEDULE:
-        raise HTTPException(status_code=403, detail={"code": "unexpected_cron_schedule"})
 
     scheduled_at = _utc_now()
     utc_day = scheduled_at.date()
