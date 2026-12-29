@@ -14,6 +14,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -25,6 +26,18 @@ _BASE_URL = "https://api.bitget.com"
 
 class BitgetReadOnlyError(RuntimeError):
     """A safe, secret-free error from Bitget account or Spot order access."""
+
+@dataclass(frozen=True, slots=True)
+class BitgetSpotActivityWindow:
+    """Account-wide Spot activity with explicit API-retention coverage."""
+
+    start_time_ms: int
+    end_time_ms: int
+    orders: tuple[dict[str, object], ...]
+    fills: tuple[dict[str, object], ...]
+    orders_complete: bool
+    fills_complete: bool
+
 
 
 def _urlopen_bytes(request: Request, timeout: float) -> bytes:
@@ -279,13 +292,14 @@ class BitgetUTAClient:
         end_time_ms: int,
         limit: int = 100,
         max_pages: int = 100,
-    ) -> dict[str, tuple[dict[str, object], ...]]:
-        """Fetch complete account-wide UTA Spot orders and fills for one bounded window.
+    ) -> BitgetSpotActivityWindow:
+        """Fetch account-wide UTA Spot orders and fills for one bounded window.
 
         Bitget permits account-wide SPOT history queries without a symbol. Every
-        page must be traversed and cross-linked before the result is called
-        complete. The hard page limit deliberately fails closed rather than
-        returning a truncated history as risk evidence.
+        page must be traversed and cross-linked. Fill history is complete only
+        for the requested window; order history is considered complete only
+        while the provider's two-hour cancelled-order retention can cover the
+        entire window. The hard page limit fails closed on truncation.
         """
         self._validate_time_window(start_time_ms, end_time_ms)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
@@ -394,7 +408,14 @@ class BitgetUTAClient:
                 raise BitgetReadOnlyError(
                     "Bitget Spot fill does not match its order symbol, client ID or side"
                 )
-        return {"orders": orders, "fills": fills}
+        return BitgetSpotActivityWindow(
+            start_time_ms=start_time_ms,
+            end_time_ms=end_time_ms,
+            orders=orders,
+            fills=fills,
+            orders_complete=start_time_ms >= self._clock_ms() - 2 * 60 * 60 * 1000,
+            fills_complete=True,
+        )
 
     def place_spot_order(
         self,
