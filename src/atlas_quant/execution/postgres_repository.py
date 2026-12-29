@@ -190,9 +190,22 @@ class PostgreSQLExecutionRepository:
         pretrade_json: str,
         allowed: bool,
         now: datetime,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
     ) -> ExecutionRecord:
         if not workspace_id.strip():
             raise ValueError("workspace_id is required")
+        if account_connection_id is not None and (
+            not account_connection_id.strip() or len(account_connection_id) > 128
+        ):
+            raise ValueError("account_connection_id must be a non-empty identifier")
+        if account_credential_fingerprint is not None and (
+            len(account_credential_fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint)
+        ):
+            raise ValueError("account_credential_fingerprint must be a lowercase SHA-256 digest")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
         state = ExecutionState.AWAITING_APPROVAL if allowed else ExecutionState.BLOCKED
         with self._session_factory() as db, db.begin():
             parsed_workspace = self._workspace_lock(db, workspace_id)
@@ -221,6 +234,8 @@ class PostgreSQLExecutionRepository:
                 state=state.value,
                 created_at=now.astimezone(UTC),
                 updated_at=now.astimezone(UTC),
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
             db.add(record)
             db.flush()
@@ -230,7 +245,13 @@ class PostgreSQLExecutionRepository:
                 workspace_id=parsed_workspace,
                 event_type="proposal_created",
                 occurred_at=now,
-                payload={"state": state.value, "fingerprint": fingerprint, "allowed": allowed},
+                payload={
+                    "state": state.value,
+                    "fingerprint": fingerprint,
+                    "allowed": allowed,
+                    "account_connection_id": account_connection_id,
+                    "account_credential_fingerprint": account_credential_fingerprint,
+                },
             )
             return self._record(record)
 
