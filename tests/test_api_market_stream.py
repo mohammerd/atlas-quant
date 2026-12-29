@@ -107,8 +107,7 @@ def test_shared_stream_rejects_malformed_last_event_id_before_opening_stream():
     with TestClient(app) as client:
         response = client.get(
             "/api/v1/markets/shared/stream?exchange=binance&symbols=BTCUSDT",
-            headers={"Last-Event-ID": "0-0
-X-Injected: yes"},
+            headers={"Last-Event-ID": "not-a-redis-stream-id"},
         )
 
     assert response.status_code == 400
