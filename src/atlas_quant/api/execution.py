@@ -372,6 +372,54 @@ def start_execution_session(
     }
 
 
+
+@router.get("/sessions/active")
+def read_active_execution_session(
+    workspace_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Return the workspace active sandbox session without credential material."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    record = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.workspace_id == workspace_id,
+            StoredExecutionSession.status == "active",
+        )
+        .order_by(StoredExecutionSession.started_at.desc())
+    )
+    return {"session": _session_payload(record) if record is not None else None}
+
+
+@router.post("/sessions/{session_id}/close")
+def close_execution_session(
+    workspace_id: UUID,
+    session_id: UUID,
+    body: ExecutionSessionCloseRequest,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Close an active execution session without interacting with the exchange."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    record = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.id == session_id,
+            StoredExecutionSession.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Execution session not found")
+    if record.status != "active":
+        raise HTTPException(status_code=409, detail="Execution session is not active")
+    record.status = "closed"
+    record.ended_at = datetime.now(UTC)
+    db.commit()
+    return {"session": _session_payload(record), "close_reason": body.reason}
+
+
 @router.get("/status")
 def read_execution_status(
     workspace_id: UUID,
