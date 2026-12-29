@@ -165,6 +165,10 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
             return {"status": valuation_status, "reason_code": "test"}
         return {
             "status": "available",
+            "scope": "binance_spot_testnet_account_mark_to_market",
+            "environment": "testnet",
+            "account_connection_id": str(kwargs["connection_id"]),
+            "account_credential_fingerprint": kwargs["credential_fingerprint_value"],
             "quote_currency": "USDT",
             "total_equity": "7000",
             "gross_exposure": "6000",
@@ -326,6 +330,82 @@ def test_execution_session_only_allows_one_active_session_and_can_be_closed(
         assert closed.status_code == 200, closed.text
         assert closed.json()["session"]["status"] == "closed"
         assert client.get(f"{base}/active", headers={"x-test-user": "owner"}).json()["sessions"] == []
+
+
+def test_execution_readiness_requires_admin_and_always_fails_closed_without_daily_history(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER),),
+    )
+    connection_id = seed_session_connection(app, workspace_id)
+    patch_session_providers(monkeypatch)
+    session_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+    readiness_path = f"/api/v1/workspaces/{workspace_id}/execution/readiness"
+
+    with TestClient(app) as client:
+        unauthenticated = client.get(readiness_path)
+        assert unauthenticated.status_code == 401
+        denied = client.get(readiness_path, headers={"x-test-user": "viewer"})
+        assert denied.status_code == 403
+
+        started = client.post(
+            session_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+
+        response = client.get(readiness_path, headers={"x-test-user": "owner"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["halted"] is False
+        assert payload["execution_ready"] is False
+        assert payload["order_submission_enabled"] is False
+        assert len(payload["sessions"]) == 1
+        session_result = payload["sessions"][0]
+        assert session_result["daily_baseline"]["status"] == "unavailable"
+        assert session_result["latest_account_snapshot"]["status"] == "fresh"
+        assert session_result["activity_coverage"]["status"] == "not_established"
+        assert session_result["activity_coverage"]["orders_today"] is None
+        assert session_result["activity_coverage"]["daily_loss"] is None
+        blocker_codes = {
+            item["code"] for item in session_result["readiness_blockers"]
+        }
+        assert "utc_daily_baseline_missing" in blocker_codes
+        assert "account_wide_activity_coverage_not_established" in blocker_codes
+        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "binance-testnet-private-secret" not in response.text
+        assert "api_secret" not in response.text.lower()
+
+
+def test_execution_readiness_reports_missing_session_and_workspace_halt(tmp_path):
+    app, workspace_id = build_app(tmp_path)
+    base = f"/api/v1/workspaces/{workspace_id}/execution"
+
+    with app.state.session_factory() as db:
+        db.add(StoredExecutionHalt(
+            workspace_id=workspace_id,
+            halted=True,
+            reason="Readiness test halt",
+            actor_id="test-owner",
+            updated_at=datetime.now(UTC),
+        ))
+        db.commit()
+
+    with TestClient(app) as client:
+        response = client.get(f"{base}/readiness", headers={"x-test-user": "owner"})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["halted"] is True
+        assert payload["execution_ready"] is False
+        assert payload["order_submission_enabled"] is False
+        assert payload["sessions"] == []
+        assert {item["code"] for item in payload["readiness_blockers"]} == {
+            "active_execution_session_required",
+            "workspace_execution_halted",
+        }
 
 
 def test_execution_status_halt_resume_and_order_monitor_are_workspace_scoped(tmp_path):
