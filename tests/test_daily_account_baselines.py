@@ -89,6 +89,15 @@ class FakeBinanceBaselineClient(BinanceSpotClient):
         self.calls.append(("open_orders", symbol))
         return []
 
+    def fetch_spot_symbol_universe(self):
+        self.calls.append("symbol_universe")
+        if self.symbol_universe_unavailable:
+            raise daily_account_baselines.BinanceReadOnlyError("symbol registry unavailable")
+        return {
+            "BTCUSDT": ("BTC", "USDT"),
+            "ETHUSDT": ("ETH", "USDT"),
+        }
+
     def fetch_spot_price_snapshot(self, symbols):
         self.calls.append(("prices", tuple(symbols)))
         FrozenDateTime.current = self.observed_at + timedelta(seconds=2)
