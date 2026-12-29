@@ -27,6 +27,7 @@ from atlas_quant.api.exchange_connections import (
     _verify_exchange_permissions,
 )
 from atlas_quant.api.models import (
+    StoredDailyAccountBaseline,
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
@@ -419,6 +420,261 @@ def close_execution_session(
     record.ended_at = datetime.now(UTC)
     db.commit()
     return {"session": _session_payload(record), "close_reason": body.reason}
+
+
+def _readiness_utc(value: datetime) -> datetime:
+    """Normalize database timestamps returned by timezone-aware and SQLite stores."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+@router.get("/readiness")
+def read_execution_readiness(
+    workspace_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Return evidence-backed sandbox readiness without enabling order submission."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    checked_at = datetime.now(UTC)
+    utc_date = checked_at.date()
+    halt = db.get(StoredExecutionHalt, workspace_id)
+    halted = bool(halt.halted) if halt is not None else False
+    sessions = db.scalars(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.workspace_id == workspace_id,
+            StoredExecutionSession.status == "active",
+        )
+        .order_by(StoredExecutionSession.started_at.desc())
+    ).all()
+
+    session_results: list[dict[str, object]] = []
+    for session_record in sessions:
+        blockers: list[dict[str, str]] = []
+        connection = db.scalar(
+            select(StoredExchangeConnection).where(
+                StoredExchangeConnection.id == session_record.connection_id,
+                StoredExchangeConnection.workspace_id == workspace_id,
+            )
+        )
+        if (
+            connection is None
+            or connection.status != "connected"
+            or connection.revoked_at is not None
+            or not connection.credential_ciphertext
+        ):
+            blockers.append({
+                "code": "exchange_connection_inactive",
+                "message": "The session's exchange connection is missing, revoked or inactive.",
+            })
+        elif connection.credential_fingerprint != session_record.credential_fingerprint:
+            blockers.append({
+                "code": "exchange_credentials_changed",
+                "message": "The connected exchange credentials no longer match the session approval.",
+            })
+        if session_record.exchange != "binance_spot" or session_record.environment != "testnet":
+            blockers.append({
+                "code": "unsupported_execution_environment",
+                "message": "The current execution session is not a qualified Binance Spot Testnet session.",
+            })
+
+        baseline = db.scalar(
+            select(StoredDailyAccountBaseline).where(
+                StoredDailyAccountBaseline.workspace_id == workspace_id,
+                StoredDailyAccountBaseline.connection_id == session_record.connection_id,
+                StoredDailyAccountBaseline.utc_date == utc_date,
+            )
+        )
+        baseline_payload: dict[str, object]
+        if baseline is None:
+            baseline_payload = {
+                "status": "unavailable",
+                "utc_date": utc_date.isoformat(),
+                "reason_code": "utc_daily_baseline_missing",
+            }
+            blockers.append({
+                "code": "utc_daily_baseline_missing",
+                "message": "No verified UTC-day opening equity baseline exists for this account today.",
+            })
+        else:
+            source_snapshot = db.get(
+                StoredExchangeAccountSnapshot,
+                baseline.source_snapshot_id,
+            )
+            baseline_valid = (
+                baseline.exchange == session_record.exchange
+                and baseline.environment == session_record.environment
+                and baseline.credential_fingerprint == session_record.credential_fingerprint
+                and baseline.source_snapshot_hash == (
+                    source_snapshot.content_hash if source_snapshot is not None else None
+                )
+                and source_snapshot is not None
+                and source_snapshot.workspace_id == workspace_id
+                and source_snapshot.connection_id == session_record.connection_id
+                and source_snapshot.exchange == session_record.exchange
+                and source_snapshot.payload.get("capture_kind") == "scheduled_utc_daily_baseline"
+                and isinstance(source_snapshot.payload.get("spot_symbol_universe"), list)
+                and bool(source_snapshot.payload.get("spot_symbol_universe"))
+                and isinstance(source_snapshot.payload.get("risk_valuation"), dict)
+                and source_snapshot.payload["risk_valuation"].get("status") == "available"
+            )
+            if baseline_valid:
+                baseline_payload = {
+                    "status": "available",
+                    "utc_date": baseline.utc_date.isoformat(),
+                    "baseline_at": _readiness_utc(baseline.baseline_at).isoformat(),
+                    "quote_currency": baseline.quote_currency,
+                    "total_equity": baseline.total_equity,
+                    "gross_exposure": baseline.gross_exposure,
+                    "source_snapshot_id": str(baseline.source_snapshot_id),
+                    "source_snapshot_hash": baseline.source_snapshot_hash,
+                }
+            else:
+                baseline_payload = {
+                    "status": "invalid",
+                    "utc_date": baseline.utc_date.isoformat(),
+                    "reason_code": "utc_daily_baseline_integrity_or_identity_mismatch",
+                }
+                blockers.append({
+                    "code": "utc_daily_baseline_invalid",
+                    "message": "The stored daily baseline does not match the active session's account identity or source snapshot.",
+                })
+
+        latest_snapshot = db.scalar(
+            select(StoredExchangeAccountSnapshot)
+            .where(
+                StoredExchangeAccountSnapshot.workspace_id == workspace_id,
+                StoredExchangeAccountSnapshot.connection_id == session_record.connection_id,
+            )
+            .order_by(
+                StoredExchangeAccountSnapshot.captured_at.desc(),
+                StoredExchangeAccountSnapshot.id.desc(),
+            )
+            .limit(1)
+        )
+        snapshot_payload: dict[str, object]
+        if latest_snapshot is None:
+            snapshot_payload = {"status": "missing", "age_seconds": None}
+            blockers.append({
+                "code": "account_snapshot_missing",
+                "message": "No account snapshot has been captured for the active session.",
+            })
+        else:
+            age_seconds = (checked_at - _readiness_utc(latest_snapshot.captured_at)).total_seconds()
+            payload = latest_snapshot.payload if isinstance(latest_snapshot.payload, dict) else {}
+            risk_valuation = payload.get("risk_valuation")
+            registry = payload.get("spot_symbol_universe")
+            registry_available = (
+                payload.get("spot_symbol_universe_status") == "available"
+                or (
+                    payload.get("capture_kind") == "execution_session_baseline"
+                    and isinstance(registry, list)
+                    and bool(registry)
+                )
+                or (
+                    payload.get("capture_kind") == "scheduled_utc_daily_baseline"
+                    and isinstance(registry, list)
+                    and bool(registry)
+                )
+            )
+            snapshot_identity_valid = (
+                latest_snapshot.exchange == session_record.exchange
+                and isinstance(risk_valuation, dict)
+                and risk_valuation.get("status") == "available"
+                and risk_valuation.get("account_connection_id", str(session_record.connection_id))
+                    == str(session_record.connection_id)
+                and risk_valuation.get("account_credential_fingerprint")
+                    == session_record.credential_fingerprint
+            )
+            open_orders = payload.get("open_orders")
+            open_order_count = len(open_orders) if isinstance(open_orders, list) else None
+            if age_seconds < 0 or age_seconds > 60:
+                blockers.append({
+                    "code": "account_snapshot_stale",
+                    "message": "The latest signed account valuation is missing or older than 60 seconds.",
+                })
+            if not snapshot_identity_valid:
+                blockers.append({
+                    "code": "account_valuation_unavailable",
+                    "message": "The latest snapshot has no valid account-bound Testnet valuation.",
+                })
+            if not registry_available:
+                blockers.append({
+                    "code": "spot_symbol_universe_unavailable",
+                    "message": "The latest account snapshot does not contain a verified Spot symbol universe.",
+                })
+            if open_order_count is None or open_order_count > 0:
+                blockers.append({
+                    "code": "open_orders_unreconciled",
+                    "message": "The current snapshot does not prove that all existing open orders are cleared or reconciled.",
+                })
+            snapshot_payload = {
+                "status": (
+                    "fresh" if 0 <= age_seconds <= 60 and snapshot_identity_valid
+                    and registry_available else "stale_or_incomplete"
+                ),
+                "captured_at": _readiness_utc(latest_snapshot.captured_at).isoformat(),
+                "age_seconds": round(age_seconds, 3),
+                "open_order_count": open_order_count,
+                "spot_symbol_universe_status": "available" if registry_available else "unavailable",
+                "risk_valuation_status": (
+                    risk_valuation.get("status") if isinstance(risk_valuation, dict) else "unavailable"
+                ),
+            }
+
+        blockers.append({
+            "code": "account_wide_activity_coverage_not_established",
+            "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
+        })
+        blockers.append({
+            "code": "authenticated_order_lifecycle_not_enabled",
+            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
+        })
+        if halted:
+            blockers.append({
+                "code": "workspace_execution_halted",
+                "message": "The workspace emergency stop is active.",
+            })
+
+        session_results.append({
+            "session": _session_payload(session_record),
+            "connection_status": connection.status if connection is not None else "missing",
+            "daily_baseline": baseline_payload,
+            "latest_account_snapshot": snapshot_payload,
+            "activity_coverage": {
+                "status": "not_established",
+                "account_wide": False,
+                "orders_today": None,
+                "daily_loss": None,
+            },
+            "execution_ready": False,
+            "order_submission_enabled": False,
+            "readiness_blockers": blockers,
+        })
+
+    if not sessions:
+        workspace_blockers = [{
+            "code": "active_execution_session_required",
+            "message": "Open a dedicated Binance Spot Testnet execution session before qualification.",
+        }]
+        if halted:
+            workspace_blockers.append({
+                "code": "workspace_execution_halted",
+                "message": "The workspace emergency stop is active.",
+            })
+    else:
+        workspace_blockers = []
+    return {
+        "workspace_id": str(workspace_id),
+        "checked_at": checked_at.isoformat(),
+        "halted": halted,
+        "execution_ready": False,
+        "order_submission_enabled": False,
+        "sessions": session_results,
+        "readiness_blockers": workspace_blockers,
+    }
 
 
 @router.get("/status")
