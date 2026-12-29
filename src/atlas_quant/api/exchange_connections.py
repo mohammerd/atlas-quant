@@ -487,8 +487,11 @@ def _build_testnet_risk_valuation_evidence(
         raise SpotValuationError("account observation time must be timezone-aware")
     account_time = account_observed_at.astimezone(UTC)
     mark_time = price_snapshot.retrieved_at.astimezone(UTC)
+    valuation_checked_at = datetime.now(UTC)
     if abs((account_time - mark_time).total_seconds()) > 60:
         raise SpotValuationError("account balances and price marks are not contemporaneous")
+    if abs((account_time - valuation_checked_at).total_seconds()) > 60:
+        raise SpotValuationError("account balances and valuation capture are not contemporaneous")
     valuation = build_binance_spot_account_valuation(
         account,
         price_snapshot,
@@ -496,7 +499,7 @@ def _build_testnet_risk_valuation_evidence(
         quote_currency=quote_currency,
         account_connection_id=str(connection_id),
         account_credential_fingerprint=credential_fingerprint_value,
-        now=captured_at,
+        now=valuation_checked_at,
         max_market_data_age_seconds=60,
     )
     return {
@@ -507,8 +510,9 @@ def _build_testnet_risk_valuation_evidence(
         "account_credential_fingerprint": credential_fingerprint_value,
         "quote_currency": valuation.quote_currency,
         "anchor_instrument_id": valuation.instrument_id,
-        "captured_at": valuation.captured_at.isoformat(),
+        "captured_at": captured_at.astimezone(UTC).isoformat(),
         "account_observed_at": account_time.isoformat(),
+        "valuation_checked_at": valuation.captured_at.isoformat(),
         "market_data_at": valuation.market_data_at.isoformat(),
         "anchor_price": format(valuation.current_price, "f"),
         "total_equity": format(valuation.total_equity, "f"),
