@@ -15,6 +15,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
     User,
     WorkspaceMembership,
@@ -321,6 +322,39 @@ def test_execution_session_only_allows_one_active_session_and_can_be_closed(
         )
         assert second.status_code == 409
         assert second.json()["detail"]["code"] == "execution_session_already_active"
+
+        with app.state.session_factory() as db:
+            unresolved = StoredExecutionOrder(
+                order_id=str(uuid4()),
+                workspace_id=workspace_id,
+                intent_id="open-order-in-session",
+                client_order_id="aq-open-order-in-session",
+                fingerprint="b" * 64,
+                request_json="{}",
+                pretrade_json="{}",
+                state="submitted",
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+                account_connection_id=str(connection_id),
+                account_credential_fingerprint="a" * 64,
+            )
+            db.add(unresolved)
+            db.commit()
+
+        blocked_close = client.post(
+            f"{base}/{first.json()['session']['id']}/close",
+            headers={"x-test-user": "owner"},
+            json={"reason": "Attempt close with unresolved order"},
+        )
+        assert blocked_close.status_code == 409, blocked_close.text
+        assert blocked_close.json()["detail"]["code"] == "unresolved_execution_order"
+        assert blocked_close.json()["detail"]["order_id"] == unresolved.order_id
+
+        with app.state.session_factory() as db:
+            stored_order = db.get(StoredExecutionOrder, unresolved.order_id)
+            assert stored_order is not None
+            stored_order.state = "cancelled"
+            db.commit()
 
         closed = client.post(
             f"{base}/{first.json()['session']['id']}/close",
