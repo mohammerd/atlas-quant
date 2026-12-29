@@ -143,7 +143,6 @@ class ExecutionOrderRequest(BaseModel):
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
         "allowed_instrument_activity_coverage_not_yet_established",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -1288,16 +1287,20 @@ def read_execution_readiness(
                 "code": "allowed_instrument_activity_coverage_not_established",
                 "message": "No signed account activity evidence has been captured for the active session.",
             })
-        blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
-        })
         if halted:
             blockers.append({
                 "code": "workspace_execution_halted",
                 "message": "The workspace emergency stop is active.",
             })
 
+        supervised_enabled = (
+            coverage_valid
+            and not halted
+            and connection is not None
+            and connection.status == "connected"
+            and connection.revoked_at is None
+            and not blockers
+        )
         session_results.append({
             "session": _session_payload(session_record),
             "connection_status": connection.status if connection is not None else "missing",
@@ -1306,6 +1309,8 @@ def read_execution_readiness(
             "activity_coverage": activity_payload,
             "execution_ready": False,
             "order_submission_enabled": False,
+            "supervised_order_submission_enabled": supervised_enabled,
+            "autonomous_execution_enabled": False,
             "readiness_blockers": blockers,
         })
 
@@ -1321,12 +1326,18 @@ def read_execution_readiness(
             })
     else:
         workspace_blockers = []
+    supervised_enabled = any(
+        item.get("supervised_order_submission_enabled") is True
+        for item in session_results
+    )
     return {
         "workspace_id": str(workspace_id),
         "checked_at": checked_at.isoformat(),
         "halted": halted,
         "execution_ready": False,
         "order_submission_enabled": False,
+        "supervised_order_submission_enabled": supervised_enabled,
+        "autonomous_execution_enabled": False,
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
