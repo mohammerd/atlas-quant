@@ -362,6 +362,7 @@ def _bitget_demo_connection(
     fingerprint_override: str | None = None,
     summary_override: dict[str, object] | None = None,
 ):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
         f"sqlite+pysqlite:///{(tmp_path / 'bitget-demo-adapters.db').as_posix()}"
     )
@@ -440,6 +441,7 @@ def _bitget_demo_connection(
 def test_bitget_demo_factory_returns_trade_key_bound_adapter_and_rechecks_both_scopes(
     tmp_path, monkeypatch
 ):
+    FakeBitgetUTAClient.account_uid = "same-bitget-demo-uid"
     db, settings, workspace_id, connection_id = _bitget_demo_connection(tmp_path)
     FakeBitgetUTAClient.instances.clear()
     monkeypatch.setattr(execution_adapters, "BitgetUTAClient", FakeBitgetUTAClient)
@@ -493,6 +495,7 @@ def test_bitget_demo_factory_rejects_production_credentials_and_legacy_scope_sum
 def test_bitget_demo_factory_rejects_uid_mismatch_and_changed_fingerprint(
     tmp_path, monkeypatch
 ):
+    FakeBitgetUTAClient.account_uid = "same-bitget-demo-uid"
     db, settings, workspace_id, connection_id = _bitget_demo_connection(tmp_path)
     FakeBitgetUTAClient.instances.clear()
     monkeypatch.setattr(execution_adapters, "BitgetUTAClient", FakeBitgetUTAClient)
