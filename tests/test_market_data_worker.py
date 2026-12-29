@@ -177,3 +177,26 @@ def test_aggregator_does_not_publish_snapshots_when_source_data_is_stale():
     )
 
     assert aggregator.build_batch("binance", now_ms=now + 6000) == []
+
+
+def test_new_market_updates_arriving_during_publish_remain_dirty_for_next_flush():
+    aggregator = MarketDataAggregator()
+    now = 1_800_000_000_000
+    aggregator.update_ticker("binance", "BTCUSDT", {"last_price": 42000.0}, now, now)
+    aggregator.update_candle_1m(
+        "binance",
+        "BTCUSDT",
+        {"open": 41900.0, "high": 42100.0, "low": 41800.0, "close": 42000.0},
+        now,
+        now,
+    )
+    first_batch = aggregator.build_batch("binance", now_ms=now + 10)
+    assert len(first_batch) == 1
+
+    # A websocket message arrives while the Redis pipeline is awaiting its response.
+    aggregator.update_ticker("binance", "BTCUSDT", {"last_price": 42010.0}, now + 20, now + 20)
+    aggregator.mark_published(first_batch)
+
+    second_batch = aggregator.build_batch("binance", now_ms=now + 30)
+    assert len(second_batch) == 1
+    assert second_batch[0].data["ticker"]["last_price"] == 42010.0
