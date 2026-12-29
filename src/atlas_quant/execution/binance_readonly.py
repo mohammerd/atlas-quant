@@ -622,6 +622,43 @@ class BinanceSpotClient:
             return base64.b64encode(self._ed25519_signer.sign(raw)).decode("ascii")
         return hmac.new(self._api_secret, raw, hashlib.sha256).hexdigest()
 
+    def build_user_data_stream_subscription(
+        self,
+        *,
+        request_id: str,
+        recv_window_ms: int = 5000,
+    ) -> dict[str, object]:
+        """Build a signed Spot User Data Stream subscription for the WebSocket API.
+
+        The new signature subscription works with HMAC and Ed25519 keys. It is
+        intentionally separate from the retired listenKey REST methods. Omitting
+        the event filter requests all account events so balance changes and
+        externally-created orders are not hidden by a symbol-specific filter.
+        """
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 36:
+            raise ValueError("request_id must contain between 1 and 36 characters")
+        if (
+            isinstance(recv_window_ms, bool)
+            or not isinstance(recv_window_ms, int)
+            or not 1 <= recv_window_ms <= 60_000
+        ):
+            raise ValueError("recv_window_ms must be an integer between 1 and 60000")
+
+        params: dict[str, str | int] = {
+            "apiKey": self._api_key,
+            "recvWindow": recv_window_ms,
+            "timestamp": self._clock_ms() + self._time_offset_ms,
+        }
+        signing_payload = "&".join(
+            f"{name}={params[name]}" for name in sorted(params)
+        )
+        params["signature"] = self._sign(signing_payload)
+        return {
+            "id": request_id,
+            "method": "userDataStream.subscribe.signature",
+            "params": params,
+        }
+
     def _signed_order_request(
         self,
         method: str,
