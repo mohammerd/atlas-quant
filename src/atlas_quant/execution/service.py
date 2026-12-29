@@ -69,9 +69,22 @@ class ExecutionService:
         decision: PreTradeDecision,
         *,
         workspace_id: str,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
-        """Persist a workspace-scoped proposal; this method cannot contact a venue."""
+        """Persist a workspace-scoped proposal bound to an optional exact account."""
+        if account_connection_id is not None and (
+            not account_connection_id.strip() or len(account_connection_id) > 128
+        ):
+            raise ValueError("account_connection_id must be a non-empty identifier")
+        if account_credential_fingerprint is not None and (
+            len(account_credential_fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint)
+        ):
+            raise ValueError("account_credential_fingerprint must be lowercase SHA-256")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
         if not isinstance(request, ExecutionRequest):
             raise TypeError("request must be an ExecutionRequest")
         if not isinstance(decision, PreTradeDecision):
@@ -103,6 +116,8 @@ class ExecutionService:
             pretrade_json=pretrade_json,
             allowed=decision.allowed,
             now=timestamp,
+            account_connection_id=account_connection_id,
+            account_credential_fingerprint=account_credential_fingerprint,
         )
 
     def approve(
@@ -113,9 +128,11 @@ class ExecutionService:
         fingerprint: str,
         actor_id: str,
         actor_type: str = "human",
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
-        """Record a human approval bound to the exact payload and gate result."""
+        """Record a human approval bound to the exact payload, gate and account."""
         approved_at = self._now(now)
         expires_at = approved_at + timedelta(seconds=self.approval_ttl_seconds)
         try:
@@ -127,6 +144,8 @@ class ExecutionService:
                 actor_type=actor_type,
                 approved_at=approved_at,
                 expires_at=expires_at,
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
