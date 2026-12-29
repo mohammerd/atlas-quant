@@ -182,6 +182,196 @@ def _record_payload(record) -> dict[str, object]:
     }
 
 
+
+@router.post("/sessions", status_code=status.HTTP_201_CREATED)
+def start_execution_session(
+    workspace_id: UUID,
+    body: ExecutionSessionStartRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Capture an immutable Binance Spot Testnet opening baseline."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    if body.exclusive_atlas_control is not True:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "dedicated_account_acknowledgement_required",
+                "message": "Confirm this sandbox account is dedicated to Atlas and will not be traded manually or by other bots during the session.",
+            },
+        )
+
+    record = db.scalar(
+        select(StoredExchangeConnection)
+        .where(
+            StoredExchangeConnection.id == body.connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Exchange connection not found")
+    if record.exchange != "binance_spot":
+        raise HTTPException(
+            status_code=409,
+            detail="Bitget UTA Demo sessions remain blocked until all UTA product exposure is independently valued",
+        )
+
+    settings: Settings = request.app.state.settings
+    key = _encryption_key(settings)
+    credentials = _decrypt_connection(record, key=key)
+    if credentials.get("api_environment", "production") != "testnet":
+        raise HTTPException(
+            status_code=409,
+            detail="Execution sessions are currently restricted to Binance Spot Testnet",
+        )
+
+    try:
+        clients = _clients_for(record.exchange, credentials)
+        if not isinstance(clients.account, BinanceSpotClient):
+            raise HTTPException(status_code=409, detail="Unsupported Binance execution client")
+        client = clients.account
+        _verify_exchange_permissions(record.exchange, clients)
+        snapshot = _read_account_snapshot(
+            record.exchange,
+            clients,
+            include_raw_binance_account=True,
+        )
+        raw_account = snapshot.pop("_raw_account", None)
+        account_observed_at = snapshot.pop("_account_observed_at", None)
+        if not isinstance(raw_account, dict) or not isinstance(account_observed_at, datetime):
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "signed_account_snapshot_unavailable"},
+            )
+        if snapshot.get("open_orders"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "open_orders_must_be_cleared",
+                    "message": "Cancel or reconcile existing exchange orders before opening an Atlas session.",
+                },
+            )
+        symbol_universe = client.fetch_spot_symbol_universe()
+        valuation = _build_testnet_risk_valuation_evidence(
+            raw_account,
+            client,
+            connection_id=record.id,
+            credential_fingerprint_value=record.credential_fingerprint,
+            account_observed_at=account_observed_at,
+            captured_at=account_observed_at,
+        )
+    except HTTPException:
+        raise
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "testnet_account_evidence_unavailable", "message": str(exc)},
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_account_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+    if valuation.get("status") != "available":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "testnet_account_valuation_unavailable",
+                "message": "Fresh account balances and market marks are required to start a session.",
+            },
+        )
+    quote_currency = valuation.get("quote_currency")
+    try:
+        baseline_equity = Decimal(str(valuation.get("total_equity")))
+        gross_exposure = Decimal(str(valuation.get("gross_exposure")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_account_valuation_invalid"},
+        ) from None
+    if (
+        not isinstance(quote_currency, str)
+        or not quote_currency
+        or not baseline_equity.is_finite()
+        or baseline_equity <= 0
+        or not gross_exposure.is_finite()
+        or gross_exposure < 0
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_account_valuation_invalid"},
+        )
+
+    started_at = datetime.now(UTC)
+    payload: dict[str, object] = {
+        "environment": "testnet",
+        "account_scope": "Binance Spot Testnet",
+        "assets": snapshot["assets"],
+        "open_orders": [],
+        "activity_read_available": True,
+        "risk_valuation": valuation,
+        "capture_kind": "execution_session_baseline",
+        "spot_symbol_universe": [
+            {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+            for symbol, pair in sorted(symbol_universe.items())
+        ],
+        "exclusive_atlas_control_acknowledged_by": str(principal.user_id),
+        "exclusive_atlas_control_acknowledged_at": started_at.isoformat(),
+    }
+    captured_at = account_observed_at.astimezone(UTC)
+    snapshot_row = StoredExchangeAccountSnapshot(
+        workspace_id=workspace_id,
+        connection_id=record.id,
+        exchange=record.exchange,
+        captured_at=captured_at,
+        payload=payload,
+        content_hash=_session_snapshot_hash(
+            workspace_id,
+            record.id,
+            record.exchange,
+            captured_at,
+            payload,
+        ),
+    )
+    db.add(snapshot_row)
+    db.flush()
+    session_row = StoredExecutionSession(
+        id=uuid4(),
+        workspace_id=workspace_id,
+        connection_id=record.id,
+        baseline_snapshot_id=snapshot_row.id,
+        exchange="binance_spot",
+        environment="testnet",
+        credential_fingerprint=record.credential_fingerprint,
+        baseline_snapshot_hash=snapshot_row.content_hash,
+        quote_currency=quote_currency,
+        baseline_equity=format(baseline_equity, "f"),
+        peak_equity=format(baseline_equity, "f"),
+        started_at=started_at,
+        status="active",
+        created_by_user_id=principal.user_id,
+    )
+    db.add(session_row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_already_active"},
+        ) from None
+    return {
+        "session": _session_payload(session_row),
+        "baseline_snapshot_id": str(snapshot_row.id),
+        "baseline_snapshot_hash": snapshot_row.content_hash,
+        "execution_ready": False,
+        "readiness_blockers": _session_payload(session_row)["readiness_blockers"],
+    }
+
+
 @router.get("/status")
 def read_execution_status(
     workspace_id: UUID,
