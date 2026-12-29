@@ -251,7 +251,12 @@ def _capture_connection_baseline(
         or not _is_in_daily_baseline_window(account_observed_at, day=utc_day)
         or not _is_in_daily_baseline_window(valuation_checked_at, day=utc_day)
         or account_observed_at.astimezone(UTC).date() != utc_day
-        or abs((valuation_checked_at.astimezone(UTC) - account_observed_at.astimezone(UTC)).total_seconds()) > 60
+        or abs(
+            (
+                valuation_checked_at.astimezone(UTC)
+                - account_observed_at.astimezone(UTC)
+            ).total_seconds()
+        ) > 60
     ):
         risk_valuation["status"] = "unavailable"
         risk_valuation["reason_code"] = "daily_baseline_evidence_rejected"
