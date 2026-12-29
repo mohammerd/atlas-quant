@@ -907,6 +907,8 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         assert payload["halted"] is False
         assert payload["execution_ready"] is False
         assert payload["order_submission_enabled"] is False
+        assert payload["autonomous_order_submission_enabled"] is False
+        assert payload["supervised_testnet_order_routes_available"] is True
         assert len(payload["sessions"]) == 1
         session_result = payload["sessions"][0]
         assert session_result["daily_baseline"]["status"] == "unavailable"
@@ -914,12 +916,14 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         assert session_result["activity_coverage"]["status"] == "not_established"
         assert session_result["activity_coverage"]["orders_today"] is None
         assert session_result["activity_coverage"]["daily_loss"] is None
+        assert session_result["supervised_testnet_order_routes_available"] is True
+        assert session_result["autonomous_order_submission_enabled"] is False
         blocker_codes = {
             item["code"] for item in session_result["readiness_blockers"]
         }
         assert "utc_daily_baseline_missing" in blocker_codes
         assert "account_wide_activity_coverage_not_established" in blocker_codes
-        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "autonomous_order_execution_not_enabled" in blocker_codes
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
 
