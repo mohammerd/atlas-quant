@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 
 from atlas_quant.agents.contracts import AgentRole, ToolCall
+from atlas_quant.agents.market_data_tools import register_market_data_tools
 from atlas_quant.agents.profiles import get_agent_profile
 from atlas_quant.agents.registry import ToolRegistry
-from atlas_quant.agents.market_data_tools import register_market_data_tools
 
 
 class FakeMarketDataReader:
@@ -13,23 +13,25 @@ class FakeMarketDataReader:
         self.snapshot_calls: list[tuple[object, ...]] = []
         self.history_calls: list[tuple[object, ...]] = []
 
-    def snapshot(self, exchange, symbol, event_type, interval=None):
-        self.snapshot_calls.append((exchange, symbol, event_type, interval))
+    def snapshot(self, exchange, symbol):
+        self.snapshot_calls.append((exchange, symbol))
         return {
             "fresh": True,
             "age_ms": 20,
             "event": {
                 "exchange": exchange,
                 "symbol": symbol,
-                "event_type": event_type,
-                "interval": interval,
+                "event_type": "market_snapshot",
                 "received_at_ms": 1_800_000_000_000,
-                "data": {"last_price": 42000.0},
+                "data": {
+                    "ticker": {"last_price": 42000.0},
+                    "candle_1m": {"close": 42000.0},
+                },
             },
         }
 
-    def recent_events(self, exchange, symbol, *, event_type=None, interval=None, limit=20):
-        self.history_calls.append((exchange, symbol, event_type, interval, limit))
+    def recent_events(self, exchange, symbol, *, limit=20):
+        self.history_calls.append((exchange, symbol, limit))
         return {"exchange": exchange, "symbol": symbol, "events": []}
 
 
@@ -41,66 +43,55 @@ def build_registry(reader):
 
 def test_shared_live_market_data_tools_are_available_to_every_specialist():
     registry = build_registry(FakeMarketDataReader())
-
     for role in AgentRole:
         visible = {item["name"] for item in registry.available_tools(get_agent_profile(role))}
         assert {"market.data.live_snapshot", "market.data.recent_events"} <= visible
 
 
-def test_live_snapshot_tool_returns_fresh_source_timestamped_event():
+def test_live_snapshot_tool_returns_coalesced_ticker_and_candle():
     reader = FakeMarketDataReader()
     registry = build_registry(reader)
     result = registry.invoke(
         get_agent_profile(AgentRole.SCOUT),
         ToolCall(
             name="market.data.live_snapshot",
-            arguments={
-                "exchange": "binance",
-                "symbol": "btcusdt",
-                "event_type": "ticker",
-            },
+            arguments={"exchange": "binance", "symbol": "btcusdt"},
         ),
     )
 
     assert result.effect.value == "read_only"
     assert result.output["fresh"] is True
-    assert reader.snapshot_calls == [("binance", "BTCUSDT", "ticker", None)]
+    assert result.output["event"]["data"]["ticker"]["last_price"] == 42000.0
+    assert result.output["event"]["data"]["candle_1m"]["close"] == 42000.0
+    assert reader.snapshot_calls == [("binance", "BTCUSDT")]
 
 
-def test_recent_events_tool_filters_by_event_and_bounds_limit():
+def test_recent_events_tool_filters_symbol_and_bounds_limit():
     reader = FakeMarketDataReader()
     registry = build_registry(reader)
     result = registry.invoke(
         get_agent_profile(AgentRole.QUANT),
         ToolCall(
             name="market.data.recent_events",
-            arguments={
-                "exchange": "bitget",
-                "symbol": "ethusdt",
-                "event_type": "candle",
-                "interval": "1m",
-                "limit": 10,
-            },
+            arguments={"exchange": "bitget", "symbol": "ethusdt", "limit": 10},
         ),
     )
 
     assert result.output == {"exchange": "bitget", "symbol": "ETHUSDT", "events": []}
-    assert reader.history_calls == [("bitget", "ETHUSDT", "candle", "1m", 10)]
+    assert reader.history_calls == [("bitget", "ETHUSDT", 10)]
 
 
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"exchange": "unknown", "symbol": "BTCUSDT", "event_type": "ticker"},
-        {"exchange": "binance", "symbol": "BTC/USDT", "event_type": "ticker"},
-        {"exchange": "binance", "symbol": "BTCUSDT", "event_type": "balance"},
-        {"exchange": "binance", "symbol": "BTCUSDT", "event_type": "candle", "interval": "1w"},
-        {"exchange": "binance", "symbol": "BTCUSDT", "event_type": "ticker", "path": "/etc/passwd"},
+        {"exchange": "unknown", "symbol": "BTCUSDT"},
+        {"exchange": "binance", "symbol": "BTC/USDT"},
+        {"exchange": "binance", "symbol": "BTCUSDT", "event_type": "ticker"},
+        {"exchange": "binance", "symbol": "BTCUSDT", "path": "/etc/passwd"},
     ],
 )
 def test_live_snapshot_rejects_invalid_or_extra_arguments(arguments):
     registry = build_registry(FakeMarketDataReader())
-
     with pytest.raises(ValueError):
         registry.invoke(
             get_agent_profile(AgentRole.SCOUT),
