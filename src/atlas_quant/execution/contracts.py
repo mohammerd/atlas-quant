@@ -8,12 +8,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 
-from atlas_quant.compliance.policy import Side, TransactionKind
+from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
+from atlas_quant.models import AssetClass
 from atlas_quant.paper.contracts import OrderIntent
 from atlas_quant.paper.pretrade import PreTradeDecision
 
@@ -102,6 +104,99 @@ class ExecutionRequest:
             raise ValueError("market orders cannot specify limit_price")
         if self.time_in_force not in {"GTC", "IOC", "FOK"}:
             raise ValueError("time_in_force must be GTC, IOC or FOK")
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, object]) -> ExecutionRequest:
+        """Reconstruct a persisted request with exact Decimal and enum validation."""
+        if not isinstance(payload, Mapping):
+            raise TypeError("execution request payload must be an object")
+
+        def text(value: object, field: str) -> str:
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{field} must be a non-empty string")
+            return value
+
+        def boolean(value: object, field: str) -> bool:
+            if not isinstance(value, bool):
+                raise ValueError(f"{field} must be a boolean")
+            return value
+
+        def exact_decimal(value: object, field: str, *, optional: bool = False) -> Decimal | None:
+            if optional and value is None:
+                return None
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be a decimal string")
+            try:
+                parsed = Decimal(value)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(f"{field} must be a decimal string") from None
+            if not parsed.is_finite():
+                raise ValueError(f"{field} must be finite")
+            return parsed
+
+        raw_time = text(payload.get("proposed_at"), "proposed_at")
+        try:
+            proposed_at = datetime.fromisoformat(raw_time)
+        except ValueError:
+            raise ValueError("proposed_at must be an ISO timestamp") from None
+        if proposed_at.tzinfo is None or proposed_at.utcoffset() is None:
+            raise ValueError("proposed_at must include a timezone")
+
+        proposal = TradeProposal(
+            instrument_id=text(payload.get("instrument_id"), "instrument_id"),
+            asset_class=AssetClass(text(payload.get("asset_class"), "asset_class")),
+            side=Side(text(payload.get("side"), "side")),
+            transaction_kind=TransactionKind(
+                text(payload.get("transaction_kind"), "transaction_kind")
+            ),
+            cash_funded=boolean(payload.get("cash_funded"), "cash_funded"),
+            borrowed_funds=boolean(payload.get("borrowed_funds"), "borrowed_funds"),
+            leverage=boolean(payload.get("leverage"), "leverage"),
+            interest_or_swap_charge=boolean(
+                payload.get("interest_or_swap_charge"), "interest_or_swap_charge"
+            ),
+            short_selling=boolean(payload.get("short_selling"), "short_selling"),
+            ownership_confirmed=boolean(
+                payload.get("ownership_confirmed"), "ownership_confirmed"
+            ),
+            possession_confirmed=boolean(
+                payload.get("possession_confirmed"), "possession_confirmed"
+            ),
+            same_session_settlement=boolean(
+                payload.get("same_session_settlement"), "same_session_settlement"
+            ),
+            fx_sarf_review_confirmed=boolean(
+                payload.get("fx_sarf_review_confirmed"), "fx_sarf_review_confirmed"
+            ),
+        )
+        reference_price = exact_decimal(
+            payload.get("reference_price"), "reference_price", optional=True
+        )
+        signal_id = payload.get("signal_id")
+        if signal_id is not None and not isinstance(signal_id, str):
+            raise ValueError("signal_id must be a string or None")
+        quantity = exact_decimal(payload.get("quantity"), "quantity")
+        assert quantity is not None
+        intent = OrderIntent(
+            intent_id=text(payload.get("intent_id"), "intent_id"),
+            proposal=proposal,
+            quantity=quantity,
+            quote_currency=text(payload.get("quote_currency"), "quote_currency"),
+            strategy_id=text(payload.get("strategy_id"), "strategy_id"),
+            strategy_version=text(payload.get("strategy_version"), "strategy_version"),
+            proposed_at=proposed_at,
+            reference_price=reference_price,
+            signal_id=signal_id,
+        )
+        limit_price = exact_decimal(
+            payload.get("limit_price"), "limit_price", optional=True
+        )
+        return cls(
+            intent=intent,
+            order_type=OrderType(text(payload.get("order_type"), "order_type")),
+            limit_price=limit_price,
+            time_in_force=text(payload.get("time_in_force"), "time_in_force"),
+        )
 
     def to_payload(self) -> dict[str, object]:
         proposal = self.intent.proposal
