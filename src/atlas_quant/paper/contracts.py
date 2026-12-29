@@ -316,7 +316,7 @@ class Position:
         if self.available_quantity is None:
             object.__setattr__(self, "available_quantity", self.quantity)
         else:
-            _require_decimal(self.available_quantity, "available_quantity", allow_zero=False)
+            _require_decimal(self.available_quantity, "available_quantity", allow_zero=True)
             if self.available_quantity > self.quantity:
                 raise ValueError("available_quantity cannot exceed total position quantity")
         _require_currency(self.quote_currency, "quote_currency")
