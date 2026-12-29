@@ -422,7 +422,6 @@ def reconcile_daily_account_activity(
     if differences:
         rejections.append("ACCOUNT_BALANCE_RECONCILIATION_FAILED")
     account_scope_complete = spot_symbol_universe is not None
-    account_scope_complete = spot_symbol_universe is not None
     if not account_scope_complete:
         rejections.append("ACCOUNT_SYMBOL_UNIVERSE_NOT_PROVEN")
 
