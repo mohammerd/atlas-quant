@@ -330,6 +330,10 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
             return {"status": valuation_status, "reason_code": "test"}
         return {
             "status": "available",
+            "scope": "binance_spot_testnet_account_mark_to_market",
+            "environment": "testnet",
+            "account_connection_id": str(kwargs["connection_id"]),
+            "account_credential_fingerprint": kwargs["credential_fingerprint_value"],
             "quote_currency": "USDT",
             "total_equity": "7000",
             "gross_exposure": "6000",
@@ -393,7 +397,7 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
         assert "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk" in result["readiness_blockers"]
         assert result["baseline_snapshot_hash"]
         assert "credential" not in str(result).lower()
-        assert fake.calls == ["symbol_universe"]
+        assert fake.calls == []
 
         active = client.get(
             f"{base}/active",
