@@ -41,6 +41,7 @@ class FrozenDateTime(datetime):
 class FakeBinanceBaselineClient(BinanceSpotClient):
     observed_at = BASELINE_AT
     unpriceable = False
+    symbol_universe_unavailable = False
 
     def __init__(self, *args, **kwargs):
         self._environment = kwargs.get("environment", "production")
