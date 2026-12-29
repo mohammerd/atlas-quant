@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
+from atlas_quant.api.daily_account_baselines import _baseline_hash
 from atlas_quant.api.exchange_connections import (
     _build_testnet_risk_valuation_evidence,
     _clients_for,
@@ -503,6 +504,29 @@ def read_execution_readiness(
                 StoredExchangeAccountSnapshot,
                 baseline.source_snapshot_id,
             )
+            source_snapshot_hash_valid = (
+                source_snapshot is not None
+                and source_snapshot.content_hash == _session_snapshot_hash(
+                    workspace_id,
+                    session_record.connection_id,
+                    session_record.exchange,
+                    _readiness_utc(source_snapshot.captured_at),
+                    source_snapshot.payload,
+                )
+            )
+            baseline_hash_valid = baseline.content_hash == _baseline_hash(
+                workspace_id=baseline.workspace_id,
+                connection_id=baseline.connection_id,
+                source_snapshot_id=baseline.source_snapshot_id,
+                exchange=baseline.exchange,
+                utc_date=baseline.utc_date,
+                baseline_at=_readiness_utc(baseline.baseline_at),
+                credential_fingerprint=baseline.credential_fingerprint,
+                source_snapshot_hash=baseline.source_snapshot_hash,
+                quote_currency=baseline.quote_currency,
+                total_equity=baseline.total_equity,
+                gross_exposure=baseline.gross_exposure,
+            )
             baseline_valid = (
                 baseline.exchange == session_record.exchange
                 and baseline.environment == session_record.environment
@@ -510,6 +534,8 @@ def read_execution_readiness(
                 and baseline.source_snapshot_hash == (
                     source_snapshot.content_hash if source_snapshot is not None else None
                 )
+                and source_snapshot_hash_valid
+                and baseline_hash_valid
                 and source_snapshot is not None
                 and source_snapshot.workspace_id == workspace_id
                 and source_snapshot.connection_id == session_record.connection_id
