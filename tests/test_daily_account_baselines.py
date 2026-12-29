@@ -101,6 +101,7 @@ class FakeBinanceBaselineClient(BinanceSpotClient):
 
 
 def build_app(tmp_path, *, cron_secret=CRON_SECRET):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     engine_url = f"sqlite+pysqlite:///{(tmp_path / 'daily-baselines.sqlite3').as_posix()}"
     app = create_app(
         Settings(
@@ -292,3 +293,40 @@ def test_unpriceable_balance_persists_unavailable_snapshot_without_baseline(tmp_
         assert snapshots[0].payload["risk_valuation"]["status"] == "unavailable"
         assert snapshots[0].payload["risk_valuation"]["reason_code"] == "account_valuation_rejected"
         assert baselines == []
+
+
+
+def test_late_signed_account_observation_does_not_create_daily_baseline(tmp_path, monkeypatch):
+    app, _, connection_id = build_app(tmp_path)
+    FakeBinanceBaselineClient.observed_at = BASELINE_AT + timedelta(minutes=5, seconds=1)
+    FakeBinanceBaselineClient.unpriceable = False
+    monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
+    monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
+    monkeypatch.setattr(
+        daily_account_baselines,
+        "_utc_now",
+        lambda: BASELINE_AT + timedelta(minutes=2),
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/cron/daily-account-baselines", headers=cron_headers())
+        assert response.status_code == 200, response.text
+        assert response.json()["valuation_unavailable"] == 1
+        assert response.json()["baseline_created"] == 0
+
+    with app.state.session_factory() as db:
+        snapshot = db.scalars(
+            select(StoredExchangeAccountSnapshot).where(
+                StoredExchangeAccountSnapshot.connection_id == connection_id
+            )
+        ).one()
+        assert snapshot.payload["risk_valuation"]["status"] == "unavailable"
+        assert (
+            snapshot.payload["risk_valuation"]["reason_code"]
+            == "account_observation_outside_utc_baseline_window"
+        )
+        assert db.scalars(
+            select(StoredDailyAccountBaseline).where(
+                StoredDailyAccountBaseline.connection_id == connection_id
+            )
+        ).all() == []
