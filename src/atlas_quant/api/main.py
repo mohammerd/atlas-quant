@@ -14,6 +14,7 @@ from atlas_quant.api.auth import NeonAuthTokenVerifier
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.daily_account_baselines import router as daily_account_baselines_router
 from atlas_quant.api.execution import router as execution_router
+from atlas_quant.api.execution_orders import router as execution_orders_router
 from atlas_quant.api.health import router as health_router
 from atlas_quant.api.exchange_connections import router as exchange_connections_router
 from atlas_quant.api.markets import router as markets_router
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(exchange_connections_router)
     app.include_router(daily_account_baselines_router)
     app.include_router(execution_router)
+    app.include_router(execution_orders_router)
     app.include_router(profile_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_jobs_router)
