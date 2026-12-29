@@ -100,8 +100,11 @@ def seed_testnet_session(app, workspace_id):
         },
         "capture_kind": "execution_session_baseline",
         "spot_symbol_universe": [
-            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"}
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
         ],
+        "allowed_instrument_ids": ["BTC/USDT"],
+        "activity_scope": "atlas_allowed_spot_instruments",
     }
     with app.state.session_factory() as db:
         owner = db.query(User).filter(User.email == "owner@example.test").one()
@@ -294,6 +297,32 @@ def test_submit_endpoint_rejects_client_supplied_risk_or_account_evidence(tmp_pa
         response = client.post(path, headers={"x-test-user": "owner"}, json=body)
 
     assert response.status_code == 422
+
+
+def test_submit_endpoint_rejects_pairs_outside_the_session_scope(tmp_path, monkeypatch):
+    app, workspace_id = build_app(tmp_path)
+    connection_id, _fingerprint, _now = seed_testnet_session(app, workspace_id)
+    monkeypatch.setattr(
+        execution_orders,
+        "_current_testnet_evidence",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("out-of-scope pair reached risk resolver")),
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/execution/orders/submit"
+    body = {
+        "connection_id": str(connection_id),
+        "intent_id": "out-of-scope-eth-order",
+        "instrument_id": "ETH/USDT",
+        "side": "buy",
+        "quantity": "0.001",
+        "order_type": "market",
+        "confirm_testnet_order": True,
+    }
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "session_instrument_scope_missing"
 
 
 def test_submit_endpoint_persists_bound_order_and_reconciled_testnet_fill(tmp_path, monkeypatch):
