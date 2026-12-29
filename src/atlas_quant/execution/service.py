@@ -69,9 +69,21 @@ class ExecutionService:
         decision: PreTradeDecision,
         *,
         workspace_id: str,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
+        account_evidence: dict[str, object] | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Persist a workspace-scoped proposal; this method cannot contact a venue."""
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
+        if account_connection_id is not None and (
+            not account_connection_id.strip()
+            or len(account_connection_id) > 128
+            or len(account_credential_fingerprint or "") != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint or "")
+        ):
+            raise ValueError("account binding must contain a valid connection ID and SHA-256 fingerprint")
         if not isinstance(request, ExecutionRequest):
             raise TypeError("request must be an ExecutionRequest")
         if not isinstance(decision, PreTradeDecision):
@@ -85,12 +97,26 @@ class ExecutionService:
                 "pre-trade gates did not evaluate this exact order intent; re-run both gates"
             )
         timestamp = self._now(now)
-        fingerprint = execution_fingerprint(request, decision)
+        fingerprint = execution_fingerprint(request, decision, account_evidence=account_evidence)
         request_json = json.dumps(
             request.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False
         )
+        pretrade_payload = decision.to_payload()
+        if account_evidence is not None:
+            if not isinstance(account_evidence, dict):
+                raise TypeError("account_evidence must be a JSON object")
+            try:
+                json.dumps(
+                    account_evidence,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError):
+                raise ValueError("account_evidence must contain finite JSON-compatible values") from None
+            pretrade_payload["account_evidence"] = account_evidence
         pretrade_json = json.dumps(
-            decision.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False
+            pretrade_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
         order_id = str(uuid.uuid4())
         return self.repository.create(
@@ -102,6 +128,8 @@ class ExecutionService:
             request_json=request_json,
             pretrade_json=pretrade_json,
             allowed=decision.allowed,
+            account_connection_id=account_connection_id,
+            account_credential_fingerprint=account_credential_fingerprint,
             now=timestamp,
         )
 
@@ -113,9 +141,13 @@ class ExecutionService:
         fingerprint: str,
         actor_id: str,
         actor_type: str = "human",
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
-        """Record a human approval bound to the exact payload and gate result."""
+        """Record a human approval bound to the exact order and exchange account."""
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
         approved_at = self._now(now)
         expires_at = approved_at + timedelta(seconds=self.approval_ttl_seconds)
         try:
@@ -127,6 +159,8 @@ class ExecutionService:
                 actor_type=actor_type,
                 approved_at=approved_at,
                 expires_at=expires_at,
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
@@ -317,6 +351,7 @@ class ExecutionService:
         adapter: BrokerAdapter,
         *,
         workspace_id: str,
+        account_evidence: dict[str, object] | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Submit once after approval; uncertain results are reconciled, not retried."""
@@ -338,7 +373,7 @@ class ExecutionService:
         age = timestamp - decision.evaluated_at
         if age < timedelta(0) or age > timedelta(seconds=self.max_pretrade_age_seconds):
             raise ExecutionApprovalError("pre-trade decision is stale; create and approve a fresh proposal")
-        if execution_fingerprint(request, decision) != record.fingerprint:
+        if execution_fingerprint(request, decision, account_evidence=account_evidence) != record.fingerprint:
             raise ExecutionApprovalError("order or gate evidence changed after approval")
         if json.dumps(request.to_payload(), sort_keys=True, separators=(",", ":")) != record.request_json:
             raise ExecutionApprovalError("request does not match the persisted proposal")
