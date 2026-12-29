@@ -644,8 +644,7 @@ def read_execution_readiness(
                 and latest_snapshot.exchange == session_record.exchange
                 and isinstance(risk_valuation, dict)
                 and risk_valuation.get("status") == "available"
-                and risk_valuation.get("account_connection_id", str(session_record.connection_id))
-                    == str(session_record.connection_id)
+                and risk_valuation.get("account_connection_id") == str(session_record.connection_id)
                 and risk_valuation.get("account_credential_fingerprint")
                     == session_record.credential_fingerprint
             )
