@@ -16,15 +16,10 @@ class FakeMarketDataBus:
     async def ping(self) -> bool:
         return True
 
-    async def latest(self, exchange, symbol, event_type, interval=None):
+    async def latest(self, exchange, symbol):
         if self.event is None:
             return None
-        if (
-            self.event.exchange != exchange
-            or self.event.symbol != symbol
-            or self.event.event_type != event_type
-            or self.event.interval != interval
-        ):
+        if self.event.exchange != exchange or self.event.symbol != symbol:
             return None
         return self.event
 
@@ -40,10 +35,29 @@ def make_event(*, received_at_ms: int | None = None) -> MarketEvent:
     return MarketEvent(
         exchange="binance",
         symbol="BTCUSDT",
-        event_type="ticker",
+        event_type="market_snapshot",
         exchange_time_ms=now - 20,
         received_at_ms=received_at_ms or now,
-        data={"last_price": 42000.0},
+        data={
+            "ticker": {
+                "last_price": 42000.0,
+                "change_24h_percent": 1.25,
+                "high_24h": 43000.0,
+                "low_24h": 41000.0,
+                "base_volume_24h": 100.0,
+                "quote_volume_24h": 4200000.0,
+            },
+            "candle_1m": {
+                "start_time_ms": now - 60_000,
+                "open": 41900.0,
+                "high": 42100.0,
+                "low": 41800.0,
+                "close": 42000.0,
+                "base_volume": 12.0,
+                "quote_volume": 504000.0,
+                "closed": False,
+            },
+        },
     )
 
 
@@ -67,21 +81,22 @@ def test_shared_market_health_reports_redis_connectivity_not_feed_freshness():
     assert response.json() == {"status": "connected", "transport": "redis_streams"}
 
 
-def test_shared_snapshot_returns_event_with_age_and_freshness():
+def test_shared_snapshot_returns_coalesced_ticker_and_candle_with_age():
     app = create_app(Settings(environment="test"))
     app.state.market_data_bus = FakeMarketDataBus(make_event())
 
     with TestClient(app) as client:
         response = client.get(
             "/api/v1/markets/shared/snapshot",
-            params={"exchange": "binance", "symbol": "BTCUSDT", "event_type": "ticker"},
+            params={"exchange": "binance", "symbol": "BTCUSDT"},
         )
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["fresh"] is True
     assert payload["event"]["symbol"] == "BTCUSDT"
-    assert payload["event"]["data"]["last_price"] == 42000.0
+    assert payload["event"]["data"]["ticker"]["last_price"] == 42000.0
+    assert payload["event"]["data"]["candle_1m"]["close"] == 42000.0
     assert payload["age_ms"] >= 0
 
 
@@ -93,7 +108,7 @@ def test_shared_snapshot_fails_closed_when_event_is_stale():
     with TestClient(app) as client:
         response = client.get(
             "/api/v1/markets/shared/snapshot",
-            params={"exchange": "binance", "symbol": "BTCUSDT", "event_type": "ticker"},
+            params={"exchange": "binance", "symbol": "BTCUSDT"},
         )
 
     assert response.status_code == 503
