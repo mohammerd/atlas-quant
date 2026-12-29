@@ -568,6 +568,31 @@ def read_execution_readiness(
                     "message": "The stored daily baseline does not match the active session's account identity or source snapshot.",
                 })
 
+        opening_snapshot = db.get(
+            StoredExchangeAccountSnapshot,
+            session_record.baseline_snapshot_id,
+        )
+        opening_snapshot_valid = (
+            opening_snapshot is not None
+            and opening_snapshot.workspace_id == workspace_id
+            and opening_snapshot.connection_id == session_record.connection_id
+            and opening_snapshot.exchange == session_record.exchange
+            and opening_snapshot.content_hash == session_record.baseline_snapshot_hash
+            and opening_snapshot.content_hash == _session_snapshot_hash(
+                workspace_id,
+                session_record.connection_id,
+                session_record.exchange,
+                _readiness_utc(opening_snapshot.captured_at),
+                opening_snapshot.payload,
+            )
+            and opening_snapshot.payload.get("capture_kind") == "execution_session_baseline"
+        )
+        if not opening_snapshot_valid:
+            blockers.append({
+                "code": "execution_session_baseline_invalid",
+                "message": "The session opening snapshot or its integrity hash could not be verified.",
+            })
+
         latest_snapshot = db.scalar(
             select(StoredExchangeAccountSnapshot)
             .where(
@@ -605,8 +630,18 @@ def read_execution_readiness(
                     and bool(registry)
                 )
             )
+            latest_snapshot_hash_valid = latest_snapshot.content_hash == _session_snapshot_hash(
+                workspace_id,
+                session_record.connection_id,
+                latest_snapshot.exchange,
+                _readiness_utc(latest_snapshot.captured_at),
+                latest_snapshot.payload,
+            )
             snapshot_identity_valid = (
-                latest_snapshot.exchange == session_record.exchange
+                latest_snapshot_hash_valid
+                and latest_snapshot.workspace_id == workspace_id
+                and latest_snapshot.connection_id == session_record.connection_id
+                and latest_snapshot.exchange == session_record.exchange
                 and isinstance(risk_valuation, dict)
                 and risk_valuation.get("status") == "available"
                 and risk_valuation.get("account_connection_id", str(session_record.connection_id))
