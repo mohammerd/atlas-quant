@@ -669,6 +669,7 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         assert valuation["prices"] == {"BTCUSDT": "60000"}
         assert valuation["daily_history"]["status"] == "not_established"
         assert "_raw_account" not in account
+        assert "_account_observed_at" not in account
         assert valuation["account_connection_id"] == linked["id"]
         assert "account_credential_fingerprint" not in valuation
         assert valuation["account_observed_at"]
