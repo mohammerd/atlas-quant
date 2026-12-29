@@ -135,14 +135,15 @@ def test_provider_rejects_non_json_context_before_network_call():
 def test_provider_uses_neon_ai_gateway_when_no_atlas_override(monkeypatch):
     monkeypatch.delenv("ATLAS_AGENT_BASE_URL", raising=False)
     monkeypatch.delenv("ATLAS_AGENT_API_KEY", raising=False)
-    monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.example.test/v1")
+    monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.example.test")
     monkeypatch.setenv("NEON_AI_GATEWAY_TOKEN", "gateway-secret")
-    monkeypatch.setenv("ATLAS_AGENT_MODEL", "anthropic/claude-sonnet")
+    monkeypatch.setenv("ATLAS_AGENT_MODEL", "claude-sonnet-4-6")
 
     config = OpenAICompatibleConfig.from_environment()
 
     assert config.base_url == "https://gateway.example.test/v1"
-    assert config.model == "anthropic/claude-sonnet"
+    assert config.completion_url == "https://gateway.example.test/v1/chat/completions"
+    assert config.model == "claude-sonnet-4-6"
     assert config.api_key == "gateway-secret"
     assert "gateway-secret" not in repr(config)
 
@@ -150,7 +151,7 @@ def test_provider_uses_neon_ai_gateway_when_no_atlas_override(monkeypatch):
 def test_explicit_atlas_provider_overrides_neon_ai_gateway(monkeypatch):
     monkeypatch.setenv("ATLAS_AGENT_BASE_URL", "https://custom-provider.example.test/v1")
     monkeypatch.setenv("ATLAS_AGENT_API_KEY", "custom-secret")
-    monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.example.test/v1")
+    monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL", "https://gateway.example.test")
     monkeypatch.setenv("NEON_AI_GATEWAY_TOKEN", "gateway-secret")
     monkeypatch.setenv("ATLAS_AGENT_MODEL", "custom-model")
 
