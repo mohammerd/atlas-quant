@@ -29,7 +29,7 @@ The feed uses public market endpoints only. It does not need a Binance or Bitget
 
 1. `atlas-market-data-worker` maintains one public ticker and one 1-minute candle subscription per symbol for each configured venue. It reconnects with bounded exponential backoff.
 2. An in-memory coalescer combines the latest ticker and 1-minute candle for a symbol, then flushes changed symbols once per second.
-3. Redis Streams retains a bounded exchange-wide event history for SSE reconnects. A Redis hash stores the latest snapshot per exchange/symbol. Each flush uses a pipeline of one stream append per changed symbol and one hash update per exchange, rather than two Redis commands for every upstream exchange message.
+3. Redis Streams retains a bounded exchange-wide event history for SSE reconnects. A compact Redis hash stores only the latest stream ID per exchange/symbol; snapshot reads use that pointer to fetch the exact event from the stream. Each flush appends one stream entry per changed symbol, then writes all latest IDs in one hash update. The full payload is stored only once.
 4. FastAPI exposes `GET /api/v1/markets/shared/health`, `GET /api/v1/markets/shared/snapshot`, and `GET /api/v1/markets/shared/stream` (SSE).
 5. The Next.js Markets terminal consumes the shared SSE stream when a fresh snapshot is available. It retains direct public exchange WebSockets as a temporary fallback until the shared infrastructure is provisioned. REST candle history remains the backfill.
 6. Agent workers use read-only `market.data.live_snapshot` and `market.data.recent_events` tools backed by the same Redis hashes/streams. Agent prompts cannot supply Redis URLs or change the symbol universe.
@@ -38,7 +38,7 @@ The health endpoint checks Redis connectivity only. It does not claim that a ven
 
 ## Redis usage and operating estimate
 
-With seven symbols and both exchanges enabled, the worker flushes at most seven stream entries plus one hash update per exchange per second. That is an upper bound of roughly 16 Redis write commands/second (about 41.5 million/month) before API reads and SSE consumers. Upstream message rate does not multiply Redis writes because messages are coalesced per symbol per flush.
+With seven symbols and both exchanges enabled, the worker flushes at most seven stream entries plus one hash update per exchange per second. That is an upper bound of roughly 16 Redis write commands/second (about 41.5 million/month) before API reads and SSE consumers. A snapshot lookup is two read commands (hash pointer + exact stream entry); its large event payload is not duplicated in Redis storage or write bandwidth. Upstream message rate does not multiply Redis writes because messages are coalesced per symbol per flush.
 
 The stream is bounded to 50,000 events per exchange by default. At seven events per second per exchange, this is a short replay window rather than archival storage. Payload sizes, concurrent SSE clients and total bandwidth must be measured after deployment. Start with a fixed low-cost Redis plan that can cover the projected command rate and bandwidth; do not use a 500K-command/month free tier for an always-on feed. Do not enable paid resources until the owner approves the specific service and plan.
 
