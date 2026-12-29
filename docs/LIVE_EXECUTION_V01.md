@@ -84,3 +84,12 @@ Atlas uses Vibe-Trading as a reference for its plan/ground/execute/validate rese
 ## Deployment and persistence warning
 
 `SQLiteExecutionRepository` is intended for local development and single-process testing. It is not a multi-user hosted database or a tamper-proof audit service. Hosted execution must use the PostgreSQL repository, authenticated workspace authorization and host-built private broker adapters.
+
+
+## Daily account activity reconciliation status
+
+The backend now contains a pure reconciliation primitive for reconstructing Spot asset balances from a UTC baseline plus exchange fills, including commissions charged in base, quote or a third asset. It rejects incomplete order/fill feeds, mismatched fill-to-order identifiers, unexpected activity symbols and any unexplained closing-balance difference.
+
+This primitive is not yet wired into an API route, mandate authorization or order submission. Its complete-scope mode requires a persisted historical Spot symbol registry covering symbols that were listed during the interval, including symbols later halted or delisted. A single current `exchangeInfo` response or the currently held assets are not sufficient proof. The new exchange-info reader provides current metadata only; it must feed a durable registry before it can support daily risk.
+
+Until that registry, complete per-symbol order/fill collection, current/baseline valuation and a reliable scheduled or continuously running collector are implemented and tested together, `daily_loss` and `orders_today` remain unavailable and mandate execution must fail closed. The pure reconciliation helper does not itself grant execution authority.
