@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from atlas_quant.market_data.events import Exchange, EventType, MarketEvent
+from atlas_quant.market_data.events import Exchange
 from atlas_quant.market_data.redis_bus import MarketDataUnavailable, RedisMarketDataBus
 
 logger = logging.getLogger(__name__)
@@ -20,10 +20,15 @@ _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
 
 def _bus(request: Request) -> RedisMarketDataBus:
     bus = getattr(request.app.state, "market_data_bus", None)
-    if bus is None or any(not callable(getattr(bus, method, None)) for method in ("ping", "latest", "latest_stream_id", "read_events")):
+    required_methods = ("ping", "latest", "latest_stream_id", "read_events")
+    if bus is None or any(not callable(getattr(bus, method, None)) for method in required_methods):
         raise HTTPException(
             status_code=503,
-            detail={"status": "unavailable", "dependency": "shared_market_data", "reason": "not_configured"},
+            detail={
+                "status": "unavailable",
+                "dependency": "shared_market_data",
+                "reason": "not_configured",
+            },
         )
     return bus
 
@@ -31,13 +36,16 @@ def _bus(request: Request) -> RedisMarketDataBus:
 def _symbols(value: str) -> tuple[str, ...]:
     items = tuple(dict.fromkeys(part.strip().upper() for part in value.split(",") if part.strip()))
     if not items or len(items) > 20 or any(not _SYMBOL.fullmatch(item) for item in items):
-        raise HTTPException(status_code=422, detail="request between 1 and 20 valid uppercase spot symbols")
+        raise HTTPException(
+            status_code=422,
+            detail="request between 1 and 20 valid uppercase spot symbols",
+        )
     return items
 
 
 @router.get("/health")
 async def shared_market_data_health(request: Request) -> dict[str, object]:
-    """Report shared feed-store connectivity without claiming an exchange feed is fresh."""
+    """Report Redis connectivity without claiming that an exchange feed is fresh."""
     bus = _bus(request)
     try:
         await bus.ping()
@@ -45,7 +53,11 @@ async def shared_market_data_health(request: Request) -> dict[str, object]:
         logger.warning("Shared market-data store health check failed")
         raise HTTPException(
             status_code=503,
-            detail={"status": "unavailable", "dependency": "shared_market_data", "reason": "store_unavailable"},
+            detail={
+                "status": "unavailable",
+                "dependency": "shared_market_data",
+                "reason": "store_unavailable",
+            },
         ) from exc
     return {"status": "connected", "transport": "redis_streams"}
 
@@ -55,17 +67,15 @@ async def read_shared_market_snapshot(
     request: Request,
     exchange: Exchange = "binance",
     symbol: str = Query(default="BTCUSDT", min_length=5, max_length=20),
-    event_type: EventType = "ticker",
-    interval: str | None = None,
     max_age_seconds: int = Query(default=15, ge=1, le=300),
 ) -> dict[str, object]:
-    """Return one latest shared snapshot, failing closed when it is missing or stale."""
+    """Return a coalesced ticker and 1m candle snapshot, failing closed when stale."""
     normalized = symbol.strip().upper()
     if not _SYMBOL.fullmatch(normalized):
         raise HTTPException(status_code=422, detail="symbol must be an uppercase spot pair")
     bus = _bus(request)
     try:
-        event = await bus.latest(exchange, normalized, event_type, interval)
+        event = await bus.latest(exchange, normalized)
     except MarketDataUnavailable as exc:
         raise HTTPException(status_code=503, detail="shared market-data store unavailable") from exc
     if event is None:
@@ -81,18 +91,18 @@ async def stream_shared_market_events(
     request: Request,
     exchange: Exchange = "binance",
     symbols: str = Query(default="BTCUSDT", min_length=5, max_length=500),
-    event_types: str = Query(default="ticker,candle", min_length=1, max_length=80),
+    event_types: str = Query(default="market_snapshot", min_length=1, max_length=40),
 ) -> StreamingResponse:
-    """Stream normalized exchange events over SSE with Redis Streams reconnect cursors."""
+    """Stream coalesced symbol snapshots over SSE with Redis Streams reconnect cursors."""
     selected_symbols = set(_symbols(symbols))
     selected_types = {item.strip() for item in event_types.split(",") if item.strip()}
-    allowed_types = {"ticker", "candle", "trade", "book"}
-    if not selected_types or not selected_types.issubset(allowed_types):
-        raise HTTPException(status_code=422, detail="event_types must contain ticker, candle, trade or book")
+    if selected_types != {"market_snapshot"}:
+        raise HTTPException(status_code=422, detail="event_types must be market_snapshot")
     bus = _bus(request)
     last_event_id = request.headers.get("last-event-id")
     if last_event_id is not None and (
-        len(last_event_id) > 32 or not re.fullmatch(r"^[0-9]{1,20}-[0-9]{1,10}$", last_event_id)
+        len(last_event_id) > 32
+        or not re.fullmatch(r"^[0-9]{1,20}-[0-9]{1,10}$", last_event_id)
     ):
         raise HTTPException(status_code=400, detail="Last-Event-ID is invalid")
 
@@ -106,7 +116,12 @@ async def stream_shared_market_events(
                 return
         while not await request.is_disconnected():
             try:
-                batch = await bus.read_events(exchange, last_event_id=cursor, count=500, block_ms=1000)
+                batch = await bus.read_events(
+                    exchange,
+                    last_event_id=cursor,
+                    count=500,
+                    block_ms=1000,
+                )
             except MarketDataUnavailable:
                 yield "event: feed_error\ndata: {\"reason\":\"store_unavailable\"}\n\n"
                 return
@@ -115,9 +130,9 @@ async def stream_shared_market_events(
                 continue
             for redis_id, event in batch:
                 cursor = redis_id
-                if event.symbol not in selected_symbols or event.event_type not in selected_types:
+                if event.symbol not in selected_symbols:
                     continue
-                yield f"id: {redis_id}\nevent: {event.event_type}\ndata: {event.model_dump_json()}\n\n"
+                yield f"id: {redis_id}\nevent: market_snapshot\ndata: {event.model_dump_json()}\n\n"
 
     return StreamingResponse(
         generate(),
