@@ -428,6 +428,191 @@ class FakeExecutionBroker:
         return ()
 
 
+def test_authenticated_btc_testnet_order_proposal_approval_submit_and_cancel(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    _, opening_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    fake_broker = FakeExecutionBroker(
+        account_connection_id=str(connection_id),
+        account_credential_fingerprint="a" * 64,
+    )
+    monkeypatch.setattr(
+        execution_api,
+        "build_binance_testnet_adapter",
+        lambda db, *, settings, workspace_id, connection_id: fake_broker,
+    )
+
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+
+        seed_daily_baseline(
+            app,
+            workspace_id,
+            connection_id,
+            opening_at,
+            btc_available="0.01",
+            usdt_available="6400",
+            total_equity="7000",
+            gross_exposure="600",
+        )
+        patch_activity_refresh(
+            monkeypatch,
+            btc_free="0.01",
+            usdt_free="6400",
+        )
+        patch_order_execution_valuation(
+            monkeypatch,
+            btc_quantity="0.01",
+            usdt_quantity="6400",
+            anchor_price="60000",
+        )
+
+        refreshed = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["activity_coverage"]["status"] == "complete"
+
+        orders_path = f"/api/v1/workspaces/{workspace_id}/execution/orders"
+        proposal = client.post(
+            f"{orders_path}/proposals",
+            headers={"x-test-user": "owner"},
+            json={
+                "session_id": session_id,
+                "side": "buy",
+                "quantity": "0.001",
+                "order_type": "market",
+                "time_in_force": "GTC",
+            },
+        )
+        assert proposal.status_code == 201, proposal.text
+        proposed = proposal.json()
+        order_id = proposed["order"]["order_id"]
+        assert proposed["order"]["state"] == "awaiting_approval"
+        assert proposed["pretrade"]["allowed"] is True
+        assert proposed["order_submitted"] is False
+        assert proposed["account_connection_id"] == str(connection_id)
+
+        no_approval = client.post(
+            f"{orders_path}/{order_id}/submit",
+            headers={"x-test-user": "owner"},
+        )
+        assert no_approval.status_code == 409
+        assert no_approval.json()["detail"]["code"] == "execution_order_not_approved"
+        assert fake_broker.submit_calls == []
+
+        approved = client.post(
+            f"{orders_path}/{order_id}/approve",
+            headers={"x-test-user": "owner"},
+            json={"approval_confirmation": True},
+        )
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["order"]["state"] == "approved"
+        assert approved.json()["order"]["account_connection_id"] == str(connection_id)
+        assert approved.json()["order"]["account_credential_fingerprint"] == "a" * 64
+        assert approved.json()["order_submitted"] is False
+
+        submitted = client.post(
+            f"{orders_path}/{order_id}/submit",
+            headers={"x-test-user": "owner"},
+        )
+        assert submitted.status_code == 200, submitted.text
+        assert submitted.json()["outcome"] == "submitted"
+        assert submitted.json()["order"]["state"] == "submitted"
+        assert submitted.json()["order"]["venue_order_id"] == "testnet-order-1"
+        assert len(fake_broker.submit_calls) == 1
+        client_order_id = fake_broker.submit_calls[0][1]
+        assert client_order_id == submitted.json()["order"]["client_order_id"]
+
+        cancelled = client.post(
+            f"{orders_path}/{order_id}/cancel",
+            headers={"x-test-user": "owner"},
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["order"]["state"] == "cancelled"
+        assert fake_broker.cancel_calls == [(client_order_id, "BTC/USDT")]
+        assert len(fake_broker.submit_calls) == 1
+
+
+def test_execution_proposal_and_approval_require_fresh_matching_evidence(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    _, opening_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+        seed_daily_baseline(
+            app,
+            workspace_id,
+            connection_id,
+            opening_at,
+            btc_available="0.01",
+            usdt_available="6400",
+            total_equity="7000",
+            gross_exposure="600",
+        )
+        patch_activity_refresh(monkeypatch, btc_free="0.01", usdt_free="6400")
+        patch_order_execution_valuation(monkeypatch)
+        refreshed = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+
+        orders_path = f"/api/v1/workspaces/{workspace_id}/execution/orders"
+        proposal = client.post(
+            f"{orders_path}/proposals",
+            headers={"x-test-user": "owner"},
+            json={
+                "session_id": session_id,
+                "side": "buy",
+                "quantity": "0.001",
+                "order_type": "market",
+                "time_in_force": "GTC",
+            },
+        )
+        assert proposal.status_code == 201, proposal.text
+        order_id = proposal.json()["order"]["order_id"]
+
+        with app.state.session_factory() as db:
+            row = db.query(StoredExchangeAccountSnapshot).filter(
+                StoredExchangeAccountSnapshot.connection_id == connection_id,
+            ).all()
+            evidence = [
+                item for item in row
+                if item.payload.get("capture_kind") == "execution_session_activity_evidence"
+            ][0]
+            evidence.payload["tampered"] = True
+            db.commit()
+
+        approval = client.post(
+            f"{orders_path}/{order_id}/approve",
+            headers={"x-test-user": "owner"},
+            json={"approval_confirmation": True},
+        )
+        assert approval.status_code == 409
+        assert approval.json()["detail"]["code"] == "account_activity_evidence_stale_or_invalid"
+
+
 def test_execution_session_requires_admin_and_explicit_exclusive_control(tmp_path, monkeypatch):
     app, workspace_id = build_app(
         tmp_path,
