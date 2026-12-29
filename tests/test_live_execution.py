@@ -271,6 +271,49 @@ def test_approved_order_uses_stable_idempotency_key_and_reconciles(tmp_path) -> 
     assert broker.submissions == 1
 
 
+def test_submission_rejects_changed_host_account_evidence_after_approval(tmp_path) -> None:
+    service, _ = _service(tmp_path)
+    request = _request()
+    decision = _decision(request)
+    account_evidence = {
+        "environment": "testnet",
+        "account_equity": "1000",
+        "market_data_at": NOW.isoformat(),
+    }
+    proposal = service.propose(
+        request,
+        decision,
+        workspace_id=WORKSPACE,
+        account_connection_id="testnet-connection",
+        account_credential_fingerprint="a" * 64,
+        account_evidence=account_evidence,
+        now=NOW,
+    )
+    service.approve(
+        proposal.order_id,
+        workspace_id=WORKSPACE,
+        fingerprint=proposal.fingerprint,
+        actor_id="operator-1",
+        account_connection_id="testnet-connection",
+        account_credential_fingerprint="a" * 64,
+        now=NOW,
+    )
+    broker = FakeBroker()
+
+    with pytest.raises(ExecutionApprovalError, match="gate evidence changed"):
+        service.submit(
+            proposal.order_id,
+            request,
+            decision,
+            broker,
+            workspace_id=WORKSPACE,
+            account_evidence={**account_evidence, "account_equity": "999"},
+            now=NOW,
+        )
+
+    assert broker.submissions == 0
+
+
 def test_timeout_is_unknown_and_is_not_blindly_retried(tmp_path) -> None:
     service, repository = _service(tmp_path)
     request = _request()
