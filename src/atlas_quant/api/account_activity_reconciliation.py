@@ -192,6 +192,13 @@ def _required_symbols(
                     f"Spot symbol universe entry {index} is invalid"
                 )
             symbols.add(symbol)
+    if spot_symbol_universe is not None:
+        for index, symbol in enumerate(spot_symbol_universe):
+            if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
+                raise ActivityReconciliationError(
+                    f"Spot symbol universe entry {index} is invalid"
+                )
+            symbols.add(symbol)
     for index, instrument_id in enumerate(allowed_instrument_ids):
         if not isinstance(instrument_id, str):
             raise ActivityReconciliationError(f"allowed instruments[{index}] is invalid")
@@ -394,6 +401,7 @@ def reconcile_daily_account_activity(
         rejections.append("ACTIVITY_HISTORY_INCOMPLETE")
     if differences:
         rejections.append("ACCOUNT_BALANCE_RECONCILIATION_FAILED")
+    account_scope_complete = spot_symbol_universe is not None
     account_scope_complete = spot_symbol_universe is not None
     if not account_scope_complete:
         rejections.append("ACCOUNT_SYMBOL_UNIVERSE_NOT_PROVEN")
