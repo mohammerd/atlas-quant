@@ -24,6 +24,7 @@ from atlas_quant.api.execution import (
     _record_payload,
     _require_admin,
     _session_snapshot_hash,
+    _INITIAL_ALLOWED_INSTRUMENTS,
 )
 from atlas_quant.api.execution_adapters import build_binance_testnet_adapter
 from atlas_quant.api.execution_risk import (
@@ -566,8 +567,10 @@ def _current_testnet_evidence(
         payload=persisted_payload,
         content_hash=snapshot_hash,
     ))
+    # Keep the execution-session row lock acquired by _active_session until
+    # the caller persists its response. This serializes Testnet order attempts
+    # for the dedicated account while reconciliation and submission run.
     db.flush()
-    db.commit()
     return valuation, risk_context, recent_times, checked_at
 
 
@@ -614,6 +617,18 @@ def submit_testnet_order(
         workspace_id=workspace_id,
         connection_id=body.connection_id,
     )
+    allowed_instruments = opening.payload.get("allowed_instrument_ids")
+    if (
+        tuple(allowed_instruments or ()) != _INITIAL_ALLOWED_INSTRUMENTS
+        or body.instrument_id not in _INITIAL_ALLOWED_INSTRUMENTS
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "session_instrument_scope_missing",
+                "message": "This V0.1 Testnet session is restricted to its approved BTC/USDT instrument scope.",
+            },
+        )
     valuation, risk_context, _recent_times, now = _current_testnet_evidence(
         db=db,
         request=request,
@@ -673,6 +688,7 @@ def submit_testnet_order(
         now=now,
     )
     if record.state is ExecutionState.BLOCKED or not decision.allowed:
+        db.commit()
         return {
             "order": _order_record_payload(record),
             "pretrade": decision.to_payload(),
@@ -682,6 +698,7 @@ def submit_testnet_order(
     if record.state is not ExecutionState.AWAITING_APPROVAL:
         # An intent ID is idempotent. Never re-submit an earlier request just
         # because the client repeated its HTTP request after a timeout.
+        db.commit()
         return {
             "order": _order_record_payload(record),
             "submitted": False,
@@ -721,6 +738,7 @@ def submit_testnet_order(
         )
     except (ExecutionFillReconciliationIncomplete, ExecutionSubmissionUnknown) as exc:
         current = service.repository.get(record.order_id, workspace_id=str(workspace_id))
+        db.commit()
         return {
             "order": _order_record_payload(current),
             "submitted": current.state not in {ExecutionState.BLOCKED, ExecutionState.REJECTED},
@@ -732,6 +750,7 @@ def submit_testnet_order(
         raise HTTPException(status_code=409, detail={"code": "execution_gate_rejected", "message": str(exc)}) from exc
 
     current = service.repository.get(record.order_id, workspace_id=str(workspace_id))
+    db.commit()
     return {
         "order": _order_record_payload(current),
         "pretrade": decision.to_payload(),
