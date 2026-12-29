@@ -279,6 +279,93 @@ def test_binance_testnet_order_permission_rejects_invalid_quote_amount():
             client.test_spot_order_permission(quote_order_qty=amount)
 
 
+def test_binance_exact_testnet_order_validation_signs_market_and_limit_requests():
+    requests = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        parsed = urlparse(request.full_url)
+        assert parsed.netloc == "testnet.binance.vision"
+        assert parsed.path == "/api/v3/order/test"
+        assert request.method == "POST"
+        params = parse_qs(parsed.query)
+        signature = params.pop("signature")[0]
+        unsigned_query = request.full_url.split("?", 1)[1].rsplit("&signature=", 1)[0]
+        expected = hmac.new(b"testnet-secret", unsigned_query.encode(), hashlib.sha256).hexdigest()
+        assert hmac.compare_digest(signature, expected)
+        assert {key.casefold(): value for key, value in request.header_items()}["x-mbx-apikey"] == "testnet-key"
+        return b"{}"
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    market = client.test_spot_order(
+        symbol="BTCUSDT", side="BUY", order_type="MARKET", quantity="0.001"
+    )
+    limit = client.test_spot_order(
+        symbol="BTCUSDT", side="SELL", order_type="LIMIT",
+        quantity="0.002", price="65000", time_in_force="IOC"
+    )
+
+    assert market == {
+        "validated": True,
+        "matching_engine_submission": False,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "quantity": "0.001",
+        "price": None,
+    }
+    assert limit["matching_engine_submission"] is False
+    assert limit["price"] == "65000"
+    assert len(requests) == 2
+    first_params = parse_qs(urlparse(requests[0].full_url).query)
+    second_params = parse_qs(urlparse(requests[1].full_url).query)
+    assert first_params["quantity"] == ["0.001"]
+    assert "price" not in first_params
+    assert second_params["price"] == ["65000"]
+    assert second_params["timeInForce"] == ["IOC"]
+
+
+def test_binance_exact_testnet_order_validation_rejects_production_and_invalid_terms():
+    production = BinanceSpotReadOnlyClient(
+        "production-key", "production-secret",
+        transport=lambda request, timeout: b"{}"
+    )
+    with pytest.raises(ValueError, match="environment='testnet'"):
+        production.test_spot_order(
+            symbol="BTCUSDT", side="BUY", order_type="MARKET", quantity="0.001"
+        )
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key", "testnet-secret", environment="testnet",
+        transport=lambda request, timeout: b"{}"
+    )
+    invalid = [
+        {"side": "TRANSFER"},
+        {"order_type": "STOP"},
+        {"quantity": "0"},
+        {"quantity": "NaN"},
+        {"order_type": "LIMIT", "price": None},
+        {"order_type": "MARKET", "price": "65000"},
+        {"order_type": "LIMIT", "price": "65000", "time_in_force": "DAY"},
+    ]
+    for values in invalid:
+        args = {
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "quantity": "0.001",
+        }
+        args.update(values)
+        with pytest.raises(ValueError):
+            client.test_spot_order(**args)
+
+
 def test_binance_all_orders_uses_signed_bounded_spot_get_request():
     seen = {}
 
