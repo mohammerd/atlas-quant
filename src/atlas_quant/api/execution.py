@@ -985,6 +985,12 @@ def read_execution_readiness(
             .limit(1)
         )
         snapshot_payload: dict[str, object]
+        activity_payload: dict[str, object] = {
+            "status": "not_established",
+            "scope": "atlas_allowed_spot_instruments",
+            "orders_today": None,
+            "daily_loss": None,
+        }
         if latest_snapshot is None:
             snapshot_payload = {"status": "missing", "age_seconds": None}
             blockers.append({
@@ -1063,10 +1069,93 @@ def read_execution_readiness(
                 ),
             }
 
-        blockers.append({
-            "code": "account_wide_activity_coverage_not_established",
-            "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
-        })
+            coverage = payload.get("activity_coverage")
+            coverage_daily_loss: Decimal | None = None
+            coverage_orders_today: int | None = None
+            coverage_valid = False
+            parsed_coverage_time: datetime | None = None
+            if isinstance(coverage, dict):
+                raw_daily_loss = coverage.get("daily_loss")
+                raw_orders_today = coverage.get("orders_today")
+                try:
+                    if isinstance(raw_daily_loss, str) and raw_daily_loss.strip():
+                        parsed_daily_loss = Decimal(raw_daily_loss)
+                        if parsed_daily_loss.is_finite() and parsed_daily_loss >= 0:
+                            coverage_daily_loss = parsed_daily_loss
+                    if (
+                        isinstance(raw_orders_today, int)
+                        and not isinstance(raw_orders_today, bool)
+                        and raw_orders_today >= 0
+                    ):
+                        coverage_orders_today = raw_orders_today
+                except (InvalidOperation, TypeError, ValueError):
+                    coverage_daily_loss = None
+                    coverage_orders_today = None
+
+                raw_coverage_time = coverage.get("captured_at")
+                try:
+                    parsed_coverage_time = (
+                        datetime.fromisoformat(raw_coverage_time)
+                        if isinstance(raw_coverage_time, str)
+                        else None
+                    )
+                except ValueError:
+                    parsed_coverage_time = None
+                expected_baseline_hash = baseline_payload.get("source_snapshot_hash")
+                coverage_valid = (
+                    latest_snapshot_hash_valid
+                    and latest_snapshot.exchange == "binance_spot"
+                    and payload.get("capture_kind") == "execution_session_activity_evidence"
+                    and payload.get("activity_scope") == "atlas_allowed_spot_instruments"
+                    and payload.get("allowed_instrument_ids") == list(_INITIAL_ALLOWED_INSTRUMENTS)
+                    and coverage.get("required_symbols") == ["BTCUSDT"]
+                    and coverage.get("status") == "complete"
+                    and coverage.get("risk_evidence_available") is True
+                    and coverage.get("scope") == "atlas_allowed_spot_instruments"
+                    and coverage.get("session_id") == str(session_record.id)
+                    and coverage.get("connection_id") == str(session_record.connection_id)
+                    and coverage.get("credential_fingerprint") == session_record.credential_fingerprint
+                    and isinstance(expected_baseline_hash, str)
+                    and coverage.get("baseline_source_snapshot_hash") == expected_baseline_hash
+                    and coverage.get("missing_symbols") == []
+                    and coverage.get("incomplete_symbols") == []
+                    and coverage.get("balance_differences") == []
+                    and coverage.get("rejection_codes") == []
+                    and coverage_daily_loss is not None
+                    and coverage_orders_today is not None
+                    and parsed_coverage_time is not None
+                    and parsed_coverage_time.tzinfo is not None
+                    and 0 <= age_seconds <= 60
+                    and parsed_coverage_time.astimezone(UTC) == _readiness_utc(latest_snapshot.captured_at)
+                    and coverage.get("window_end_ms") == int(
+                        _readiness_utc(latest_snapshot.captured_at).timestamp() * 1000
+                    )
+                    and baseline_payload.get("status") == "available"
+                )
+
+            if coverage_valid:
+                activity_payload = {
+                    "status": "complete",
+                    "scope": "atlas_allowed_spot_instruments",
+                    "allowed_instrument_ids": list(_INITIAL_ALLOWED_INSTRUMENTS),
+                    "required_symbols": ["BTCUSDT"],
+                    "orders_today": coverage_orders_today,
+                    "daily_loss": format(coverage_daily_loss, "f"),
+                    "captured_at": parsed_coverage_time.astimezone(UTC).isoformat(),
+                    "window_start_ms": coverage.get("window_start_ms"),
+                    "window_end_ms": coverage.get("window_end_ms"),
+                }
+            else:
+                blockers.append({
+                    "code": "allowed_instrument_activity_coverage_not_established",
+                    "message": "Complete order/fill pagination and exact balance reconciliation for Atlas's allowed BTC/USDT session scope have not been established.",
+                })
+
+        if latest_snapshot is None:
+            blockers.append({
+                "code": "allowed_instrument_activity_coverage_not_established",
+                "message": "No signed account activity evidence has been captured for the active session.",
+            })
         blockers.append({
             "code": "authenticated_order_lifecycle_not_enabled",
             "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
@@ -1082,12 +1171,7 @@ def read_execution_readiness(
             "connection_status": connection.status if connection is not None else "missing",
             "daily_baseline": baseline_payload,
             "latest_account_snapshot": snapshot_payload,
-            "activity_coverage": {
-                "status": "not_established",
-                "account_wide": False,
-                "orders_today": None,
-                "daily_loss": None,
-            },
+            "activity_coverage": activity_payload,
             "execution_ready": False,
             "order_submission_enabled": False,
             "readiness_blockers": blockers,
