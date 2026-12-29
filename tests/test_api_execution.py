@@ -254,7 +254,7 @@ def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
 
 
 def patch_activity_refresh(monkeypatch, *, orders_complete=True, fills_complete=True, extra_asset=None, open_orders=None):
-    observed_at = datetime.now(UTC) + timedelta(seconds=2)
+    observed_at = datetime.now(UTC)
     raw_balances = [
         {"asset": "BTC", "free": "0.1", "locked": "0"},
         {"asset": "USDT", "free": "1000", "locked": "0"},
@@ -595,8 +595,11 @@ def test_refresh_execution_evidence_reconciles_btc_usdt_and_updates_readiness(
     with app.state.session_factory() as db:
         rows = db.query(StoredExchangeAccountSnapshot).filter(
             StoredExchangeAccountSnapshot.connection_id == connection_id,
-            StoredExchangeAccountSnapshot.payload["capture_kind"].as_string() == "execution_session_activity_evidence",
         ).all()
+        rows = [
+            item for item in rows
+            if item.payload.get("capture_kind") == "execution_session_activity_evidence"
+        ]
         assert len(rows) == 1
         row = rows[0]
         assert row.content_hash == execution_api._session_snapshot_hash(
