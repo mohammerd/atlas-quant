@@ -854,5 +854,11 @@ def test_blocked_pretrade_is_persisted_but_never_submitted(tmp_path, monkeypatch
         response = client.post(path, headers={"x-test-user": "owner"}, json=body)
         assert response.status_code == 200, response.text
         assert response.json()["order"]["state"] == "blocked"
+        assert response.json()["order"]["account_connection_id"] == str(connection_id)
+
+        duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["duplicate_request"] is True
+        assert duplicate.json()["order"]["state"] == "blocked"
 
     assert broker.submissions == 0
