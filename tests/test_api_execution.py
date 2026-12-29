@@ -304,10 +304,12 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
         "_verify_exchange_permissions",
         lambda exchange, clients: {"environment": "testnet", "spot_trading_verified": True},
     )
-    monkeypatch.setattr(
-        execution_api,
-        "_read_account_snapshot",
-        lambda exchange, clients, include_raw_binance_account: {
+    def read_snapshot(exchange, clients, *, include_raw_binance_account=False):
+        # Match production: capture the symbol registry in the same immutable
+        # account snapshot rather than querying it later during session creation.
+        symbol_universe = clients.account.fetch_spot_symbol_universe()
+        return {
+            "exchange": exchange,
             "environment": "testnet",
             "account_scope": "Binance Spot Testnet",
             "assets": [
@@ -316,10 +318,16 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
             ],
             "open_orders": open_orders or [],
             "activity_read_available": True,
+            "spot_symbol_universe": [
+                {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+                for symbol, pair in sorted(symbol_universe.items())
+            ],
+            "spot_symbol_universe_status": "available",
             "_raw_account": raw_account,
             "_account_observed_at": observed_at,
-        },
-    )
+        }
+
+    monkeypatch.setattr(execution_api, "_read_account_snapshot", read_snapshot)
     def build_valuation(*args, **kwargs):
         if valuation_status != "available":
             return {"status": valuation_status, "reason_code": "test"}
