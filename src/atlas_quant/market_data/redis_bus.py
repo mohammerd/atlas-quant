@@ -1,4 +1,4 @@
-"""Redis Streams and shared latest snapshots for the market-data plane."""
+"""Redis Streams as the source of truth with compact latest-event pointers."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from atlas_quant.market_data.events import Exchange, MarketEvent
 
 
 class MarketDataUnavailable(RuntimeError):
-    """The shared market-data store is not configured or cannot be read."""
+    """The shared market-data stream is not configured or cannot be read."""
 
 
 def stream_key(exchange: Exchange) -> str:
@@ -17,11 +17,11 @@ def stream_key(exchange: Exchange) -> str:
 
 
 def snapshot_hash_key(exchange: Exchange) -> str:
-    return f"atlas:market:v1:snapshots:{exchange}"
+    return f"atlas:market:v1:snapshot-ids:{exchange}"
 
 
 class RedisMarketDataBus:
-    """Publish one event per changed symbol and one hash update per exchange flush."""
+    """Append events once; index each symbol's latest event by its Redis stream ID."""
 
     def __init__(self, client: Redis, *, max_stream_events: int = 50_000) -> None:
         if not isinstance(max_stream_events, int) or not 100 <= max_stream_events <= 100_000:
@@ -53,7 +53,7 @@ class RedisMarketDataBus:
         exchange: Exchange,
         events: list[MarketEvent],
     ) -> list[str]:
-        """Append changed symbol events and refresh the exchange's symbol snapshot hash."""
+        """Append changed symbol events and store only their latest stream IDs."""
         if not events:
             return []
         if len(events) > 20:
@@ -67,7 +67,7 @@ class RedisMarketDataBus:
             mapping[event.symbol] = event.model_dump_json()
 
         try:
-            async with self._client.pipeline(transaction=True) as pipeline:
+            async with self._client.pipeline(transaction=False) as pipeline:
                 for encoded in mapping.values():
                     pipeline.xadd(
                         stream_key(exchange),
@@ -75,20 +75,37 @@ class RedisMarketDataBus:
                         maxlen=self._max_stream_events,
                         approximate=True,
                     )
-                pipeline.hset(snapshot_hash_key(exchange), mapping=mapping)
                 results = await pipeline.execute()
+            latest_ids = {
+                symbol: str(stream_id)
+                for symbol, stream_id in zip(mapping, results, strict=True)
+            }
+            await self._client.hset(snapshot_hash_key(exchange), mapping=latest_ids)
         except RedisError as exc:
             raise MarketDataUnavailable("could not publish shared market data") from exc
-        return [str(item) for item in results[: len(mapping)]]
+        return list(latest_ids.values())
 
     async def latest(self, exchange: Exchange, symbol: str) -> MarketEvent | None:
         normalized = symbol.strip().upper()
         try:
-            encoded = await self._client.hget(snapshot_hash_key(exchange), normalized)
+            stream_id = await self._client.hget(snapshot_hash_key(exchange), normalized)
+            if stream_id is None:
+                return None
+            rows = await self._client.xrange(
+                stream_key(exchange),
+                min=str(stream_id),
+                max=str(stream_id),
+                count=1,
+            )
         except RedisError as exc:
             raise MarketDataUnavailable("could not read shared market-data snapshot") from exc
-        if encoded is None:
+        if not rows:
+            # The event may have aged out of the bounded stream before a newer snapshot
+            # pointer was written. Treat it as unavailable instead of returning stale data.
             return None
+        encoded = rows[0][1].get("event")
+        if encoded is None:
+            raise MarketDataUnavailable("shared market-data stream entry has no payload")
         try:
             return MarketEvent.model_validate_json(encoded)
         except ValueError as exc:
