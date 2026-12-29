@@ -2183,10 +2183,10 @@ def _build_btcusdt_order_pretrade(
         "account_assets": current_account["assets"],
         "autonomous_execution_enabled": False,
     }
-    preview_fingerprint = execution_fingerprint(
+    preview_fingerprint = _preview_confirmation_fingerprint(
         execution_request,
         decision,
-        account_evidence=evidence,
+        evidence,
     )
     return (
         execution_request,
@@ -2263,6 +2263,65 @@ def _same_idempotent_order(record, body: ExecutionOrderRequest) -> bool:
         )
     except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
         return False
+
+
+def _preview_confirmation_fingerprint(
+    execution_request: ExecutionRequest,
+    decision: PreTradeDecision,
+    evidence: dict[str, object],
+) -> str:
+    """Bind explicit confirmation to stable order terms and material risk values.
+
+    Volatile evidence IDs and capture timestamps are deliberately excluded so
+    an unchanged refreshed account can be confirmed. The full evidence payload
+    remains independently fingerprinted in the persisted execution record.
+    """
+    intent = execution_request.intent
+    proposal = intent.proposal
+    payload = {
+        "intent_id": intent.intent_id,
+        "instrument_id": proposal.instrument_id,
+        "side": proposal.side.value,
+        "quantity": format(intent.quantity, "f"),
+        "quote_currency": intent.quote_currency,
+        "order_type": execution_request.order_type.value,
+        "limit_price": (
+            format(execution_request.limit_price, "f")
+            if execution_request.limit_price is not None else None
+        ),
+        "time_in_force": execution_request.time_in_force,
+        "allowed": decision.allowed,
+        "compliance_code": decision.compliance_decision.code,
+        "risk_rejection_codes": list(decision.risk_decision.rejection_codes),
+        "account_connection_id": evidence["connection_id"],
+        "session_id": evidence["session_id"],
+        "daily_baseline_hash": evidence["baseline_hash"],
+        "daily_loss": evidence["daily_loss_from_current_mark"],
+        "orders_today": evidence["orders_today_from_reconciled_coverage"],
+        "account_equity_usdt": evidence["current_equity_usdt"],
+        "available_quote_balance_usdt": evidence["available_quote_balance_usdt"],
+        "available_btc": evidence["available_btc"],
+        "gross_exposure_usdt": evidence["gross_exposure_usdt"],
+        "market_prices": evidence["market_prices"],
+        "exact_order_validation": {
+            "validated": evidence["exact_order_validation"].get("validated"),
+            "matching_engine_submission": evidence["exact_order_validation"].get(
+                "matching_engine_submission"
+            ),
+            "symbol": evidence["exact_order_validation"].get("symbol"),
+            "side": evidence["exact_order_validation"].get("side"),
+            "order_type": evidence["exact_order_validation"].get("order_type"),
+            "quantity": evidence["exact_order_validation"].get("quantity"),
+            "price": evidence["exact_order_validation"].get("price"),
+        },
+    }
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _execution_response(
