@@ -670,7 +670,8 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         assert valuation["daily_history"]["status"] == "not_established"
         assert "_raw_account" not in account
         assert valuation["account_connection_id"] == linked["id"]
-        assert valuation["account_credential_fingerprint"]
+        assert "account_credential_fingerprint" not in valuation
+        assert valuation["account_observed_at"]
         assert "api_secret" not in str(valuation)
         with app.state.session_factory() as db:
             persisted = db.scalars(
@@ -680,7 +681,14 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
             ).all()
             assert len(persisted) == 1
             saved_valuation = persisted[0].payload["risk_valuation"]
-            assert saved_valuation == valuation
+            assert {key: value for key, value in saved_valuation.items()
+                    if key != "account_credential_fingerprint"} == valuation
+            connection_record = db.get(StoredExchangeConnection, UUID(linked["id"]))
+            assert connection_record is not None
+            assert (
+                saved_valuation["account_credential_fingerprint"]
+                == connection_record.credential_fingerprint
+            )
             assert persisted[0].content_hash == refreshed.json()["snapshot_hash"]
 
         activity = client.get(
