@@ -91,6 +91,7 @@ class FakeBinanceBaselineClient(BinanceSpotClient):
 
     def fetch_spot_price_snapshot(self, symbols):
         self.calls.append(("prices", tuple(symbols)))
+        FrozenDateTime.current = self.observed_at + timedelta(seconds=2)
         prices = tuple(
             (symbol, Decimal("60000") if symbol == "BTCUSDT" else Decimal("1"))
             for symbol in symbols
@@ -98,7 +99,7 @@ class FakeBinanceBaselineClient(BinanceSpotClient):
         )
         return BinanceSpotPriceSnapshot(
             environment=self.environment,
-            retrieved_at=self.observed_at - timedelta(seconds=2),
+            retrieved_at=self.observed_at + timedelta(seconds=1),
             prices=prices,
         )
 
@@ -195,6 +196,7 @@ def test_daily_baseline_requires_configured_secret_and_exact_schedule(tmp_path, 
 def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, monkeypatch):
     app, workspace_id, connection_id = build_app(tmp_path)
     FakeBinanceBaselineClient.observed_at = BASELINE_AT
+    FrozenDateTime.current = BASELINE_AT
     FakeBinanceBaselineClient.unpriceable = False
     monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
     monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
@@ -227,7 +229,7 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert connection is not None
         assert baseline.workspace_id == workspace_id
         assert baseline.utc_date.isoformat() == "2026-12-29"
-        assert baseline.baseline_at == BASELINE_AT.replace(tzinfo=None)
+        assert baseline.baseline_at == (BASELINE_AT + timedelta(seconds=2)).replace(tzinfo=None)
         assert baseline.total_equity == "10200.000"
         assert baseline.gross_exposure == "9000.000"
         assert baseline.credential_fingerprint == connection.credential_fingerprint
@@ -235,6 +237,9 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert len(baseline.content_hash) == 64
         assert snapshot.payload["capture_kind"] == "scheduled_utc_daily_baseline"
         assert snapshot.payload["risk_valuation"]["total_equity"] == "10200.000"
+        assert snapshot.payload["risk_valuation"]["valuation_checked_at"] == (
+            BASELINE_AT + timedelta(seconds=2)
+        ).isoformat()
         assert (
             snapshot.payload["risk_valuation"]["account_credential_fingerprint"]
             == connection.credential_fingerprint
@@ -272,6 +277,7 @@ def test_baseline_window_miss_never_uses_a_midday_snapshot(tmp_path, monkeypatch
 def test_unpriceable_balance_persists_unavailable_snapshot_without_baseline(tmp_path, monkeypatch):
     app, _, connection_id = build_app(tmp_path)
     FakeBinanceBaselineClient.observed_at = BASELINE_AT
+    FrozenDateTime.current = BASELINE_AT
     FakeBinanceBaselineClient.unpriceable = True
     monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
     monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
