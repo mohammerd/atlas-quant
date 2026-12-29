@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -43,7 +43,7 @@ def make_bars() -> list[MarketBar]:
     return bars
 
 
-def make_workspace(tmp_path: Path, *, dataset_path: str = "datasets/btc.csv") -> tuple[Path, object]:
+def make_workspace(tmp_path: Path, *, dataset_path: str = "datasets/btc.csv") -> tuple[Path, UUID]:
     workspace_id = uuid4()
     workspace_dir = tmp_path / str(workspace_id)
     data_dir = workspace_dir / "datasets"
