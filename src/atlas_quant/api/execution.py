@@ -144,8 +144,8 @@ class ExecutionOrderRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
+        "utc_day_baseline_and_complete_account_activity_history_not_established",
+        "autonomous_order_execution_not_enabled",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
