@@ -2,18 +2,37 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
-from atlas_quant.api.models import StoredExecutionHalt
+from atlas_quant.api.exchange_connections import (
+    _build_testnet_risk_valuation_evidence,
+    _clients_for,
+    _decrypt_connection,
+    _encryption_key,
+    _read_account_snapshot,
+    _verify_exchange_permissions,
+)
+from atlas_quant.api.models import (
+    StoredExchangeAccountSnapshot,
+    StoredExchangeConnection,
+    StoredExecutionHalt,
+    StoredExecutionSession,
+)
+from atlas_quant.api.settings import Settings
+from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 from atlas_quant.api.workspaces import (
     ADMIN_ROLES,
     WorkspaceNotFound,
@@ -27,6 +46,63 @@ router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/execution",
     tags=["execution"],
 )
+
+
+
+class ExecutionSessionStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    connection_id: UUID
+    exclusive_atlas_control: bool = False
+
+
+class ExecutionSessionCloseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("reason must not be blank")
+        return normalized
+
+
+def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
+    blockers = [
+        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
+        "authenticated_order_lifecycle_routes_not_yet_enabled",
+    ] if record.status == "active" else []
+    return {
+        "id": str(record.id),
+        "connection_id": str(record.connection_id),
+        "exchange": record.exchange,
+        "environment": record.environment,
+        "quote_currency": record.quote_currency,
+        "baseline_equity": record.baseline_equity,
+        "peak_equity": record.peak_equity,
+        "started_at": record.started_at.isoformat(),
+        "status": record.status,
+        "ended_at": record.ended_at.isoformat() if record.ended_at else None,
+        "execution_ready": False,
+        "readiness_blockers": blockers,
+    }
+
+
+def _session_snapshot_hash(workspace_id, connection_id, exchange, captured_at, payload):
+    canonical = json.dumps(
+        {
+            "workspace_id": str(workspace_id),
+            "connection_id": str(connection_id),
+            "exchange": exchange,
+            "captured_at": captured_at.isoformat(),
+            "payload": payload,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ExecutionReasonRequest(BaseModel):
