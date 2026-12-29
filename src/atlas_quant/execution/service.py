@@ -69,9 +69,20 @@ class ExecutionService:
         decision: PreTradeDecision,
         *,
         workspace_id: str,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Persist a workspace-scoped proposal; this method cannot contact a venue."""
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
+        if account_connection_id is not None and (
+            not account_connection_id.strip()
+            or len(account_connection_id) > 128
+            or len(account_credential_fingerprint or "") != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint or "")
+        ):
+            raise ValueError("account binding must contain a valid connection ID and SHA-256 fingerprint")
         if not isinstance(request, ExecutionRequest):
             raise TypeError("request must be an ExecutionRequest")
         if not isinstance(decision, PreTradeDecision):
@@ -102,6 +113,8 @@ class ExecutionService:
             request_json=request_json,
             pretrade_json=pretrade_json,
             allowed=decision.allowed,
+            account_connection_id=account_connection_id,
+            account_credential_fingerprint=account_credential_fingerprint,
             now=timestamp,
         )
 
