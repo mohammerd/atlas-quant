@@ -24,22 +24,14 @@ class Settings(BaseSettings):
         validation_alias="ATLAS_ENV",
     )
     database_url: SecretStr | None = None
+    market_data_redis_url: SecretStr | None = None
     cors_origins: tuple[str, ...] = ()
-    neon_auth_base_url: str | None = Field(
-        default=None,
-        validation_alias="NEON_AUTH_BASE_URL",
-    )
-    neon_auth_jwks_url: str | None = Field(
-        default=None,
-        validation_alias="NEON_AUTH_JWKS_URL",
-    )
+    neon_auth_base_url: str | None = Field(default=None, validation_alias="NEON_AUTH_BASE_URL")
+    neon_auth_jwks_url: str | None = Field(default=None, validation_alias="NEON_AUTH_JWKS_URL")
     allowed_user_emails: str = ""
     open_registration: bool = False
     exchange_encryption_key: SecretStr | None = None
-    cron_secret: SecretStr | None = Field(
-        default=None,
-        validation_alias="CRON_SECRET",
-    )
+    cron_secret: SecretStr | None = Field(default=None, validation_alias="CRON_SECRET")
 
     @field_validator("cors_origins")
     @classmethod
@@ -63,6 +55,17 @@ class Settings(BaseSettings):
             if candidate not in normalized:
                 normalized.append(candidate)
         return tuple(normalized)
+
+    @field_validator("market_data_redis_url")
+    @classmethod
+    def validate_market_data_redis_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value().strip()
+        parsed = urlparse(raw)
+        if parsed.scheme not in {"redis", "rediss"} or not parsed.hostname or parsed.fragment:
+            raise ValueError("ATLAS_MARKET_DATA_REDIS_URL must be a redis:// or rediss:// URL")
+        return value
 
     @field_validator("cron_secret")
     @classmethod
@@ -163,3 +166,8 @@ class Settings(BaseSettings):
     def database_url_value(self) -> str | None:
         """Return the URL only for internal engine construction."""
         return self.database_url.get_secret_value() if self.database_url else None
+
+    @property
+    def market_data_redis_url_value(self) -> str | None:
+        """Return the shared stream URL only to internal market-data clients."""
+        return self.market_data_redis_url.get_secret_value() if self.market_data_redis_url else None
