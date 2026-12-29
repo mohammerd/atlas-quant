@@ -129,7 +129,7 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
     monkeypatch.setattr(
         execution_api,
         "_decrypt_connection",
-        lambda record, key: {"api_environment": "testnet", "api_key": "test", "api_secret": "test"},
+        lambda record, key: {"api_environment": record.permission_summary.get("environment", "testnet"), "api_key": "test", "api_secret": "test"},
     )
     monkeypatch.setattr(execution_api, "_clients_for", lambda exchange, credentials: clients)
     monkeypatch.setattr(
