@@ -601,7 +601,7 @@ def test_execution_proposal_and_approval_require_fresh_matching_evidence(
                 item for item in row
                 if item.payload.get("capture_kind") == "execution_session_activity_evidence"
             ][0]
-            evidence.payload["tampered"] = True
+            evidence.payload = {**evidence.payload, "tampered": True}
             db.commit()
 
         approval = client.post(
