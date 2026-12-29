@@ -22,8 +22,6 @@ from atlas_quant.api.models import (
 )
 from atlas_quant.compliance.policy import ComplianceDecision, TradeProposal, TransactionKind
 from atlas_quant.execution.contracts import ExecutionRequest, OrderType
-from atlas_quant.execution.mandates import MandateAccountSnapshot
-from atlas_quant.execution.service import ExecutionService
 from atlas_quant.models import AssetClass
 from atlas_quant.paper.contracts import OrderIntent, RiskDecision, RiskOutcome
 from atlas_quant.paper.pretrade import PreTradeDecision, order_intent_fingerprint
