@@ -29,14 +29,20 @@ _DEFAULT_SYMBOLS = (
 )
 
 
-def _number(value: object, field_name: str, *, allow_zero: bool = False) -> float:
+def _number(
+    value: object,
+    field_name: str,
+    *,
+    allow_zero: bool = False,
+    allow_negative: bool = False,
+) -> float:
     try:
         result = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         raise ValueError(f"invalid {field_name}") from None
     if result != result or result in {float("inf"), float("-inf")}:
         raise ValueError(f"invalid {field_name}")
-    if result < 0 or (result == 0 and not allow_zero):
+    if (result < 0 and not allow_negative) or (result == 0 and not allow_zero):
         raise ValueError(f"invalid {field_name}")
     return result
 
@@ -224,7 +230,12 @@ async def _handle_binance_message(
             symbol,
             {
                 "last_price": _number(payload.get("c"), "last price"),
-                "change_24h_percent": _number(payload.get("P", 0), "price change", allow_zero=True),
+                "change_24h_percent": _number(
+                    payload.get("P", 0),
+                    "price change",
+                    allow_zero=True,
+                    allow_negative=True,
+                ),
                 "high_24h": _number(payload.get("h"), "24-hour high"),
                 "low_24h": _number(payload.get("l"), "24-hour low"),
                 "base_volume_24h": _number(payload.get("v"), "base volume", allow_zero=True),
@@ -258,7 +269,12 @@ async def _handle_binance_message(
 def _bitget_ticker_data(row: dict[str, Any]) -> dict[str, float]:
     return {
         "last_price": _number(row.get("lastPr"), "last price"),
-        "change_24h_percent": _number(row.get("change24h", 0), "price change", allow_zero=True) * 100,
+        "change_24h_percent": _number(
+            row.get("change24h", 0),
+            "price change",
+            allow_zero=True,
+            allow_negative=True,
+        ) * 100,
         "high_24h": _number(row.get("high24h"), "24-hour high"),
         "low_24h": _number(row.get("low24h"), "24-hour low"),
         "base_volume_24h": _number(row.get("baseVolume"), "base volume", allow_zero=True),
