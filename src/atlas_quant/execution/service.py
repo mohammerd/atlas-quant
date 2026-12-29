@@ -71,6 +71,7 @@ class ExecutionService:
         workspace_id: str,
         account_connection_id: str | None = None,
         account_credential_fingerprint: str | None = None,
+        account_evidence: dict[str, object] | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Persist a workspace-scoped proposal; this method cannot contact a venue."""
@@ -100,8 +101,22 @@ class ExecutionService:
         request_json = json.dumps(
             request.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False
         )
+        pretrade_payload = decision.to_payload()
+        if account_evidence is not None:
+            if not isinstance(account_evidence, dict):
+                raise TypeError("account_evidence must be a JSON object")
+            try:
+                json.dumps(
+                    account_evidence,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError):
+                raise ValueError("account_evidence must contain finite JSON-compatible values") from None
+            pretrade_payload["account_evidence"] = account_evidence
         pretrade_json = json.dumps(
-            decision.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False
+            pretrade_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
         order_id = str(uuid.uuid4())
         return self.repository.create(
