@@ -176,6 +176,7 @@ class FakeBrokerAdapter:
         self.submitted += 1
         self.client_order_id = client_order_id
         self.request = request
+        self.now = max(self.now, datetime.now(UTC))
         return BrokerOrderReceipt(
             client_order_id=client_order_id,
             venue_order_id="12345",
