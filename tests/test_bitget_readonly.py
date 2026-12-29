@@ -72,7 +72,7 @@ def test_bitget_demo_requests_include_paptrading_header():
             "data": {"assets": []},
         }).encode()
 
-    client = BitgetUTAClient(
+    client = BitgetUTAReadOnlyClient(
         "demo-key", "demo-secret", "demo-passphrase",
         environment="demo", transport=transport,
     )
@@ -93,7 +93,7 @@ def test_bitget_production_requests_do_not_set_demo_header():
             "data": {"assets": []},
         }).encode()
 
-    client = BitgetUTAClient(
+    client = BitgetUTAReadOnlyClient(
         "live-key", "live-secret", "live-passphrase",
         environment="production", transport=transport,
     )
@@ -103,7 +103,7 @@ def test_bitget_production_requests_do_not_set_demo_header():
 
 def test_bitget_client_rejects_unknown_environment():
     with pytest.raises(ValueError, match="production or demo"):
-        BitgetUTAClient("key", "secret", "passphrase", environment="testnet")
+        BitgetUTAReadOnlyClient("key", "secret", "passphrase", environment="testnet")
 
 
 def test_bitget_account_read_key_requires_read_only_uta_management_only():
