@@ -429,6 +429,19 @@ def _read_account_snapshot(
         account = client.fetch_account()
         account_observed_at = datetime.now(UTC)
         open_orders = client.fetch_open_orders()
+        symbol_universe_rows: list[dict[str, str]] = []
+        symbol_universe_status = "unavailable"
+        try:
+            symbol_universe = client.fetch_spot_symbol_universe()
+            symbol_universe_rows = [
+                {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+                for symbol, pair in sorted(symbol_universe.items())
+            ]
+            symbol_universe_status = "available"
+        except (BinanceReadOnlyError, AttributeError):
+            # Preserve ordinary account display, but never let this snapshot be
+            # treated as a complete activity-history registry.
+            symbol_universe_rows = []
         result: dict[str, object] = {
             "exchange": exchange,
             "environment": client.environment,
@@ -438,6 +451,8 @@ def _read_account_snapshot(
             "assets": _binance_assets(account),
             "open_orders": _normalise_binance_orders(open_orders),
             "activity_read_available": True,
+            "spot_symbol_universe": symbol_universe_rows,
+            "spot_symbol_universe_status": symbol_universe_status,
             "last_synced_at": datetime.now(UTC),
         }
         if include_raw_binance_account:
