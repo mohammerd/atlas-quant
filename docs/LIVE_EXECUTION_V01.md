@@ -27,7 +27,7 @@ The provider-neutral execution service depends only on the `BrokerAdapter` contr
 
 ## Binance Spot Testnet account onboarding
 
-The Accounts screen and backend API default new Binance connections to Spot Testnet and expose Production as an explicit, separate selection. Bitget remains Production-only and defaults to Production when the environment is omitted. The selected environment is stored inside the encrypted credential payload. Existing encrypted Binance records without an environment value continue to resolve to Production.
+The Accounts screen and backend API default new Binance connections to Spot Testnet and expose Production as an explicit, separate selection. Bitget supports Production and UTA Demo as distinct environments; omitted Bitget environment values continue to default to Production for backward compatibility. UTA Demo credentials must be created in Bitget Demo mode and every Demo REST request includes the required `paptrading: 1` header. The selected environment is stored inside the encrypted credential payload. Existing encrypted Binance and Bitget records without an environment value continue to resolve to Production.
 
 Binance Spot Testnet does not expose the production `/sapi/v1/account/apiRestrictions` endpoint. For Testnet only, Atlas verifies the signed `GET /api/v3/account` response and requires `canTrade: true` (and `SPOT` in `permissions` when that field is returned). This verifies account-level Spot capability, not whether the specific API key can write orders.
 
@@ -57,11 +57,11 @@ The current exchange activity endpoint is diagnostic only: it retrieves recent f
 
 ## Not yet production-enabled
 
-The repository contains encrypted Binance Spot and Bitget UTA account onboarding, PostgreSQL execution persistence, a Binance Spot broker adapter, a Testnet-only trusted adapter factory, immutable account-bound standing mandates, and provider-fill reconciliation.
+The repository contains encrypted Binance Spot and Bitget UTA account onboarding, including Binance Spot Testnet and Bitget UTA Demo environment selection, PostgreSQL execution persistence, Binance and Bitget Spot broker adapters, a Binance Testnet-only trusted adapter factory, immutable account-bound standing mandates, and provider-fill reconciliation.
 
 The execution service lifecycle is not yet exposed through authenticated proposal, approval, submit, reconcile and cancel HTTP routes. The critical remaining risk blocker is a trusted account snapshot-to-risk pipeline: current account balances, open orders, positions, market-data freshness, session loss and daily order limits must be derived from verified account and ledger data. The API must never accept a browser- or agent-supplied `PreTradeDecision` or account snapshot as trusted evidence.
 
-The hosted account snapshot is not yet a complete independently reconciled live portfolio ledger. Live exchange fills must remain separate from the paper ledger. Bitget's broker adapter and the agent worker are not yet qualified or deployed for live execution.
+The hosted account snapshot is not yet a complete independently reconciled live portfolio ledger. Live exchange fills must remain separate from the paper ledger. Bitget's broker adapter can target UTA Demo with the required Demo header, but there is not yet a trusted Bitget Demo execution factory or authenticated order API bridge. The agent worker is not qualified or deployed for live execution.
 
 Before using real funds, the next steps are:
 
@@ -69,7 +69,7 @@ Before using real funds, the next steps are:
 2. Add authenticated proposal, standing-mandate authorization, submit, reconcile and human-cancel routes. Construct the adapter inside the trusted API host for each operation, and keep the route Testnet-only.
 3. Qualify the complete Binance Spot Testnet lifecycle, including duplicate requests, timeouts, partial fills, cancellation races, pagination and fee reconciliation against the real Testnet.
 4. Build a separately reconciled live-account ledger for executions, fees, partial fills, balances and realized/unrealized PnL. Do not write broker fills into the paper ledger.
-5. Implement and qualify the Bitget UTA adapter against the same provider-neutral contract.
+5. Add a trusted, account-bound Bitget UTA Demo adapter factory and qualify order submit, timeout recovery, partial-fill reconciliation, cancellation and fill pagination against the same provider-neutral contract.
 6. Deploy the agent worker only after its live authority is restricted to verified standing mandates; add least-privilege keys, disabled withdrawals/transfers, IP restrictions where supported, and an operational halt drill.
 7. Run failure injection for timeouts, duplicate requests, out-of-order updates, venue outages, partial fills, clock skew and stale market data.
 
