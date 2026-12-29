@@ -160,3 +160,64 @@ def test_explicit_atlas_provider_overrides_neon_ai_gateway(monkeypatch):
     assert config.base_url == "https://custom-provider.example.test/v1"
     assert config.api_key == "custom-secret"
     assert config.model == "custom-model"
+
+
+def test_provider_parses_array_of_text_blocks_from_claude_or_gemini(monkeypatch):
+    captured = {}
+    plan_json = json.dumps(
+        {
+            "summary": "Read the latest shared market snapshot.",
+            "tool_calls": [{"name": "market.data.live_snapshot", "arguments": {"exchange": "binance", "symbol": "BTCUSDT"}}],
+            "evidence": [],
+            "continue_after_tools": True,
+        }
+    )
+
+    def opener(request, *, timeout):
+        captured["url"] = request.full_url
+        return FakeResponse({
+            "choices": [{
+                "message": {
+                    "content": [
+                        {"type": "text", "text": plan_json}
+                    ]
+                }
+            }]
+        })
+
+    provider = OpenAICompatibleProvider(
+        OpenAICompatibleConfig(base_url="https://gateway.example.test/v1", model="claude-model"),
+        opener=opener,
+    )
+    plan = provider.plan(
+        profile=get_agent_profile(AgentRole.SCOUT),
+        request=AgentRequest(request_id="request-blocks", task="Read BTC market data."),
+        available_tools=({"name": "market.data.live_snapshot", "description": "Read latest snapshot."},),
+    )
+
+    assert captured["url"] == "https://gateway.example.test/v1/chat/completions"
+    assert plan.summary == "Read the latest shared market snapshot."
+    assert plan.tool_calls[0].name == "market.data.live_snapshot"
+    assert plan.continue_after_tools is True
+
+
+def test_provider_rejects_content_blocks_without_text():
+    def opener(request, *, timeout):
+        return FakeResponse({
+            "choices": [{
+                "message": {
+                    "content": [{"type": "tool_use", "id": "tool-1"}]
+                }
+            }]
+        })
+
+    provider = OpenAICompatibleProvider(
+        OpenAICompatibleConfig(base_url="https://gateway.example.test/v1", model="claude-model"),
+        opener=opener,
+    )
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        provider.plan(
+            profile=get_agent_profile(AgentRole.SCOUT),
+            request=AgentRequest(request_id="request-no-text", task="Read BTC market data."),
+            available_tools=(),
+        )
