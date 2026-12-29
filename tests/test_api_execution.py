@@ -181,10 +181,20 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
 
 
 
-def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
+def seed_daily_baseline(
+    app,
+    workspace_id,
+    connection_id,
+    baseline_at,
+    *,
+    btc_available="0.1",
+    usdt_available="1000",
+    total_equity="7000",
+    gross_exposure="6000",
+):
     assets = [
-        {"asset": "BTC", "available_quantity": "0.1", "locked_quantity": "0"},
-        {"asset": "USDT", "available_quantity": "1000", "locked_quantity": "0"},
+        {"asset": "BTC", "available_quantity": btc_available, "locked_quantity": "0"},
+        {"asset": "USDT", "available_quantity": usdt_available, "locked_quantity": "0"},
     ]
     payload = {
         "environment": "testnet",
@@ -198,8 +208,12 @@ def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
         "risk_valuation": {
             "status": "available",
             "environment": "testnet",
-            "total_equity": "7000",
-            "gross_exposure": "6000",
+            "account_connection_id": str(connection_id),
+            "account_credential_fingerprint": "a" * 64,
+            "quote_currency": "USDT",
+            "anchor_instrument_id": "BTC/USDT",
+            "total_equity": total_equity,
+            "gross_exposure": gross_exposure,
         },
         "capture_kind": "scheduled_utc_daily_baseline",
     }
@@ -230,8 +244,8 @@ def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
             credential_fingerprint="a" * 64,
             source_snapshot_hash=source.content_hash,
             quote_currency="USDT",
-            total_equity="7000",
-            gross_exposure="6000",
+            total_equity=total_equity,
+            gross_exposure=gross_exposure,
         )
         baseline = StoredDailyAccountBaseline(
             workspace_id=workspace_id,
@@ -244,8 +258,8 @@ def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
             credential_fingerprint="a" * 64,
             source_snapshot_hash=source.content_hash,
             quote_currency="USDT",
-            total_equity="7000",
-            gross_exposure="6000",
+            total_equity=total_equity,
+            gross_exposure=gross_exposure,
             content_hash=content_hash,
         )
         db.add(baseline)
@@ -253,11 +267,20 @@ def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
         return baseline.id, source.id
 
 
-def patch_activity_refresh(monkeypatch, *, orders_complete=True, fills_complete=True, extra_asset=None, open_orders=None):
+def patch_activity_refresh(
+    monkeypatch,
+    *,
+    orders_complete=True,
+    fills_complete=True,
+    extra_asset=None,
+    open_orders=None,
+    btc_free="0.1",
+    usdt_free="1000",
+):
     observed_at = datetime.now(UTC)
     raw_balances = [
-        {"asset": "BTC", "free": "0.1", "locked": "0"},
-        {"asset": "USDT", "free": "1000", "locked": "0"},
+        {"asset": "BTC", "free": btc_free, "locked": "0"},
+        {"asset": "USDT", "free": usdt_free, "locked": "0"},
     ]
     if extra_asset is not None:
         raw_balances.append({"asset": extra_asset, "free": "0.0001", "locked": "0"})
@@ -311,6 +334,98 @@ def patch_activity_refresh(monkeypatch, *, orders_complete=True, fills_complete=
     monkeypatch.setattr(execution_api, "fetch_binance_spot_activity_window", fetch_history)
     return observed_at
 
+
+
+def patch_order_execution_valuation(
+    monkeypatch,
+    *,
+    btc_quantity="0.01",
+    usdt_quantity="6400",
+    anchor_price="60000",
+):
+    def build_valuation(account, client, **kwargs):
+        btc_value = Decimal(btc_quantity) * Decimal(anchor_price)
+        usdt_value = Decimal(usdt_quantity)
+        observed_at = kwargs["account_observed_at"]
+        return {
+            "status": "available",
+            "scope": "binance_spot_testnet_account_mark_to_market",
+            "environment": "testnet",
+            "account_connection_id": str(kwargs["connection_id"]),
+            "account_credential_fingerprint": kwargs["credential_fingerprint_value"],
+            "quote_currency": "USDT",
+            "anchor_instrument_id": "BTC/USDT",
+            "captured_at": observed_at.isoformat(),
+            "account_observed_at": observed_at.isoformat(),
+            "valuation_checked_at": observed_at.isoformat(),
+            "market_data_at": observed_at.isoformat(),
+            "anchor_price": anchor_price,
+            "total_equity": format(btc_value + usdt_value, "f"),
+            "available_quote_balance": format(usdt_value, "f"),
+            "gross_exposure": format(btc_value, "f"),
+            "prices": {"BTCUSDT": anchor_price},
+            "assets": [
+                {
+                    "asset": "BTC",
+                    "available_quantity": btc_quantity,
+                    "locked_quantity": "0",
+                    "unit_price": anchor_price,
+                    "available_value": format(btc_value, "f"),
+                    "total_value": format(btc_value, "f"),
+                },
+                {
+                    "asset": "USDT",
+                    "available_quantity": usdt_quantity,
+                    "locked_quantity": "0",
+                    "unit_price": "1",
+                    "available_value": format(usdt_value, "f"),
+                    "total_value": format(usdt_value, "f"),
+                },
+            ],
+        }
+
+    monkeypatch.setattr(
+        execution_api,
+        "_build_testnet_risk_valuation_evidence",
+        build_valuation,
+    )
+
+
+class FakeExecutionBroker:
+    def __init__(self, *, account_connection_id, account_credential_fingerprint):
+        self.account_connection_id = account_connection_id
+        self.account_credential_fingerprint = account_credential_fingerprint
+        self.submit_calls = []
+        self.cancel_calls = []
+
+    def submit_order(self, execution_request, *, client_order_id):
+        self.submit_calls.append((execution_request, client_order_id))
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-order-1",
+            status=BrokerOrderStatus.OPEN,
+            updated_at=datetime.now(UTC),
+        )
+
+    def fetch_order(self, *, client_order_id, symbol):
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-order-1",
+            status=BrokerOrderStatus.OPEN,
+            updated_at=datetime.now(UTC),
+        )
+
+    def cancel_order(self, *, client_order_id, symbol):
+        self.cancel_calls.append((client_order_id, symbol))
+        return BrokerOrderReceipt(
+            client_order_id=client_order_id,
+            venue_order_id="testnet-order-1",
+            status=BrokerOrderStatus.CANCELLED,
+            updated_at=datetime.now(UTC),
+        )
+
+    def fetch_fills(self, *, client_order_id, venue_order_id, symbol):
+        return ()
 
 
 def test_execution_session_requires_admin_and_explicit_exclusive_control(tmp_path, monkeypatch):
