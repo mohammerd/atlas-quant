@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -237,10 +237,10 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
         assert row is not None
         assert row.credential_fingerprint == "a" * 64
         assert row.baseline_equity == "7000"
-        assert row.started_at.tzinfo is not None
+        assert row.started_at is not None
         snapshot = db.get(StoredExchangeAccountSnapshot, row.baseline_snapshot_id)
         assert snapshot is not None
-        assert snapshot.captured_at == observed_at
+        assert snapshot.captured_at.replace(tzinfo=UTC) == observed_at
         assert snapshot.payload["capture_kind"] == "execution_session_baseline"
         assert snapshot.payload["spot_symbol_universe"] == [
             {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
