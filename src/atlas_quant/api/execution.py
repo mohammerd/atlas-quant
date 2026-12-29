@@ -310,6 +310,94 @@ def _execution_service(request: Request) -> ExecutionService:
     return ExecutionService(PostgreSQLExecutionRepository(factory))
 
 
+def _session_and_connection(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    connection_id: UUID,
+) -> tuple[StoredExecutionSession, StoredExchangeConnection, StoredExchangeAccountSnapshot]:
+    session = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.workspace_id == workspace_id,
+            StoredExecutionSession.connection_id == connection_id,
+            StoredExecutionSession.status == "active",
+        )
+        .order_by(StoredExecutionSession.started_at.desc())
+        .with_for_update()
+    )
+    if session is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "active_execution_session_required"},
+        )
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.exchange != "binance_spot"
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "active_binance_testnet_connection_required"},
+        )
+    if (
+        session.exchange != "binance_spot"
+        or session.environment != "testnet"
+        or connection.permission_summary.get("environment") != "testnet"
+        or session.credential_fingerprint != connection.credential_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_account_identity_changed"},
+        )
+    baseline = db.get(StoredExchangeAccountSnapshot, session.baseline_snapshot_id)
+    if (
+        baseline is None
+        or baseline.workspace_id != workspace_id
+        or baseline.connection_id != connection_id
+        or baseline.exchange != "binance_spot"
+        or baseline.content_hash != session.baseline_snapshot_hash
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_integrity_failed"},
+        )
+    recalculated_hash = _session_snapshot_hash(
+        workspace_id,
+        connection_id,
+        "binance_spot",
+        _aware_utc(baseline.captured_at),
+        baseline.payload,
+    )
+    if recalculated_hash != baseline.content_hash:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_integrity_failed"},
+        )
+    if baseline.payload.get("allowed_instrument_ids") != list(_INITIAL_ALLOWED_INSTRUMENTS):
+        raise HTTPException(status_code=409, detail={"code": "execution_session_instrument_scope_invalid"})
+    if (
+        not isinstance(baseline.payload.get("spot_symbol_universe"), list)
+        or not baseline.payload.get("spot_symbol_universe")
+        or not isinstance(baseline.payload.get("assets"), list)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_evidence_incomplete"},
+        )
+    return session, connection, baseline
+
+
+
+
 _ORDER_ACTIVE_STATES = {
     ExecutionState.AWAITING_APPROVAL,
     ExecutionState.APPROVED,
@@ -715,6 +803,26 @@ def _build_testnet_order_pretrade(
         _verify_exchange_permissions("binance_spot", clients)
         account = client.fetch_account()
         account_observed_at = datetime.now(UTC)
+        _require_initial_session_asset_scope(
+            account.get("balances"),
+            field_name="fresh signed account balances",
+        )
+        current_asset_vector = _asset_vector(
+            account.get("balances"),
+            field_name="fresh signed account balances",
+        )
+        evidence_asset_vector = _asset_vector(
+            activity_snapshot.payload.get("assets"),
+            field_name="latest reconciled activity snapshot assets",
+        )
+        if current_asset_vector != evidence_asset_vector:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "account_changed_since_activity_reconciliation",
+                    "message": "Signed account balances changed after the latest complete activity reconciliation. Refresh session evidence before previewing another order.",
+                },
+            )
         current_universe = client.fetch_spot_symbol_universe()
         if current_universe.get(symbol) != (base_asset, quote_currency):
             raise HTTPException(
@@ -797,11 +905,6 @@ def _build_testnet_order_pretrade(
                 "state": active[0].state.value,
             },
         )
-    attempted = [
-        _aware_utc(item.created_at)
-        for item in session_orders
-        if item.state in _ORDER_ATTEMPT_STATES
-    ]
     halt = db.get(StoredExecutionHalt, workspace_id)
     session_start_equity = Decimal(baseline_daily.total_equity)
     peak_equity = max(Decimal(session.peak_equity), session_start_equity, valuation.total_equity)
