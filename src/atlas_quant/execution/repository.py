@@ -347,7 +347,13 @@ class SQLiteExecutionRepository:
             )
             self._append_event(
                 connection, order_id, workspace_id, "proposal_created", now,
-                {"state": state.value, "fingerprint": fingerprint, "allowed": allowed},
+                {
+                    "state": state.value,
+                    "fingerprint": fingerprint,
+                    "allowed": allowed,
+                    "account_connection_id": account_connection_id,
+                    "account_credential_fingerprint": account_credential_fingerprint,
+                },
             )
             row = connection.execute(
                 "SELECT * FROM execution_orders WHERE order_id = ?", (order_id,)
