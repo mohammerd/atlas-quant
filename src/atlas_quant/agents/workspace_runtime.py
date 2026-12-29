@@ -143,8 +143,15 @@ def _load_workspace_manifest(workspace_root: Path, workspace_id: UUID) -> dict[s
     if not isinstance(workspace_id, UUID):
         raise TypeError("workspace_id must be a UUID")
 
+    workspace_candidate = workspace_root / str(workspace_id)
+    # Reject workspace-folder symlinks even when their targets remain inside
+    # the configured root, because they can alias another tenant's directory.
+    if workspace_candidate.is_symlink():
+        raise FileNotFoundError("agent workspace directory must not be a symlink")
     try:
-        workspace_dir = (workspace_root / str(workspace_id)).resolve(strict=True)
+        workspace_dir = workspace_candidate.resolve(strict=True)
+        if workspace_dir != workspace_candidate:
+            raise ValueError("workspace directory path is not canonical")
         workspace_dir.relative_to(workspace_root)
     except (OSError, RuntimeError, ValueError):
         raise FileNotFoundError("agent workspace directory is missing or outside the configured root") from None
@@ -178,9 +185,13 @@ def _load_workspace_manifest(workspace_root: Path, workspace_id: UUID) -> dict[s
         raise ValueError(f"datasets must contain 1-{_MAX_DATASETS} registered datasets")
 
     datasets: dict[str, Path] = {}
+    normalized_ids: set[str] = set()
     resolved_sources: set[Path] = set()
     for dataset_id, relative_path in raw_datasets.items():
         normalized_id = _require_text(dataset_id, "dataset_id", max_length=80)
+        if normalized_id in normalized_ids:
+            raise ValueError("dataset IDs must be unique after normalization")
+        normalized_ids.add(normalized_id)
         source_path = _workspace_path(
             workspace_dir,
             relative_path,
