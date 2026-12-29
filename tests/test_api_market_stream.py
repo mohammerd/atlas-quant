@@ -23,6 +23,10 @@ class FakeMarketDataBus:
             return None
         return self.event
 
+    async def latest_with_id(self, exchange, symbol):
+        event = await self.latest(exchange, symbol)
+        return ("12345-0", event) if event is not None else None
+
     async def latest_stream_id(self, exchange):
         return "1000-0"
 
@@ -97,6 +101,7 @@ def test_shared_snapshot_returns_coalesced_ticker_and_candle_with_age():
     assert payload["event"]["symbol"] == "BTCUSDT"
     assert payload["event"]["data"]["ticker"]["last_price"] == 42000.0
     assert payload["event"]["data"]["candle_1m"]["close"] == 42000.0
+    assert payload["last_event_id"] == "12345-0"
     assert payload["age_ms"] >= 0
 
 
