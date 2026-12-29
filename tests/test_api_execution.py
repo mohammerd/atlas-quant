@@ -15,6 +15,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
     User,
     WorkspaceMembership,
@@ -725,7 +726,12 @@ def test_testnet_order_execute_is_account_bound_idempotent_and_human_approved(
         assert payload["order"]["approval_actor_id"]
         assert payload["order"]["account_connection_id"] == str(connection_id)
         assert payload["order"]["account_connection_id"] == broker.account_connection_id
-        assert payload["order"]["account_credential_fingerprint"] == "a" * 64
+        assert "account_credential_fingerprint" not in payload["order"]
+        with app.state.session_factory() as db:
+            stored = db.get(StoredExecutionOrder, payload["order"]["order_id"])
+            assert stored is not None
+            assert stored.account_connection_id == str(connection_id)
+            assert stored.account_credential_fingerprint == "a" * 64
         assert payload["risk_evidence"]["environment"] == "testnet"
 
         duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
