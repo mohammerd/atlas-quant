@@ -6,7 +6,6 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
