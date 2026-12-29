@@ -20,9 +20,7 @@ from atlas_quant.api.database import get_session
 from atlas_quant.api.models import AgentJob
 from atlas_quant.api.workspaces import (
     WorkspaceNotFound,
-    READ_ROLES,
     WorkspacePermissionDenied,
-    require_workspace_role,
 )
 
 router = APIRouter(
