@@ -699,6 +699,15 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         assert activity.status_code == 200, activity.text
         assert activity.json()["environment"] == "testnet"
 
+        listed_snapshots = client.get(
+            f"{path}/{linked['id']}/snapshots",
+            headers={"x-test-user": "owner"},
+        )
+        assert listed_snapshots.status_code == 200, listed_snapshots.text
+        public_valuation = listed_snapshots.json()["snapshots"][0]["account"]["risk_valuation"]
+        assert public_valuation["status"] == "available"
+        assert "account_credential_fingerprint" not in public_valuation
+
 
 def test_binance_testnet_and_production_credentials_are_fingerprinted_separately(tmp_path, monkeypatch):
     app, workspace_id, _ = build_app(tmp_path)
