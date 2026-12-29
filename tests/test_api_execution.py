@@ -701,7 +701,7 @@ def test_activity_refresh_requires_authorized_workspace_admin_and_daily_baseline
         members=(("viewer", WorkspaceRole.VIEWER),),
     )
     connection_id = seed_session_connection(app, workspace_id)
-    _, session_observed_at = patch_session_providers(monkeypatch)
+    patch_session_providers(monkeypatch)
     sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
 
     with TestClient(app) as client:
