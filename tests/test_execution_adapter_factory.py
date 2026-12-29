@@ -524,6 +524,7 @@ def test_bitget_demo_factory_rejects_uid_mismatch_and_changed_fingerprint(
     assert uid_error.value.status_code == 403
 
     db.close()
+    FakeBitgetUTAClient.instances.clear()
     other_db, other_settings, other_workspace_id, other_connection_id = _bitget_demo_connection(
         tmp_path / "fingerprint",
         fingerprint_override="f" * 64,
