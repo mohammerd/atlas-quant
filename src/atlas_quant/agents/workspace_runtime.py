@@ -7,7 +7,7 @@ credentials, ledgers, or tool implementations.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 import json
 import os
@@ -120,6 +120,10 @@ def _load_reviews(value: object) -> dict[str, ShariahReview]:
         if transaction_scope != "spot":
             raise ValueError("agent workspace reviews are restricted to spot scope")
 
+        reviewed_at = _parse_timestamp(review["reviewed_at"], "reviewed_at")
+        expires_at = _parse_timestamp(review["expires_at"], "expires_at")
+        if expires_at <= reviewed_at:
+            raise ValueError(f"shariah_reviews.{key}.expires_at must follow reviewed_at")
         reviews[instrument_id] = ShariahReview(
             instrument_id=instrument_id,
             status=status,
@@ -128,8 +132,8 @@ def _load_reviews(value: object) -> dict[str, ShariahReview]:
             decision_reference=_require_text(
                 review["decision_reference"], "decision_reference", max_length=500
             ),
-            reviewed_at=_parse_timestamp(review["reviewed_at"], "reviewed_at"),
-            expires_at=_parse_timestamp(review["expires_at"], "expires_at"),
+            reviewed_at=reviewed_at,
+            expires_at=expires_at,
             transaction_scope=transaction_scope,
         )
     return reviews
@@ -236,7 +240,7 @@ def _load_workspace_manifest(workspace_root: Path, workspace_id: UUID) -> dict[s
     }
 
 
-def build_runtime_factory():
+def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
     """Return the built-in UUID-to-AgentRuntime factory for atlas-agent-worker.
 
     Required environment:
