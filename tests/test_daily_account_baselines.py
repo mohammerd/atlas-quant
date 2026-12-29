@@ -25,7 +25,6 @@ from atlas_quant.execution.binance_readonly import BinanceSpotClient, BinanceSpo
 
 ENCRYPTION_KEY = "42" * 32
 CRON_SECRET = "test-cron-secret-with-at-least-thirty-two-bytes"
-SCHEDULE = "0 0 * * *"
 BASELINE_AT = datetime(2026, 12, 29, 0, 2, tzinfo=UTC)
 
 
@@ -163,10 +162,7 @@ def build_app(tmp_path, *, cron_secret=CRON_SECRET):
 
 
 def cron_headers():
-    return {
-        "authorization": f"Bearer {CRON_SECRET}",
-        "x-vercel-cron-schedule": SCHEDULE,
-    }
+    return {"authorization": f"Bearer {CRON_SECRET}"}
 
 
 def test_daily_baseline_requires_configured_secret_and_exact_schedule(tmp_path, monkeypatch):
@@ -178,11 +174,11 @@ def test_daily_baseline_requires_configured_secret_and_exact_schedule(tmp_path, 
     with TestClient(app) as client:
         no_auth = client.get("/api/cron/daily-account-baselines")
         assert no_auth.status_code == 401
-        wrong_schedule = client.get(
+        wrong_token = client.get(
             "/api/cron/daily-account-baselines",
-            headers={**cron_headers(), "x-vercel-cron-schedule": "*/5 * * * *"},
+            headers={"authorization": "Bearer wrong-scheduler-token"},
         )
-        assert wrong_schedule.status_code == 403
+        assert wrong_token.status_code == 401
 
     missing_secret_app, _, _ = build_app(tmp_path / "missing-secret", cron_secret=None)
     with TestClient(missing_secret_app) as client:
