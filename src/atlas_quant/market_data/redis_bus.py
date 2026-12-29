@@ -85,7 +85,12 @@ class RedisMarketDataBus:
             raise MarketDataUnavailable("could not publish shared market data") from exc
         return list(latest_ids.values())
 
-    async def latest(self, exchange: Exchange, symbol: str) -> MarketEvent | None:
+    async def latest_with_id(
+        self,
+        exchange: Exchange,
+        symbol: str,
+    ) -> tuple[str, MarketEvent] | None:
+        """Read the latest symbol snapshot and its exact reconnect cursor."""
         normalized = symbol.strip().upper()
         try:
             stream_id = await self._client.hget(snapshot_hash_key(exchange), normalized)
@@ -103,13 +108,18 @@ class RedisMarketDataBus:
             # The event may have aged out of the bounded stream before a newer snapshot
             # pointer was written. Treat it as unavailable instead of returning stale data.
             return None
-        encoded = rows[0][1].get("event")
+        redis_id, fields = rows[0]
+        encoded = fields.get("event")
         if encoded is None:
             raise MarketDataUnavailable("shared market-data stream entry has no payload")
         try:
-            return MarketEvent.model_validate_json(encoded)
+            return str(redis_id), MarketEvent.model_validate_json(encoded)
         except ValueError as exc:
             raise MarketDataUnavailable("shared market-data snapshot is invalid") from exc
+
+    async def latest(self, exchange: Exchange, symbol: str) -> MarketEvent | None:
+        snapshot = await self.latest_with_id(exchange, symbol)
+        return snapshot[1] if snapshot is not None else None
 
     async def latest_stream_id(self, exchange: Exchange) -> str:
         """Resolve a reconnect cursor before a client starts blocking reads."""
