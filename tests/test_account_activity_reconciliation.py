@@ -13,6 +13,7 @@ from atlas_quant.api.account_activity_reconciliation import (
 
 START = 1_000
 END = 2_000
+_DEFAULT_UNIVERSE = object()
 
 
 def order(order_id: int = 10, *, symbol: str = "BTCUSDT") -> dict[str, object]:
@@ -77,10 +78,15 @@ def reconcile(
     baseline_assets: tuple[dict[str, object], ...] = ({"asset": "USDT", "total": "1000"},),
     current_account: dict[str, object] | None = None,
     activity: tuple[SymbolActivityEvidence, ...] | None = None,
-    spot_symbol_universe: dict[str, tuple[str, str]] | None = None,
+    spot_symbol_universe: dict[str, tuple[str, str]] | None | object = _DEFAULT_UNIVERSE,
     baseline_equity: Decimal = Decimal("1000"),
     current_equity: Decimal = Decimal("999.1"),
 ):
+    universe = (
+        {"BTCUSDT": ("BTC", "USDT")}
+        if spot_symbol_universe is _DEFAULT_UNIVERSE
+        else spot_symbol_universe
+    )
     return reconcile_daily_account_activity(
         baseline_assets,
         account(("BTC", "0.01", "0"), ("USDT", "99.1", "0"))
@@ -93,9 +99,7 @@ def reconcile(
         end_time_ms=END,
         baseline_equity=baseline_equity,
         current_equity=current_equity,
-        spot_symbol_universe={"BTCUSDT": ("BTC", "USDT")}
-        if spot_symbol_universe is None
-        else spot_symbol_universe,
+        spot_symbol_universe=universe,
     )
 
 
@@ -160,6 +164,7 @@ def test_third_asset_commission_is_reconciled_without_being_ignored():
                     ),
                 ),
             ),
+            evidence("BNBUSDT", orders=(), fills=()),
         ),
         spot_symbol_universe={
             "BTCUSDT": ("BTC", "USDT"),
