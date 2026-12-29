@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -1635,7 +1636,8 @@ def _current_utc_baseline(
         or baseline.credential_fingerprint != connection.credential_fingerprint
         or baseline.quote_currency != "USDT"
         or baseline.utc_date != now.date()
-        or source.payload.get("risk_valuation", {}).get("status") != "available"
+        or not isinstance(source.payload.get("risk_valuation"), dict)
+        or source.payload["risk_valuation"].get("status") != "available"
     ):
         raise HTTPException(
             status_code=409,
@@ -1667,7 +1669,8 @@ def _latest_activity_evidence(
         (
             row for row in rows
             if row.payload.get("capture_kind") == "execution_session_activity_evidence"
-            and row.payload.get("session_id", str(session_record.id)) == str(session_record.id)
+            and isinstance(row.payload.get("activity_coverage"), dict)
+            and row.payload["activity_coverage"].get("session_id") == str(session_record.id)
         ),
         None,
     )
@@ -1821,7 +1824,7 @@ def _build_btcusdt_order_pretrade(
             status_code=422,
             detail={"code": "instrument_outside_initial_testnet_scope"},
         )
-    session_record, connection, opening_snapshot = _session_and_connection(
+    session_record, connection, _opening_snapshot = _session_and_connection(
         db,
         workspace_id=workspace_id,
         connection_id=body.connection_id,
@@ -1878,7 +1881,7 @@ def _build_btcusdt_order_pretrade(
 
     # Refresh committed an immutable account-activity snapshot. Re-read it and
     # verify its content hash before using the rows as risk context.
-    baseline, baseline_snapshot = _current_utc_baseline(
+    baseline, _baseline_snapshot = _current_utc_baseline(
         db,
         workspace_id=workspace_id,
         connection=connection,
@@ -2393,7 +2396,7 @@ def execute_btcusdt_testnet_order(
                 body=body,
             )
         )
-        if not secrets_compare_digest(body.preview_fingerprint, fingerprint):
+        if not hmac.compare_digest(body.preview_fingerprint, fingerprint):
             raise HTTPException(
                 status_code=409,
                 detail={
