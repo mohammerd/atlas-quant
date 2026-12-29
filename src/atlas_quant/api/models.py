@@ -20,6 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -435,6 +436,79 @@ class StoredDailyAccountBaseline(Base):
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class StoredExecutionSession(Base):
+    """Credential-bound sandbox execution session with immutable opening equity."""
+
+    __tablename__ = "execution_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "exchange = 'binance_spot'",
+            name="ck_execution_sessions_exchange",
+        ),
+        CheckConstraint(
+            "environment = 'testnet'",
+            name="ck_execution_sessions_environment",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'closed', 'invalidated')",
+            name="ck_execution_sessions_status",
+        ),
+        CheckConstraint(
+            "length(credential_fingerprint) = 64",
+            name="ck_execution_sessions_credential_fingerprint",
+        ),
+        CheckConstraint(
+            "length(baseline_snapshot_hash) = 64",
+            name="ck_execution_sessions_baseline_snapshot_hash",
+        ),
+        Index(
+            "ix_execution_sessions_workspace_connection_started",
+            "workspace_id",
+            "connection_id",
+            "started_at",
+        ),
+        Index(
+            "uq_execution_sessions_one_active_per_connection",
+            "connection_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("exchange_connections.id", ondelete="CASCADE"), nullable=False
+    )
+    baseline_snapshot_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("exchange_account_snapshots.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    exchange: Mapped[str] = mapped_column(String(24), nullable=False)
+    environment: Mapped[str] = mapped_column(String(16), nullable=False)
+    credential_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    baseline_snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    quote_currency: Mapped[str] = mapped_column(String(12), nullable=False)
+    baseline_equity: Mapped[str] = mapped_column(String(80), nullable=False)
+    peak_equity: Mapped[str] = mapped_column(String(80), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
 
