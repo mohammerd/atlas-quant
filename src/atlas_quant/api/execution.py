@@ -1117,6 +1117,8 @@ def execute_testnet_order(
             execution_request,
             decision,
             workspace_id=str(workspace_id),
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
             now=decision.evaluated_at,
         )
         db.commit()
