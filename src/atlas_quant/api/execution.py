@@ -103,7 +103,6 @@ class ExecutionSessionCloseRequest(BaseModel):
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
         "allowed_instrument_activity_coverage_not_yet_established",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
