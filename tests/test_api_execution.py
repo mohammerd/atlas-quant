@@ -331,8 +331,13 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
     def build_valuation(*args, **kwargs):
         if valuation_status != "available":
             return {"status": valuation_status, "reason_code": "test"}
+        connection_id = kwargs["connection_id"]
+        credential_fingerprint_value = kwargs["credential_fingerprint_value"]
         return {
             "status": "available",
+            "environment": "testnet",
+            "account_connection_id": str(connection_id),
+            "account_credential_fingerprint": credential_fingerprint_value,
             "quote_currency": "USDT",
             "total_equity": "7000",
             "gross_exposure": "6000",
