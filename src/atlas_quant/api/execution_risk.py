@@ -12,9 +12,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
 from atlas_quant.execution.binance_readonly import BinanceSpotPriceSnapshot
 from atlas_quant.execution.mandates import MandateAccountSnapshot
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import CashBalance, PortfolioSnapshot, Position
+from atlas_quant.paper.risk import MarketDataStatus, RiskContext
 
 
 _SYMBOL = re.compile(r"^[A-Z0-9]{2,20}$")
@@ -291,4 +295,102 @@ def build_binance_spot_account_valuation(
         available_position_notional=target_available * target_price,
         current_gross_exposure=gross_exposure,
         assets=tuple(sorted(asset_values, key=lambda item: item.asset)),
+    )
+
+
+def build_binance_spot_risk_portfolio(
+    valuation: BinanceSpotAccountValuation,
+    *,
+    snapshot_id: str | None = None,
+) -> PortfolioSnapshot:
+    """Convert complete Testnet balances into a risk-only portfolio snapshot.
+
+    Quantities use total balances for exposure and separate available quantities
+    for sell gates, so exchange-locked base units remain in gross exposure but
+    cannot be offered for a new sell. Average-entry and PnL fields are neutral
+    mark-to-market placeholders because this snapshot is exclusively for the
+    RiskEngine; it must not be used for performance or cost-basis reporting.
+    """
+    if not isinstance(valuation, BinanceSpotAccountValuation):
+        raise TypeError("valuation must be a BinanceSpotAccountValuation")
+    quote_asset = valuation.quote_currency
+    quote_balance = next(
+        (item for item in valuation.assets if item.asset == quote_asset),
+        None,
+    )
+    cash = CashBalance(
+        currency=quote_asset,
+        settled_amount=(
+            quote_balance.available_quantity + quote_balance.locked_quantity
+            if quote_balance is not None
+            else Decimal("0")
+        ),
+        reserved_amount=(
+            quote_balance.locked_quantity if quote_balance is not None else Decimal("0")
+        ),
+    )
+    positions: list[Position] = []
+    for asset in valuation.assets:
+        if asset.asset == quote_asset:
+            continue
+        total_quantity = asset.available_quantity + asset.locked_quantity
+        if total_quantity <= 0:
+            continue
+        positions.append(
+            Position(
+                instrument_id=f"{asset.asset}/{quote_asset}",
+                asset_class=AssetClass.CRYPTO,
+                quantity=total_quantity,
+                available_quantity=asset.available_quantity,
+                average_entry_price=asset.unit_price,
+                mark_price=asset.unit_price,
+                quote_currency=quote_asset,
+                marked_at=valuation.market_data_at,
+            )
+        )
+    return PortfolioSnapshot(
+        snapshot_id=snapshot_id or str(uuid4()),
+        captured_at=valuation.captured_at,
+        base_currency=quote_asset,
+        cash_balances=(cash,),
+        positions=tuple(sorted(positions, key=lambda item: item.instrument_id)),
+        equity=valuation.total_equity,
+        gross_exposure=valuation.current_gross_exposure,
+        realized_pnl=Decimal("0"),
+        unrealized_pnl=Decimal("0"),
+    )
+
+
+def build_binance_testnet_risk_context(
+    valuation: BinanceSpotAccountValuation,
+    *,
+    session_start_equity: Decimal,
+    peak_equity: Decimal,
+    recent_order_times: tuple[datetime, ...],
+    manual_halt: bool = False,
+    manual_halt_reason: str | None = None,
+    snapshot_id: str | None = None,
+) -> RiskContext:
+    """Build a Testnet RiskContext from trusted account/market and history inputs.
+
+    Session equity, peak equity and recent order timestamps must be supplied by
+    trusted persisted host services. No request-body or agent-provided values
+    are accepted by this helper.
+    """
+    if not isinstance(recent_order_times, tuple):
+        raise TypeError("recent_order_times must be a tuple")
+    portfolio = build_binance_spot_risk_portfolio(
+        valuation,
+        snapshot_id=snapshot_id,
+    )
+    return RiskContext(
+        portfolio=portfolio,
+        now=valuation.captured_at,
+        market_data_status=MarketDataStatus.VALID,
+        market_data_timestamp=valuation.market_data_at,
+        session_start_equity=session_start_equity,
+        peak_equity=peak_equity,
+        recent_order_times=recent_order_times,
+        manual_halt=manual_halt,
+        manual_halt_reason=manual_halt_reason,
     )

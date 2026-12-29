@@ -302,6 +302,7 @@ class Position:
     quote_currency: str
     marked_at: datetime
     total_cost_basis: Decimal | None = None
+    available_quantity: Decimal | None = None
 
     def __post_init__(self) -> None:
         _require_identifier(self.instrument_id, "instrument_id")
@@ -312,6 +313,12 @@ class Position:
         _require_decimal(self.mark_price, "mark_price", allow_zero=False)
         if self.total_cost_basis is not None:
             _require_decimal(self.total_cost_basis, "total_cost_basis", allow_zero=False)
+        if self.available_quantity is None:
+            object.__setattr__(self, "available_quantity", self.quantity)
+        else:
+            _require_decimal(self.available_quantity, "available_quantity", allow_zero=True)
+            if self.available_quantity > self.quantity:
+                raise ValueError("available_quantity cannot exceed total position quantity")
         _require_currency(self.quote_currency, "quote_currency")
         object.__setattr__(self, "marked_at", _normalize_timestamp(self.marked_at, "marked_at"))
 
