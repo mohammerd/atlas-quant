@@ -467,7 +467,7 @@ def _load_trusted_execution_context(
     daily_loss = _stored_decimal(coverage.get("daily_loss"), "daily_loss", allow_zero=True)
     baseline_equity = _stored_decimal(baseline.total_equity, "baseline_equity")
     total_equity = _stored_decimal(risk_payload.get("total_equity"), "total_equity")
-    expected_daily_loss = max(Decimal("0"), (baseline_equity - total_equity) / baseline_equity)
+    expected_daily_loss = max(Decimal("0"), baseline_equity - total_equity)
     if daily_loss != expected_daily_loss:
         raise HTTPException(
             status_code=409,
@@ -556,12 +556,17 @@ def _load_trusted_execution_context(
         assets=tuple(assets),
     )
     valuation_age = (checked_at.astimezone(UTC) - valuation.captured_at).total_seconds()
+    account_observed_at = _stored_utc(
+        risk_payload.get("account_observed_at"),
+        "account_observed_at",
+    )
     if (
         valuation_age < 0
         or valuation_age > 60
+        or account_observed_at != captured_at
+        or abs((valuation.captured_at - account_observed_at).total_seconds()) > 60
         or valuation.market_data_at > valuation.captured_at
         or (valuation.captured_at - valuation.market_data_at).total_seconds() > 60
-        or valuation.captured_at != captured_at
     ):
         raise HTTPException(
             status_code=409,
@@ -572,7 +577,7 @@ def _load_trusted_execution_context(
     updated_peak = max(peak_equity, baseline_equity, total_equity)
     if updated_peak != peak_equity:
         session_record.peak_equity = format(updated_peak, "f")
-        db.flush()
+        db.commit()
 
     halt = db.get(StoredExecutionHalt, workspace_id)
     risk_context = build_binance_testnet_risk_context(
