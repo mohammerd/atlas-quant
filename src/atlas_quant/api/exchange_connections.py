@@ -43,6 +43,7 @@ from atlas_quant.api.workspaces import (
     require_workspace_role,
 )
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.binance_history import fetch_binance_spot_activity_window
 from atlas_quant.execution.bitget_readonly import BitgetReadOnlyError, BitgetUTAClient
 
 router = APIRouter(
@@ -900,11 +901,40 @@ def read_exchange_activity(
     clients = _clients_for(record.exchange, credentials)
     try:
         _verify_exchange_permissions(record.exchange, clients)
+        coverage: dict[str, object]
         if record.exchange == "binance_spot":
             client = clients.trading
             assert isinstance(client, BinanceSpotClient)
-            orders = _normalise_binance_orders(client.fetch_open_orders(symbol.upper()))
-            fills = _normalise_binance_fills(client.fetch_my_trades(symbol.upper(), limit=limit))
+            observed_at = datetime.now(UTC)
+            utc_day_start = observed_at.replace(hour=0, minute=0, second=0, microsecond=0)
+            activity_window = fetch_binance_spot_activity_window(
+                client,
+                symbol=symbol.upper(),
+                start_time_ms=int(utc_day_start.timestamp() * 1000),
+                end_time_ms=int(observed_at.timestamp() * 1000),
+                limit=1000,
+                max_requests_per_feed=16,
+            )
+            # Show the most recent records first; the helper preserves deterministic
+            # chronological ordering for its completeness and de-duplication checks.
+            orders = _normalise_binance_orders(list(reversed(activity_window.orders)))
+            fills = _normalise_binance_fills(list(reversed(activity_window.fills)))
+            coverage = {
+                "status": "complete" if activity_window.complete else "incomplete",
+                "complete": activity_window.complete,
+                "window_start": utc_day_start.isoformat(),
+                "window_end": observed_at.isoformat(),
+                "orders_complete": activity_window.orders_complete,
+                "fills_complete": activity_window.fills_complete,
+                "order_requests": activity_window.order_requests,
+                "fill_requests": activity_window.fill_requests,
+                "unresolved_order_windows": [
+                    list(window) for window in activity_window.unresolved_order_windows
+                ],
+                "unresolved_fill_windows": [
+                    list(window) for window in activity_window.unresolved_fill_windows
+                ],
+            }
         else:
             client = clients.trading
             assert isinstance(client, BitgetUTAClient)
@@ -919,6 +949,11 @@ def read_exchange_activity(
             )
             orders = orders + _normalise_bitget_orders(history)
             fills = _normalise_bitget_fills(fills_payload)
+            coverage = {
+                "status": "not_established",
+                "complete": False,
+                "reason": "Bitget pagination completeness is not yet verified by Atlas.",
+            }
     except HTTPException:
         raise
     except (BinanceReadOnlyError, BitgetReadOnlyError) as exc:
@@ -933,6 +968,7 @@ def read_exchange_activity(
         "symbol": symbol.upper(),
         "orders": orders[:100],
         "fills": fills[:100],
+        "coverage": coverage,
         "fetched_at": datetime.now(UTC),
     }
 
