@@ -227,6 +227,16 @@ def _capture_connection_baseline(
     if not isinstance(account_observed_at, datetime):
         return "valuation_unavailable"
 
+    checked_at_value = risk_valuation.get("valuation_checked_at")
+    try:
+        valuation_checked_at = (
+            datetime.fromisoformat(checked_at_value)
+            if isinstance(checked_at_value, str)
+            else None
+        )
+    except ValueError:
+        valuation_checked_at = None
+
     total_equity = _valid_non_negative_decimal(risk_valuation.get("total_equity"))
     gross_exposure = _valid_non_negative_decimal(risk_valuation.get("gross_exposure"))
     quote_currency = risk_valuation.get("quote_currency")
@@ -235,8 +245,13 @@ def _capture_connection_baseline(
         or gross_exposure is None
         or not isinstance(quote_currency, str)
         or not quote_currency
+        or not isinstance(valuation_checked_at, datetime)
+        or valuation_checked_at.tzinfo is None
+        or valuation_checked_at.utcoffset() is None
         or not _is_in_daily_baseline_window(account_observed_at, day=utc_day)
+        or not _is_in_daily_baseline_window(valuation_checked_at, day=utc_day)
         or account_observed_at.astimezone(UTC).date() != utc_day
+        or abs((valuation_checked_at.astimezone(UTC) - account_observed_at.astimezone(UTC)).total_seconds()) > 60
     ):
         risk_valuation["status"] = "unavailable"
         risk_valuation["reason_code"] = "daily_baseline_evidence_rejected"
@@ -252,7 +267,7 @@ def _capture_connection_baseline(
         )
         return "valuation_unavailable"
 
-    baseline_at = account_observed_at.astimezone(UTC)
+    baseline_at = valuation_checked_at.astimezone(UTC)
     baseline_hash = _baseline_hash(
         workspace_id=record.workspace_id,
         connection_id=record.id,
