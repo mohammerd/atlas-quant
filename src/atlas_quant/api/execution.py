@@ -37,6 +37,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
@@ -84,8 +85,8 @@ class ExecutionSessionCloseRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "allowed_instrument_activity_coverage_not_yet_established",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
+        "utc_daily_account_history_not_qualified_for_autonomous_execution",
+        "fresh_session_balance_reconciliation_required_for_each_testnet_order",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -99,6 +100,7 @@ def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
         "status": record.status,
         "ended_at": record.ended_at.isoformat() if record.ended_at else None,
         "execution_ready": False,
+        "order_submission_route_enabled": True,
         "readiness_blockers": blockers,
     }
 
@@ -870,6 +872,31 @@ def close_execution_session(
         raise HTTPException(status_code=404, detail="Execution session not found")
     if record.status != "active":
         raise HTTPException(status_code=409, detail="Execution session is not active")
+    unresolved_order = db.scalar(
+        select(StoredExecutionOrder.order_id)
+        .where(
+            StoredExecutionOrder.workspace_id == workspace_id,
+            StoredExecutionOrder.account_connection_id == str(record.connection_id),
+            StoredExecutionOrder.state.in_([
+                "awaiting_approval",
+                "approved",
+                "submitting",
+                "unknown",
+                "submitted",
+                "partially_filled",
+            ]),
+        )
+        .limit(1)
+    )
+    if unresolved_order is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "unresolved_execution_order",
+                "order_id": unresolved_order,
+                "message": "Reconcile, fill or cancel every outstanding Atlas order before closing this session.",
+            },
+        )
     record.status = "closed"
     record.ended_at = datetime.now(UTC)
     db.commit()
@@ -1231,8 +1258,8 @@ def read_execution_readiness(
                 "message": "No signed account activity evidence has been captured for the active session.",
             })
         blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
+            "code": "session_ledger_reconciliation_required_at_submission",
+            "message": "The authenticated Binance Spot Testnet order route is available, but every order must pass fresh signed-balance reconciliation against the session opening ledger and Atlas fills before deterministic pre-trade gates can approve it.",
         })
         if halted:
             blockers.append({
@@ -1248,6 +1275,7 @@ def read_execution_readiness(
             "activity_coverage": activity_payload,
             "execution_ready": False,
             "order_submission_enabled": False,
+            "order_submission_route_enabled": True,
             "readiness_blockers": blockers,
         })
 
@@ -1269,6 +1297,7 @@ def read_execution_readiness(
         "halted": halted,
         "execution_ready": False,
         "order_submission_enabled": False,
+        "order_submission_route_enabled": True,
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }

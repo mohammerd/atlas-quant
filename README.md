@@ -283,7 +283,7 @@ npm install
 npm run dev
 ~~~
 
-The Markets workspace uses live public exchange data and does not require an API key. This is separate from a private exchange-account connection: no real Binance or Bitget account is yet connected to the hosted dashboard, and the private account readers remain read-only source code. Live order submission, account reconciliation and automated execution are not yet production-enabled. Dataset and experiment file APIs remain development-only and must not be exposed remotely.
+The Markets workspace uses live public exchange data and does not require an API key. This is separate from a private exchange-account connection: no real Binance or Bitget production account is connected to the hosted dashboard. The backend now contains a human-confirmed Binance Spot Testnet-only order path for an explicitly opened BTC/USDT session, with signed balance reconciliation and server-side risk checks; it is not a production live-trading route, Bitget order API, or autonomous-agent trading permission. Production order submission, a complete live portfolio ledger and automated execution remain disabled. Dataset and experiment file APIs remain development-only and must not be exposed remotely.
 
 ## Project structure
 
