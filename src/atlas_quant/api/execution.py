@@ -135,6 +135,80 @@ class ExecutionReasonRequest(BaseModel):
         return normalized
 
 
+def _require_initial_session_asset_scope(
+    rows: object,
+    *,
+    field_name: str,
+) -> None:
+    """Require the V0.1 dedicated account to hold only BTC and USDT."""
+    if not isinstance(rows, list):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "account_asset_scope_unavailable",
+                "message": f"{field_name} are unavailable.",
+            },
+        )
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain a malformed row."},
+            )
+        asset = row.get("asset")
+        if (
+            not isinstance(asset, str)
+            or not asset.isalnum()
+            or asset != asset.upper()
+            or asset in seen
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid or duplicate asset code."},
+            )
+        seen.add(asset)
+        available_value = row.get("available_quantity", row.get("available", row.get("free", "0")))
+        locked_value = row.get("locked_quantity", row.get("locked", "0"))
+        if (
+            isinstance(available_value, (bool, float))
+            or isinstance(locked_value, (bool, float))
+            or available_value is None
+            or locked_value is None
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid quantity."},
+            )
+        try:
+            available = Decimal(str(available_value))
+            locked = Decimal(str(locked_value))
+        except (InvalidOperation, TypeError, ValueError):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid quantity."},
+            ) from None
+        if (
+            not available.is_finite()
+            or not locked.is_finite()
+            or available < 0
+            or locked < 0
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain a non-finite or negative quantity."},
+            )
+        if asset not in _INITIAL_ALLOWED_ASSETS and available + locked > 0:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "unsupported_session_asset",
+                    "message": "The initial Atlas execution session is restricted to BTC and USDT balances. Move other assets out before opening this dedicated Testnet session.",
+                    "asset": asset,
+                },
+            )
+
+
 def _require_admin(db: Session, *, user_id: UUID, workspace_id: UUID) -> None:
     try:
         require_workspace_role(
