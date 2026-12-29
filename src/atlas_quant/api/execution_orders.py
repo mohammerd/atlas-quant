@@ -49,7 +49,6 @@ from atlas_quant.api.models import (
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
-from atlas_quant.api.workspaces import ADMIN_ROLES, require_workspace_role
 from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 from atlas_quant.execution.contracts import (
@@ -387,7 +386,8 @@ def _active_session(
             opening.payload,
         )
         or opening.payload.get("capture_kind") != "execution_session_baseline"
-        or opening.payload.get("risk_valuation", {}).get("status") != "available"
+        or not isinstance(opening.payload.get("risk_valuation"), dict)
+        or opening.payload["risk_valuation"].get("status") != "available"
     ):
         raise HTTPException(
             status_code=409,
@@ -413,7 +413,7 @@ def _current_testnet_evidence(
     instrument_id: str,
     service: ExecutionService,
     now: datetime,
-) -> tuple[object, object, tuple[datetime, ...]]:
+) -> tuple[object, object, tuple[datetime, ...], datetime]:
     settings: Settings = request.app.state.settings
     key = _encryption_key(settings)
     credentials = _decrypt_connection(connection, key=key)
@@ -463,6 +463,7 @@ def _current_testnet_evidence(
             detail={"code": "exchange_evidence_rejected", "message": str(exc)},
         ) from exc
 
+    checked_at = _now()
     if abs((_as_utc(account_observed_at) - _as_utc(price_snapshot.retrieved_at)).total_seconds()) > 60:
         raise HTTPException(
             status_code=409,
@@ -477,7 +478,7 @@ def _current_testnet_evidence(
             quote_currency="USDT",
             account_connection_id=str(connection.id),
             account_credential_fingerprint=connection.credential_fingerprint,
-            now=now,
+            now=checked_at,
             max_market_data_age_seconds=60,
         )
     except (SpotValuationError, TypeError, ValueError) as exc:
@@ -493,7 +494,7 @@ def _current_testnet_evidence(
         connection_id=connection.id,
         service=service,
         workspace_id=workspace_id,
-        now=now,
+        now=checked_at,
     )
 
     session_start_equity = _decimal(session.baseline_equity, "session baseline equity")
@@ -519,7 +520,7 @@ def _current_testnet_evidence(
         "account_credential_fingerprint": connection.credential_fingerprint,
         "quote_currency": valuation.quote_currency,
         "instrument_id": valuation.instrument_id,
-        "captured_at": now.isoformat(),
+        "captured_at": checked_at.isoformat(),
         "market_data_at": valuation.market_data_at.isoformat(),
         "current_price": format(valuation.current_price, "f"),
         "total_equity": format(valuation.total_equity, "f"),
@@ -559,20 +560,20 @@ def _current_testnet_evidence(
         workspace_id,
         connection.id,
         connection.exchange,
-        now,
+        checked_at,
         persisted_payload,
     )
     db.add(StoredExchangeAccountSnapshot(
         workspace_id=workspace_id,
         connection_id=connection.id,
         exchange=connection.exchange,
-        captured_at=now,
+        captured_at=checked_at,
         payload=persisted_payload,
         content_hash=snapshot_hash,
     ))
     db.flush()
     db.commit()
-    return valuation, risk_context, recent_times
+    return valuation, risk_context, recent_times, checked_at
 
 
 def _order_record_payload(record) -> dict[str, object]:
@@ -598,8 +599,6 @@ def submit_testnet_order(
             status_code=422,
             detail={"code": "explicit_testnet_confirmation_required"},
         )
-    if body.quote_currency if hasattr(body, "quote_currency") else False:
-        raise HTTPException(status_code=422, detail={"code": "unsupported_quote_currency"})
     if body.instrument_id.split("/", 1)[1] != "USDT":
         raise HTTPException(
             status_code=422,
@@ -613,14 +612,13 @@ def submit_testnet_order(
             detail={"code": "sell_ownership_and_possession_confirmation_required"},
         )
 
-    now = _now()
     service = _service(request)
     session, connection, opening = _active_session(
         db,
         workspace_id=workspace_id,
         connection_id=body.connection_id,
     )
-    valuation, risk_context, _recent_times = _current_testnet_evidence(
+    valuation, risk_context, _recent_times, now = _current_testnet_evidence(
         db=db,
         request=request,
         workspace_id=workspace_id,
@@ -669,7 +667,7 @@ def submit_testnet_order(
         review=None,
         risk_engine=RiskEngine(_ORDER_RISK_CONFIG),
         risk_context=risk_context,
-        decision_id=f"pretrade-{UUID(int=uuid4().int).hex}",
+        decision_id=f"pretrade-{uuid4().hex}",
     )
     record = service.propose(
         order_request,
