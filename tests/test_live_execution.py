@@ -298,7 +298,8 @@ def test_submission_rejects_changed_host_account_evidence_after_approval(tmp_pat
         account_credential_fingerprint="a" * 64,
         now=NOW,
     )
-    broker = FakeBroker()
+    broker = FakeBroker(account_connection_id="testnet-connection")
+    broker.account_credential_fingerprint = "a" * 64
 
     with pytest.raises(ExecutionApprovalError, match="gate evidence changed"):
         service.submit(
