@@ -7,29 +7,24 @@ from pydantic import ValidationError
 
 from atlas_quant.market_data.events import MarketEvent
 from atlas_quant.market_data.worker import (
+    MarketDataAggregator,
     MarketDataWorkerConfig,
-    _publish_binance_message,
-    _publish_bitget_message,
+    _handle_binance_message,
+    _handle_bitget_message,
 )
-
-
-class FakeBus:
-    def __init__(self) -> None:
-        self.events = []
-
-    async def publish(self, event):
-        self.events.append(event)
-        return str(len(self.events))
 
 
 def test_market_event_normalizes_symbols_and_preserves_both_timestamps():
     event = MarketEvent(
         exchange="binance",
         symbol="btcusdt",
-        event_type="ticker",
+        event_type="market_snapshot",
         exchange_time_ms=1_800_000_000_000,
         received_at_ms=1_800_000_000_020,
-        data={"last_price": 42000.0},
+        data={
+            "ticker": {"last_price": 42000.0},
+            "candle_1m": {"open": 41900.0, "close": 42000.0},
+        },
     )
 
     assert event.symbol == "BTCUSDT"
@@ -42,18 +37,18 @@ def test_market_event_normalizes_symbols_and_preserves_both_timestamps():
     [
         {"symbol": "BTC/USDT"},
         {"event_type": "account"},
-        {"interval": "1w", "event_type": "candle"},
         {"data": {"last_price": float("nan")}},
+        {"data": {"candle_1m": {"close": 1.0}}},
     ],
 )
 def test_market_event_rejects_invalid_contract_fields(overrides):
     payload = {
         "exchange": "binance",
         "symbol": "BTCUSDT",
-        "event_type": "ticker",
+        "event_type": "market_snapshot",
         "exchange_time_ms": 1_800_000_000_000,
         "received_at_ms": 1_800_000_000_001,
-        "data": {"last_price": 42000.0},
+        "data": {"ticker": {"last_price": 42000.0}},
     }
     payload.update(overrides)
     with pytest.raises(ValidationError):
@@ -68,19 +63,20 @@ def test_market_data_worker_config_normalizes_symbols_and_checks_bounds():
     )
 
     assert config.symbols == ("BTCUSDT", "ETHUSDT")
-    assert config.max_stream_events == 10_000
+    assert config.max_stream_events == 50_000
 
     with pytest.raises(ValueError, match="ATLAS_MARKET_DATA_REDIS_URL"):
         MarketDataWorkerConfig(redis_url="")
 
 
-def test_binance_ticker_message_becomes_normalized_shared_event():
-    bus = FakeBus()
-    payload = {
+def test_binance_ticker_and_one_minute_candle_are_coalesced_into_one_snapshot():
+    aggregator = MarketDataAggregator()
+    now = 1_800_000_000_000
+    ticker = {
         "stream": "btcusdt@ticker",
         "data": {
             "e": "24hrTicker",
-            "E": 1_800_000_000_000,
+            "E": now,
             "s": "BTCUSDT",
             "c": "42000.5",
             "P": "-1.25",
@@ -90,27 +86,14 @@ def test_binance_ticker_message_becomes_normalized_shared_event():
             "q": "5200000",
         },
     }
-
-    asyncio.run(_publish_binance_message(bus, payload))
-
-    assert len(bus.events) == 1
-    event = bus.events[0]
-    assert event.exchange == "binance"
-    assert event.event_type == "ticker"
-    assert event.data["last_price"] == 42000.5
-    assert event.data["change_24h_percent"] == -1.25
-
-
-def test_binance_candle_message_normalizes_interval_and_close_flag():
-    bus = FakeBus()
-    payload = {
+    candle = {
         "stream": "btcusdt@kline_1m",
         "data": {
             "e": "kline",
-            "E": 1_800_000_000_000,
+            "E": now + 5,
             "s": "BTCUSDT",
             "k": {
-                "t": 1_799_999_940_000,
+                "t": now - 60_000,
                 "i": "1m",
                 "o": "42000",
                 "h": "42100",
@@ -123,21 +106,30 @@ def test_binance_candle_message_normalizes_interval_and_close_flag():
         },
     }
 
-    asyncio.run(_publish_binance_message(bus, payload))
+    asyncio.run(_handle_binance_message(aggregator, ticker, received_at_ms=now + 10))
+    assert aggregator.build_batch("binance", now_ms=now + 20) == []
+    asyncio.run(_handle_binance_message(aggregator, candle, received_at_ms=now + 30))
 
-    event = bus.events[0]
-    assert event.event_type == "candle"
-    assert event.interval == "1m"
-    assert event.data["closed"] is True
-    assert event.data["quote_volume"] == 504000
+    batch = aggregator.build_batch("binance", now_ms=now + 40)
+    assert len(batch) == 1
+    event = batch[0]
+    assert event.event_type == "market_snapshot"
+    assert event.data["ticker"]["last_price"] == 42000.5
+    assert event.data["ticker"]["change_24h_percent"] == -1.25
+    assert event.data["candle_1m"]["closed"] is True
+    assert event.data["candle_1m"]["quote_volume"] == 504000
+
+    aggregator.mark_published(batch)
+    assert aggregator.build_batch("binance", now_ms=now + 50) == []
 
 
-def test_bitget_ticker_and_candle_messages_share_normalized_event_contract():
-    bus = FakeBus()
+def test_bitget_ticker_and_one_minute_candle_are_coalesced_into_one_snapshot():
+    aggregator = MarketDataAggregator()
+    now = 1_800_000_000_000
     ticker = {
         "action": "snapshot",
         "arg": {"instType": "SPOT", "channel": "ticker", "instId": "ETHUSDT"},
-        "ts": "1800000000000",
+        "ts": str(now),
         "data": [{
             "lastPr": "2200",
             "change24h": "0.025",
@@ -147,22 +139,41 @@ def test_bitget_ticker_and_candle_messages_share_normalized_event_contract():
             "quoteVolume": "220000",
             "bidPr": "2199.9",
             "askPr": "2200.1",
-            "ts": "1800000000000",
+            "ts": str(now),
         }],
     }
     candle = {
         "action": "update",
-        "arg": {"instType": "SPOT", "channel": "candle15", "instId": "ETHUSDT"},
-        "ts": "1800000000000",
-        "data": [["1799999100000", "2190", "2210", "2180", "2200", "25", "55000"]],
+        "arg": {"instType": "SPOT", "channel": "candle1m", "instId": "ETHUSDT"},
+        "ts": str(now + 10),
+        "data": [[str(now - 60_000), "2190", "2210", "2180", "2200", "25", "55000"]],
     }
 
-    asyncio.run(_publish_bitget_message(bus, ticker))
-    asyncio.run(_publish_bitget_message(bus, candle))
+    asyncio.run(_handle_bitget_message(aggregator, ticker, received_at_ms=now + 15))
+    asyncio.run(_handle_bitget_message(aggregator, candle, received_at_ms=now + 20))
 
-    assert len(bus.events) == 2
-    assert bus.events[0].exchange == "bitget"
-    assert bus.events[0].data["change_24h_percent"] == 2.5
-    assert bus.events[1].event_type == "candle"
-    assert bus.events[1].interval == "15m"
-    assert bus.events[1].data["quote_volume"] == 55000
+    batch = aggregator.build_batch("bitget", now_ms=now + 25)
+    assert len(batch) == 1
+    assert batch[0].data["ticker"]["change_24h_percent"] == 2.5
+    assert batch[0].data["candle_1m"]["quote_volume"] == 55000
+
+
+def test_aggregator_does_not_publish_snapshots_when_source_data_is_stale():
+    aggregator = MarketDataAggregator(max_source_age_seconds=5)
+    now = 1_800_000_000_000
+    aggregator.update_ticker(
+        "binance",
+        "BTCUSDT",
+        {"last_price": 42000.0},
+        now,
+        now,
+    )
+    aggregator.update_candle_1m(
+        "binance",
+        "BTCUSDT",
+        {"open": 41900.0, "high": 42100.0, "low": 41800.0, "close": 42000.0},
+        now,
+        now,
+    )
+
+    assert aggregator.build_batch("binance", now_ms=now + 6000) == []
