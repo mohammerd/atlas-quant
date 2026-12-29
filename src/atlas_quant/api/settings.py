@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     allowed_user_emails: str = ""
     open_registration: bool = False
     exchange_encryption_key: SecretStr | None = None
+    cron_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias="CRON_SECRET",
+    )
 
     @field_validator("cors_origins")
     @classmethod
