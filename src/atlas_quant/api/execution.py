@@ -865,7 +865,7 @@ def read_execution_readiness(
     db: Annotated[Session, Depends(get_session)],
     principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
 ) -> dict[str, object]:
-    """Return evidence-backed sandbox readiness without enabling order submission."""
+    """Report autonomous readiness separately from the supervised human Testnet route."""
     _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
     checked_at = datetime.now(UTC)
     utc_date = checked_at.date()
@@ -1118,8 +1118,8 @@ def read_execution_readiness(
             "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
         })
         blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
+            "code": "autonomous_order_execution_not_enabled",
+            "message": "Only supervised per-order human confirmation is enabled; autonomous or standing-mandate venue execution remains disabled.",
         })
         if halted:
             blockers.append({
@@ -1140,6 +1140,8 @@ def read_execution_readiness(
             },
             "execution_ready": False,
             "order_submission_enabled": False,
+            "autonomous_order_submission_enabled": False,
+            "supervised_testnet_order_routes_available": True,
             "readiness_blockers": blockers,
         })
 
@@ -1161,6 +1163,8 @@ def read_execution_readiness(
         "halted": halted,
         "execution_ready": False,
         "order_submission_enabled": False,
+        "autonomous_order_submission_enabled": False,
+        "supervised_testnet_order_routes_available": True,
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
