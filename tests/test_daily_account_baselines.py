@@ -227,7 +227,7 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert connection is not None
         assert baseline.workspace_id == workspace_id
         assert baseline.utc_date.isoformat() == "2026-12-29"
-        assert baseline.baseline_at == BASELINE_AT
+        assert baseline.baseline_at == BASELINE_AT.replace(tzinfo=None)
         assert baseline.total_equity == "10200.000"
         assert baseline.gross_exposure == "9000.000"
         assert baseline.credential_fingerprint == connection.credential_fingerprint
