@@ -157,7 +157,6 @@ class ExecutionOrderRequest(BaseModel):
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
         "allowed_instrument_activity_coverage_not_yet_established",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -1871,15 +1870,34 @@ def read_execution_readiness(
                 "code": "allowed_instrument_activity_coverage_not_established",
                 "message": "No signed account activity evidence has been captured for the active session.",
             })
-        blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
-        })
         if halted:
             blockers.append({
                 "code": "workspace_execution_halted",
                 "message": "The workspace emergency stop is active.",
             })
+
+        connection_identity_valid = (
+            connection is not None
+            and connection.status == "connected"
+            and connection.revoked_at is None
+            and bool(connection.credential_ciphertext)
+            and connection.exchange == "binance_spot"
+            and connection.credential_fingerprint == session_record.credential_fingerprint
+        )
+        supervised_testnet_ordering_available = (
+            not halted
+            and connection_identity_valid
+            and session_record.exchange == "binance_spot"
+            and session_record.environment == "testnet"
+            and baseline_payload.get("status") == "available"
+            and opening_snapshot_valid
+            and snapshot_payload.get("status") == "fresh"
+            and snapshot_payload.get("open_order_count") == 0
+            and activity_payload.get("status") == "complete"
+            and activity_payload.get("required_symbols") == ["BTCUSDT"]
+            and activity_payload.get("orders_today") is not None
+            and activity_payload.get("daily_loss") is not None
+        )
 
         session_results.append({
             "session": _session_payload(session_record),
@@ -1888,7 +1906,9 @@ def read_execution_readiness(
             "latest_account_snapshot": snapshot_payload,
             "activity_coverage": activity_payload,
             "execution_ready": False,
-            "order_submission_enabled": False,
+            "order_submission_enabled": supervised_testnet_ordering_available,
+            "autonomous_execution_enabled": False,
+            "supervised_testnet_ordering_available": supervised_testnet_ordering_available,
             "readiness_blockers": blockers,
         })
 
@@ -1909,7 +1929,17 @@ def read_execution_readiness(
         "checked_at": checked_at.isoformat(),
         "halted": halted,
         "execution_ready": False,
-        "order_submission_enabled": False,
+        "order_submission_enabled": any(
+            bool(item.get("supervised_testnet_ordering_available"))
+            for item in session_results
+        ),
+        "autonomous_execution_enabled": False,
+        "production_order_submission_enabled": False,
+        "order_submission_mode": (
+            "supervised_binance_spot_testnet_only"
+            if any(bool(item.get("supervised_testnet_ordering_available")) for item in session_results)
+            else "disabled"
+        ),
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
