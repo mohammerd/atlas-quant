@@ -300,9 +300,20 @@ class SQLiteExecutionRepository:
         pretrade_json: str,
         allowed: bool,
         now: datetime,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
     ) -> ExecutionRecord:
         if not workspace_id.strip():
             raise ValueError("workspace_id is required")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
+        if account_connection_id is not None and (
+            not account_connection_id.strip()
+            or len(account_connection_id) > 128
+            or len(account_credential_fingerprint or "") != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint or "")
+        ):
+            raise ValueError("account binding must contain a valid connection ID and SHA-256 fingerprint")
         state = ExecutionState.AWAITING_APPROVAL if allowed else ExecutionState.BLOCKED
         with self._transaction() as connection:
             existing = connection.execute(
@@ -317,22 +328,37 @@ class SQLiteExecutionRepository:
                     raise ExecutionIntegrityError(
                         "intent_id already exists in this workspace with a different payload"
                     )
+                if account_connection_id is not None and (
+                    existing["account_connection_id"] != account_connection_id
+                    or existing["account_credential_fingerprint"] != account_credential_fingerprint
+                ):
+                    raise ExecutionIntegrityError(
+                        "intent_id already exists with different exchange account credentials"
+                    )
                 return self._record(existing)
             connection.execute(
                 """
                 INSERT INTO execution_orders
                 (order_id, workspace_id, intent_id, client_order_id, fingerprint,
-                 request_json, pretrade_json, state, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 request_json, pretrade_json, state, created_at, updated_at,
+                 account_connection_id, account_credential_fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     order_id, workspace_id, intent_id, client_order_id, fingerprint,
                     request_json, pretrade_json, state.value, _iso(now), _iso(now),
+                    account_connection_id, account_credential_fingerprint,
                 ),
             )
             self._append_event(
                 connection, order_id, workspace_id, "proposal_created", now,
-                {"state": state.value, "fingerprint": fingerprint, "allowed": allowed},
+                {
+                    "state": state.value,
+                    "fingerprint": fingerprint,
+                    "allowed": allowed,
+                    "account_connection_id": account_connection_id,
+                    "account_credential_fingerprint": account_credential_fingerprint,
+                },
             )
             row = connection.execute(
                 "SELECT * FROM execution_orders WHERE order_id = ?", (order_id,)
