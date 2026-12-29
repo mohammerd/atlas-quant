@@ -350,11 +350,16 @@ class RiskEngine:
                 else:
                     pass_rule("available_quote_cash")
         else:
-            if position is None or intent.quantity > position.quantity:
+            available_position = (
+                position.available_quantity
+                if position is not None and position.available_quantity is not None
+                else position.quantity if position is not None else Decimal("0")
+            )
+            if position is None or intent.quantity > available_position:
                 reject(
                     "owned_position_quantity",
                     "sell_exceeds_owned_position",
-                    "The sell quantity exceeds the recorded long position.",
+                    "The sell quantity exceeds the available, unlocked long position.",
                 )
             else:
                 pass_rule("owned_position_quantity")
