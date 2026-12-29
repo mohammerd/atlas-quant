@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+from decimal import Decimal
 
 import pytest
 from cryptography.hazmat.primitives import serialization
