@@ -16,6 +16,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
+from atlas_quant.api.account_activity_reconciliation import (
+    ActivityReconciliationError,
+    SymbolActivityEvidence,
+    reconcile_daily_account_activity,
+)
 from atlas_quant.api.database import get_session
 from atlas_quant.api.daily_account_baselines import _baseline_hash
 from atlas_quant.api.exchange_connections import (
@@ -42,6 +47,7 @@ from atlas_quant.api.workspaces import (
     require_workspace_role,
 )
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.binance_history import fetch_binance_spot_activity_window
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.execution.service import ExecutionService
 
@@ -49,6 +55,11 @@ router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/execution",
     tags=["execution"],
 )
+
+# V0.1 first qualifies one dedicated sandbox market. This keeps the initial
+# reconciled execution scope narrow; adding markets requires expanding this policy.
+_INITIAL_ALLOWED_INSTRUMENTS = ("BTC/USDT",)
+_INITIAL_ALLOWED_ASSETS = frozenset({"BTC", "USDT"})
 
 
 
@@ -73,7 +84,7 @@ class ExecutionSessionCloseRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
+        "allowed_instrument_activity_coverage_not_yet_established",
         "authenticated_order_lifecycle_routes_not_yet_enabled",
     ] if record.status == "active" else []
     return {
@@ -122,6 +133,80 @@ class ExecutionReasonRequest(BaseModel):
         if not normalized:
             raise ValueError("reason must not be blank")
         return normalized
+
+
+def _require_initial_session_asset_scope(
+    rows: object,
+    *,
+    field_name: str,
+) -> None:
+    """Require the V0.1 dedicated account to hold only BTC and USDT."""
+    if not isinstance(rows, list):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "account_asset_scope_unavailable",
+                "message": f"{field_name} are unavailable.",
+            },
+        )
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain a malformed row."},
+            )
+        asset = row.get("asset")
+        if (
+            not isinstance(asset, str)
+            or not asset.isalnum()
+            or asset != asset.upper()
+            or asset in seen
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid or duplicate asset code."},
+            )
+        seen.add(asset)
+        available_value = row.get("available_quantity", row.get("available", row.get("free", "0")))
+        locked_value = row.get("locked_quantity", row.get("locked", "0"))
+        if (
+            isinstance(available_value, (bool, float))
+            or isinstance(locked_value, (bool, float))
+            or available_value is None
+            or locked_value is None
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid quantity."},
+            )
+        try:
+            available = Decimal(str(available_value))
+            locked = Decimal(str(locked_value))
+        except (InvalidOperation, TypeError, ValueError):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain an invalid quantity."},
+            ) from None
+        if (
+            not available.is_finite()
+            or not locked.is_finite()
+            or available < 0
+            or locked < 0
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "account_asset_scope_invalid", "message": f"{field_name} contain a non-finite or negative quantity."},
+            )
+        if asset not in _INITIAL_ALLOWED_ASSETS and available + locked > 0:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "unsupported_session_asset",
+                    "message": "The initial Atlas execution session is restricted to BTC and USDT balances. Move other assets out before opening this dedicated Testnet session.",
+                    "asset": asset,
+                },
+            )
 
 
 def _require_admin(db: Session, *, user_id: UUID, workspace_id: UUID) -> None:
@@ -256,7 +341,19 @@ def start_execution_session(
                     "message": "Cancel or reconcile existing exchange orders before opening an Atlas session.",
                 },
             )
+        _require_initial_session_asset_scope(
+            snapshot.get("assets"),
+            field_name="current Binance Spot Testnet assets",
+        )
         symbol_universe = _spot_symbol_universe_from_snapshot(snapshot)
+        if symbol_universe.get("BTCUSDT") != ("BTC", "USDT"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "initial_execution_market_unavailable",
+                    "message": "The initial execution session requires the BTC/USDT Spot market.",
+                },
+            )
         valuation = _build_testnet_risk_valuation_evidence(
             raw_account,
             client,
@@ -322,6 +419,8 @@ def start_execution_session(
             {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
             for symbol, pair in sorted(symbol_universe.items())
         ],
+        "allowed_instrument_ids": list(_INITIAL_ALLOWED_INSTRUMENTS),
+        "activity_scope": "atlas_allowed_spot_instruments",
         "exclusive_atlas_control_acknowledged_by": str(principal.user_id),
         "exclusive_atlas_control_acknowledged_at": started_at.isoformat(),
     }
@@ -373,6 +472,360 @@ def start_execution_session(
         "execution_ready": False,
         "readiness_blockers": _session_payload(session_row)["readiness_blockers"],
     }
+
+
+
+@router.post("/sessions/{session_id}/refresh-evidence")
+def refresh_execution_session_evidence(
+    workspace_id: UUID,
+    session_id: UUID,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Reconcile the complete order/fill history for the session's allowed BTC/USDT scope."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    session_record = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.id == session_id,
+            StoredExecutionSession.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if session_record is None:
+        raise HTTPException(status_code=404, detail="Execution session not found")
+    if session_record.status != "active":
+        raise HTTPException(status_code=409, detail="Execution session is not active")
+    if session_record.exchange != "binance_spot" or session_record.environment != "testnet":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "unsupported_execution_environment"},
+        )
+
+    opening_snapshot = db.get(StoredExchangeAccountSnapshot, session_record.baseline_snapshot_id)
+    if (
+        opening_snapshot is None
+        or opening_snapshot.workspace_id != workspace_id
+        or opening_snapshot.connection_id != session_record.connection_id
+        or opening_snapshot.exchange != "binance_spot"
+        or opening_snapshot.content_hash != session_record.baseline_snapshot_hash
+        or opening_snapshot.content_hash != _session_snapshot_hash(
+            workspace_id,
+            session_record.connection_id,
+            "binance_spot",
+            _readiness_utc(opening_snapshot.captured_at),
+            opening_snapshot.payload,
+        )
+        or opening_snapshot.payload.get("capture_kind") != "execution_session_baseline"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_invalid"},
+        )
+    allowed_instruments = opening_snapshot.payload.get("allowed_instrument_ids")
+    if tuple(allowed_instruments or ()) != _INITIAL_ALLOWED_INSTRUMENTS:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "session_instrument_scope_missing",
+                "message": "This session does not carry the current BTC/USDT-only scope. Open a new dedicated Testnet session.",
+            },
+        )
+
+    connection = db.scalar(
+        select(StoredExchangeConnection)
+        .where(
+            StoredExchangeConnection.id == session_record.connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if (
+        connection is None
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise HTTPException(status_code=409, detail="Exchange connection is not active")
+    if connection.credential_fingerprint != session_record.credential_fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "exchange_credentials_changed"},
+        )
+
+    checked_at = datetime.now(UTC)
+    baseline = db.scalar(
+        select(StoredDailyAccountBaseline).where(
+            StoredDailyAccountBaseline.workspace_id == workspace_id,
+            StoredDailyAccountBaseline.connection_id == session_record.connection_id,
+            StoredDailyAccountBaseline.utc_date == checked_at.date(),
+        )
+    )
+    if baseline is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "utc_daily_baseline_missing",
+                "message": "A verified UTC-day opening baseline must exist before account activity can be reconciled.",
+            },
+        )
+    baseline_snapshot = db.get(StoredExchangeAccountSnapshot, baseline.source_snapshot_id)
+    baseline_snapshot_hash_valid = (
+        baseline_snapshot is not None
+        and baseline_snapshot.workspace_id == workspace_id
+        and baseline_snapshot.connection_id == session_record.connection_id
+        and baseline_snapshot.exchange == "binance_spot"
+        and baseline_snapshot.payload.get("capture_kind") == "scheduled_utc_daily_baseline"
+        and baseline_snapshot.content_hash == _session_snapshot_hash(
+            workspace_id,
+            session_record.connection_id,
+            "binance_spot",
+            _readiness_utc(baseline_snapshot.captured_at),
+            baseline_snapshot.payload,
+        )
+    )
+    baseline_hash_valid = baseline.content_hash == _baseline_hash(
+        workspace_id=baseline.workspace_id,
+        connection_id=baseline.connection_id,
+        source_snapshot_id=baseline.source_snapshot_id,
+        exchange=baseline.exchange,
+        utc_date=baseline.utc_date,
+        baseline_at=_readiness_utc(baseline.baseline_at),
+        credential_fingerprint=baseline.credential_fingerprint,
+        source_snapshot_hash=baseline.source_snapshot_hash,
+        quote_currency=baseline.quote_currency,
+        total_equity=baseline.total_equity,
+        gross_exposure=baseline.gross_exposure,
+    )
+    if (
+        not baseline_snapshot_hash_valid
+        or not baseline_hash_valid
+        or baseline.exchange != session_record.exchange
+        or baseline.environment != session_record.environment
+        or baseline.credential_fingerprint != session_record.credential_fingerprint
+        or baseline.source_snapshot_hash != baseline_snapshot.content_hash
+        or baseline.quote_currency != session_record.quote_currency
+        or not isinstance(baseline_snapshot.payload.get("assets"), list)
+        or not isinstance(baseline_snapshot.payload.get("risk_valuation"), dict)
+        or baseline_snapshot.payload["risk_valuation"].get("status") != "available"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "utc_daily_baseline_invalid",
+                "message": "The daily baseline failed its account, credential or integrity checks.",
+            },
+        )
+    _require_initial_session_asset_scope(
+        baseline_snapshot.payload["assets"],
+        field_name="daily baseline assets",
+    )
+
+    settings: Settings = request.app.state.settings
+    key = _encryption_key(settings)
+    credentials = _decrypt_connection(connection, key=key)
+    if credentials.get("api_environment", "production") != "testnet":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "production_credentials_refused"},
+        )
+
+    try:
+        clients = _clients_for(connection.exchange, credentials)
+        if not isinstance(clients.account, BinanceSpotClient) or not isinstance(clients.trading, BinanceSpotClient):
+            raise HTTPException(status_code=409, detail="Unsupported Binance Testnet client")
+        _verify_exchange_permissions(connection.exchange, clients)
+        account_snapshot = _read_account_snapshot(
+            connection.exchange,
+            clients,
+            include_raw_binance_account=True,
+        )
+        raw_account = account_snapshot.pop("_raw_account", None)
+        account_observed_at = account_snapshot.pop("_account_observed_at", None)
+        if not isinstance(raw_account, dict) or not isinstance(account_observed_at, datetime):
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "signed_account_snapshot_unavailable"},
+            )
+        _require_initial_session_asset_scope(
+            account_snapshot.get("assets"),
+            field_name="current account assets",
+        )
+        if account_snapshot.get("open_orders"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "open_orders_must_be_cleared",
+                    "message": "All exchange open orders must be cleared before refreshing session evidence.",
+                },
+            )
+        symbol_universe = _spot_symbol_universe_from_snapshot(account_snapshot)
+        if symbol_universe.get("BTCUSDT") != ("BTC", "USDT"):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "initial_execution_market_unavailable"},
+            )
+        valuation = _build_testnet_risk_valuation_evidence(
+            raw_account,
+            clients.account,
+            connection_id=connection.id,
+            credential_fingerprint_value=connection.credential_fingerprint,
+            account_observed_at=account_observed_at,
+            captured_at=account_observed_at,
+        )
+        if valuation.get("status") != "available":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "testnet_account_valuation_unavailable"},
+            )
+
+        window_start_ms = int(_readiness_utc(baseline.baseline_at).timestamp() * 1000)
+        window_end_ms = int(_readiness_utc(account_observed_at).timestamp() * 1000)
+        if window_end_ms < window_start_ms:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "activity_window_invalid"},
+            )
+        history = fetch_binance_spot_activity_window(
+            clients.trading,
+            symbol="BTCUSDT",
+            start_time_ms=window_start_ms,
+            end_time_ms=window_end_ms,
+            limit=1000,
+            max_requests_per_feed=32,
+        )
+    except HTTPException:
+        raise
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "testnet_activity_evidence_unavailable", "message": str(exc)},
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_activity_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+    try:
+        reconciliation = reconcile_daily_account_activity(
+            baseline_snapshot.payload["assets"],
+            raw_account,
+            (
+                SymbolActivityEvidence(
+                    symbol="BTCUSDT",
+                    orders_complete=history.orders_complete,
+                    fills_complete=history.fills_complete,
+                    orders=history.orders,
+                    fills=history.fills,
+                ),
+            ),
+            quote_currency="USDT",
+            allowed_instrument_ids=allowed_instruments,
+            start_time_ms=window_start_ms,
+            end_time_ms=window_end_ms,
+            baseline_equity=Decimal(baseline.total_equity),
+            current_equity=Decimal(str(valuation["total_equity"])),
+            spot_symbol_universe={"BTCUSDT": ("BTC", "USDT")},
+        )
+    except (ActivityReconciliationError, InvalidOperation, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account_activity_reconciliation_rejected", "message": str(exc)},
+        ) from exc
+
+    captured_at = _readiness_utc(account_observed_at)
+    activity_coverage: dict[str, object] = {
+        "status": "complete" if reconciliation.risk_evidence_available else "incomplete",
+        "scope": "atlas_allowed_spot_instruments",
+        "risk_evidence_available": reconciliation.risk_evidence_available,
+        "session_id": str(session_record.id),
+        "connection_id": str(connection.id),
+        "credential_fingerprint": connection.credential_fingerprint,
+        "baseline_id": str(baseline.id),
+        "baseline_source_snapshot_hash": baseline.source_snapshot_hash,
+        "window_start_ms": window_start_ms,
+        "window_end_ms": window_end_ms,
+        "required_symbols": list(reconciliation.required_symbols),
+        "missing_symbols": list(reconciliation.missing_symbols),
+        "incomplete_symbols": list(reconciliation.incomplete_symbols),
+        "orders_today": reconciliation.orders_today,
+        "daily_loss": (
+            format(reconciliation.daily_loss, "f")
+            if reconciliation.daily_loss is not None else None
+        ),
+        "balance_differences": [
+            {
+                "asset": item.asset,
+                "expected": format(item.expected, "f"),
+                "observed": format(item.observed, "f"),
+            }
+            for item in reconciliation.balance_differences
+        ],
+        "rejection_codes": list(reconciliation.rejection_codes),
+        "orders_complete": history.orders_complete,
+        "fills_complete": history.fills_complete,
+        "order_requests": history.order_requests,
+        "fill_requests": history.fill_requests,
+        "unresolved_order_windows": [list(item) for item in history.unresolved_order_windows],
+        "unresolved_fill_windows": [list(item) for item in history.unresolved_fill_windows],
+        "captured_at": captured_at.isoformat(),
+    }
+    payload: dict[str, object] = {
+        "environment": "testnet",
+        "account_scope": "Binance Spot Testnet",
+        "assets": account_snapshot["assets"],
+        "open_orders": [],
+        "activity_read_available": True,
+        "risk_valuation": valuation,
+        "spot_symbol_universe": [
+            {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+            for symbol, pair in sorted(symbol_universe.items())
+        ],
+        "spot_symbol_universe_status": "available",
+        "capture_kind": "execution_session_activity_evidence",
+        "allowed_instrument_ids": list(allowed_instruments),
+        "activity_scope": "atlas_allowed_spot_instruments",
+        "activity_coverage": activity_coverage,
+        "activity_evidence": [
+            {
+                "symbol": history.symbol,
+                "orders": list(history.orders),
+                "fills": list(history.fills),
+            }
+        ],
+    }
+    snapshot_row = StoredExchangeAccountSnapshot(
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        exchange=connection.exchange,
+        captured_at=captured_at,
+        payload=payload,
+        content_hash=_session_snapshot_hash(
+            workspace_id,
+            connection.id,
+            connection.exchange,
+            captured_at,
+            payload,
+        ),
+    )
+    db.add(snapshot_row)
+    connection.last_synced_at = captured_at
+    connection.last_error_code = None
+    db.commit()
+    return {
+        "snapshot_id": str(snapshot_row.id),
+        "snapshot_hash": snapshot_row.content_hash,
+        "captured_at": captured_at.isoformat(),
+        "activity_coverage": activity_coverage,
+        "execution_ready": False,
+        "order_submission_enabled": False,
+        "readiness_blockers": (
+            [] if reconciliation.risk_evidence_available else list(reconciliation.rejection_codes)
+        ),
+    }
+
 
 
 
@@ -606,6 +1059,12 @@ def read_execution_readiness(
             .limit(1)
         )
         snapshot_payload: dict[str, object]
+        activity_payload: dict[str, object] = {
+            "status": "not_established",
+            "scope": "atlas_allowed_spot_instruments",
+            "orders_today": None,
+            "daily_loss": None,
+        }
         if latest_snapshot is None:
             snapshot_payload = {"status": "missing", "age_seconds": None}
             blockers.append({
@@ -684,10 +1143,93 @@ def read_execution_readiness(
                 ),
             }
 
-        blockers.append({
-            "code": "account_wide_activity_coverage_not_established",
-            "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
-        })
+            coverage = payload.get("activity_coverage")
+            coverage_daily_loss: Decimal | None = None
+            coverage_orders_today: int | None = None
+            coverage_valid = False
+            parsed_coverage_time: datetime | None = None
+            if isinstance(coverage, dict):
+                raw_daily_loss = coverage.get("daily_loss")
+                raw_orders_today = coverage.get("orders_today")
+                try:
+                    if isinstance(raw_daily_loss, str) and raw_daily_loss.strip():
+                        parsed_daily_loss = Decimal(raw_daily_loss)
+                        if parsed_daily_loss.is_finite() and parsed_daily_loss >= 0:
+                            coverage_daily_loss = parsed_daily_loss
+                    if (
+                        isinstance(raw_orders_today, int)
+                        and not isinstance(raw_orders_today, bool)
+                        and raw_orders_today >= 0
+                    ):
+                        coverage_orders_today = raw_orders_today
+                except (InvalidOperation, TypeError, ValueError):
+                    coverage_daily_loss = None
+                    coverage_orders_today = None
+
+                raw_coverage_time = coverage.get("captured_at")
+                try:
+                    parsed_coverage_time = (
+                        datetime.fromisoformat(raw_coverage_time)
+                        if isinstance(raw_coverage_time, str)
+                        else None
+                    )
+                except ValueError:
+                    parsed_coverage_time = None
+                expected_baseline_hash = baseline_payload.get("source_snapshot_hash")
+                coverage_valid = (
+                    latest_snapshot_hash_valid
+                    and latest_snapshot.exchange == "binance_spot"
+                    and payload.get("capture_kind") == "execution_session_activity_evidence"
+                    and payload.get("activity_scope") == "atlas_allowed_spot_instruments"
+                    and payload.get("allowed_instrument_ids") == list(_INITIAL_ALLOWED_INSTRUMENTS)
+                    and coverage.get("required_symbols") == ["BTCUSDT"]
+                    and coverage.get("status") == "complete"
+                    and coverage.get("risk_evidence_available") is True
+                    and coverage.get("scope") == "atlas_allowed_spot_instruments"
+                    and coverage.get("session_id") == str(session_record.id)
+                    and coverage.get("connection_id") == str(session_record.connection_id)
+                    and coverage.get("credential_fingerprint") == session_record.credential_fingerprint
+                    and isinstance(expected_baseline_hash, str)
+                    and coverage.get("baseline_source_snapshot_hash") == expected_baseline_hash
+                    and coverage.get("missing_symbols") == []
+                    and coverage.get("incomplete_symbols") == []
+                    and coverage.get("balance_differences") == []
+                    and coverage.get("rejection_codes") == []
+                    and coverage_daily_loss is not None
+                    and coverage_orders_today is not None
+                    and parsed_coverage_time is not None
+                    and parsed_coverage_time.tzinfo is not None
+                    and 0 <= age_seconds <= 60
+                    and parsed_coverage_time.astimezone(UTC) == _readiness_utc(latest_snapshot.captured_at)
+                    and coverage.get("window_end_ms") == int(
+                        _readiness_utc(latest_snapshot.captured_at).timestamp() * 1000
+                    )
+                    and baseline_payload.get("status") == "available"
+                )
+
+            if coverage_valid:
+                activity_payload = {
+                    "status": "complete",
+                    "scope": "atlas_allowed_spot_instruments",
+                    "allowed_instrument_ids": list(_INITIAL_ALLOWED_INSTRUMENTS),
+                    "required_symbols": ["BTCUSDT"],
+                    "orders_today": coverage_orders_today,
+                    "daily_loss": format(coverage_daily_loss, "f"),
+                    "captured_at": parsed_coverage_time.astimezone(UTC).isoformat(),
+                    "window_start_ms": coverage.get("window_start_ms"),
+                    "window_end_ms": coverage.get("window_end_ms"),
+                }
+            else:
+                blockers.append({
+                    "code": "allowed_instrument_activity_coverage_not_established",
+                    "message": "Complete order/fill pagination and exact balance reconciliation for Atlas's allowed BTC/USDT session scope have not been established.",
+                })
+
+        if latest_snapshot is None:
+            blockers.append({
+                "code": "allowed_instrument_activity_coverage_not_established",
+                "message": "No signed account activity evidence has been captured for the active session.",
+            })
         blockers.append({
             "code": "authenticated_order_lifecycle_not_enabled",
             "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
@@ -703,12 +1245,7 @@ def read_execution_readiness(
             "connection_status": connection.status if connection is not None else "missing",
             "daily_baseline": baseline_payload,
             "latest_account_snapshot": snapshot_payload,
-            "activity_coverage": {
-                "status": "not_established",
-                "account_wide": False,
-                "orders_today": None,
-                "daily_loss": None,
-            },
+            "activity_coverage": activity_payload,
             "execution_ready": False,
             "order_submission_enabled": False,
             "readiness_blockers": blockers,
