@@ -175,23 +175,32 @@ def _required_symbols(
     *,
     allowed_instrument_ids: Sequence[str],
     quote_currency: str,
-    spot_symbol_universe: Sequence[str] | None,
+    spot_symbol_universe: Mapping[str, tuple[str, str]] | None,
 ) -> tuple[str, ...]:
     if not _ASSET.fullmatch(quote_currency):
         raise ActivityReconciliationError("quote_currency must be an uppercase asset code")
 
-    symbols = {
-        f"{asset}{quote_currency}"
-        for asset in set(baseline) | set(current)
-        if asset != quote_currency
-    }
+    symbols = (
+        set(spot_symbol_universe)
+        if spot_symbol_universe is not None
+        else {
+            f"{asset}{quote_currency}"
+            for asset in set(baseline) | set(current)
+            if asset != quote_currency
+        }
+    )
     if spot_symbol_universe is not None:
-        for index, symbol in enumerate(spot_symbol_universe):
+        for symbol, pair in spot_symbol_universe.items():
             if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
+                raise ActivityReconciliationError("Spot symbol universe contains an invalid symbol")
+            if (
+                not isinstance(pair, tuple)
+                or len(pair) != 2
+                or _asset(pair[0], "Spot base asset") + _asset(pair[1], "Spot quote asset") != symbol
+            ):
                 raise ActivityReconciliationError(
-                    f"Spot symbol universe entry {index} is invalid"
+                    f"Spot symbol universe entry {symbol} has an invalid asset pair"
                 )
-            symbols.add(symbol)
     if spot_symbol_universe is not None:
         for index, symbol in enumerate(spot_symbol_universe):
             if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
@@ -212,7 +221,12 @@ def _required_symbols(
             raise ActivityReconciliationError(
                 f"allowed instruments[{index}] must use the mandate quote currency"
             )
-        symbols.add(f"{base}{quote}")
+        symbol = f"{base}{quote}"
+        if spot_symbol_universe is not None and symbol not in spot_symbol_universe:
+            raise ActivityReconciliationError(
+                f"mandate instrument {instrument_id} is not in the current Spot symbol universe"
+            )
+        symbols.add(symbol)
 
     for symbol in symbols:
         if not _SYMBOL.fullmatch(symbol):
@@ -225,7 +239,7 @@ def _apply_symbol_activity(
     evidence: SymbolActivityEvidence,
     *,
     base_asset: str,
-    quote_currency: str,
+    quote_asset: str,
     start_time_ms: int,
     end_time_ms: int,
     deltas: dict[str, Decimal],
@@ -233,7 +247,7 @@ def _apply_symbol_activity(
     if evidence.symbol != symbol or not _SYMBOL.fullmatch(evidence.symbol):
         raise ActivityReconciliationError("activity evidence symbol does not match its key")
     deltas.setdefault(base_asset, Decimal(0))
-    deltas.setdefault(quote_currency, Decimal(0))
+    deltas.setdefault(quote_asset, Decimal(0))
 
     orders_by_id: dict[int, Mapping[str, object]] = {}
     for row in evidence.orders:
@@ -272,7 +286,7 @@ def _apply_symbol_activity(
         deltas[base_asset] = deltas.get(base_asset, Decimal(0)) + (
             quantity if is_buyer else -quantity
         )
-        deltas[quote_currency] = deltas.get(quote_currency, Decimal(0)) + (
+        deltas[quote_asset] = deltas.get(quote_asset, Decimal(0)) + (
             -quote_quantity if is_buyer else quote_quantity
         )
         deltas[commission_asset] = deltas.get(commission_asset, Decimal(0)) - commission
@@ -292,17 +306,16 @@ def reconcile_daily_account_activity(
     end_time_ms: int,
     baseline_equity: Decimal,
     current_equity: Decimal,
-    spot_symbol_universe: Sequence[str] | None = None,
+    spot_symbol_universe: Mapping[str, tuple[str, str]] | None = None,
 ) -> DailyAccountActivityReconciliation:
     """Reconcile known Spot symbol histories to the baseline/current asset vectors.
 
-    `spot_symbol_universe` must come from the trusted exchangeInfo response. The
-    coordinator adds every listed market to the baseline/current asset symbols
-    and the mandate's instruments, then requires complete order and fill history
-    for each one. Baseline/current asset symbols alone are not sufficient: an
-    unheld, unapproved symbol can still have hidden round-trip activity. If the
-    host cannot retrieve the full symbol universe or history for any symbol,
-    daily_loss and orders_today remain unavailable.
+    `spot_symbol_universe` maps each symbol to its (base, quote) assets from the
+    trusted exchangeInfo response. When supplied, every listed Spot market must
+    have complete order and fill history for this interval; this includes
+    unheld, unapproved pairs whose round-trip activity would not change closing
+    balances. Without this mapping, only the currently held and mandate symbols
+    are checked and daily_loss/orders_today stay unavailable.
     """
     if (
         isinstance(start_time_ms, bool)
@@ -315,6 +328,8 @@ def reconcile_daily_account_activity(
         raise ActivityReconciliationError("activity window timestamps are invalid")
     if end_time_ms - start_time_ms > 24 * 60 * 60 * 1000:
         raise ActivityReconciliationError("daily activity window must not exceed 24 hours")
+    if spot_symbol_universe is not None and not isinstance(spot_symbol_universe, Mapping):
+        raise ActivityReconciliationError("spot_symbol_universe must be a trusted symbol mapping")
     if spot_symbol_universe is not None and not spot_symbol_universe:
         raise ActivityReconciliationError("spot_symbol_universe must not be empty")
 
@@ -356,9 +371,17 @@ def reconcile_daily_account_activity(
             continue
         if not isinstance(item.orders_complete, bool) or not isinstance(item.fills_complete, bool):
             raise ActivityReconciliationError("activity completeness flags must be boolean")
-        base_asset = symbol[:-len(quote_currency)]
-        if not _ASSET.fullmatch(base_asset) or base_asset == quote_currency:
-            raise ActivityReconciliationError("required Spot symbol has an invalid base asset")
+        if spot_symbol_universe is not None:
+            base_asset, quote_asset = spot_symbol_universe[symbol]
+        else:
+            base_asset = symbol[:-len(quote_currency)]
+            quote_asset = quote_currency
+        if (
+            not _ASSET.fullmatch(base_asset)
+            or not _ASSET.fullmatch(quote_asset)
+            or base_asset == quote_asset
+        ):
+            raise ActivityReconciliationError("required Spot symbol has an invalid asset pair")
         resolved = SymbolActivityEvidence(
             symbol=item.symbol,
             orders_complete=item.orders_complete,
@@ -370,7 +393,7 @@ def reconcile_daily_account_activity(
             symbol,
             resolved,
             base_asset=base_asset,
-            quote_currency=quote_currency,
+            quote_asset=quote_asset,
             start_time_ms=start_time_ms,
             end_time_ms=end_time_ms,
             deltas=deltas,
