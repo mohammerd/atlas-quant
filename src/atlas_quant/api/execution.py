@@ -401,6 +401,360 @@ def start_execution_session(
 
 
 
+@router.post("/sessions/{session_id}/refresh-evidence")
+def refresh_execution_session_evidence(
+    workspace_id: UUID,
+    session_id: UUID,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Reconcile the complete order/fill history for the session's allowed BTC/USDT scope."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    session_record = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.id == session_id,
+            StoredExecutionSession.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if session_record is None:
+        raise HTTPException(status_code=404, detail="Execution session not found")
+    if session_record.status != "active":
+        raise HTTPException(status_code=409, detail="Execution session is not active")
+    if session_record.exchange != "binance_spot" or session_record.environment != "testnet":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "unsupported_execution_environment"},
+        )
+
+    opening_snapshot = db.get(StoredExchangeAccountSnapshot, session_record.baseline_snapshot_id)
+    if (
+        opening_snapshot is None
+        or opening_snapshot.workspace_id != workspace_id
+        or opening_snapshot.connection_id != session_record.connection_id
+        or opening_snapshot.exchange != "binance_spot"
+        or opening_snapshot.content_hash != session_record.baseline_snapshot_hash
+        or opening_snapshot.content_hash != _session_snapshot_hash(
+            workspace_id,
+            session_record.connection_id,
+            "binance_spot",
+            _readiness_utc(opening_snapshot.captured_at),
+            opening_snapshot.payload,
+        )
+        or opening_snapshot.payload.get("capture_kind") != "execution_session_baseline"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_invalid"},
+        )
+    allowed_instruments = opening_snapshot.payload.get("allowed_instrument_ids")
+    if tuple(allowed_instruments or ()) != _INITIAL_ALLOWED_INSTRUMENTS:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "session_instrument_scope_missing",
+                "message": "This session does not carry the current BTC/USDT-only scope. Open a new dedicated Testnet session.",
+            },
+        )
+
+    connection = db.scalar(
+        select(StoredExchangeConnection)
+        .where(
+            StoredExchangeConnection.id == session_record.connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
+    if (
+        connection is None
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise HTTPException(status_code=409, detail="Exchange connection is not active")
+    if connection.credential_fingerprint != session_record.credential_fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "exchange_credentials_changed"},
+        )
+
+    checked_at = datetime.now(UTC)
+    baseline = db.scalar(
+        select(StoredDailyAccountBaseline).where(
+            StoredDailyAccountBaseline.workspace_id == workspace_id,
+            StoredDailyAccountBaseline.connection_id == session_record.connection_id,
+            StoredDailyAccountBaseline.utc_date == checked_at.date(),
+        )
+    )
+    if baseline is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "utc_daily_baseline_missing",
+                "message": "A verified UTC-day opening baseline must exist before account activity can be reconciled.",
+            },
+        )
+    baseline_snapshot = db.get(StoredExchangeAccountSnapshot, baseline.source_snapshot_id)
+    baseline_snapshot_hash_valid = (
+        baseline_snapshot is not None
+        and baseline_snapshot.workspace_id == workspace_id
+        and baseline_snapshot.connection_id == session_record.connection_id
+        and baseline_snapshot.exchange == "binance_spot"
+        and baseline_snapshot.payload.get("capture_kind") == "scheduled_utc_daily_baseline"
+        and baseline_snapshot.content_hash == _session_snapshot_hash(
+            workspace_id,
+            session_record.connection_id,
+            "binance_spot",
+            _readiness_utc(baseline_snapshot.captured_at),
+            baseline_snapshot.payload,
+        )
+    )
+    baseline_hash_valid = baseline.content_hash == _baseline_hash(
+        workspace_id=baseline.workspace_id,
+        connection_id=baseline.connection_id,
+        source_snapshot_id=baseline.source_snapshot_id,
+        exchange=baseline.exchange,
+        utc_date=baseline.utc_date,
+        baseline_at=_readiness_utc(baseline.baseline_at),
+        credential_fingerprint=baseline.credential_fingerprint,
+        source_snapshot_hash=baseline.source_snapshot_hash,
+        quote_currency=baseline.quote_currency,
+        total_equity=baseline.total_equity,
+        gross_exposure=baseline.gross_exposure,
+    )
+    if (
+        not baseline_snapshot_hash_valid
+        or not baseline_hash_valid
+        or baseline.exchange != session_record.exchange
+        or baseline.environment != session_record.environment
+        or baseline.credential_fingerprint != session_record.credential_fingerprint
+        or baseline.source_snapshot_hash != baseline_snapshot.content_hash
+        or baseline.quote_currency != session_record.quote_currency
+        or not isinstance(baseline_snapshot.payload.get("assets"), list)
+        or not isinstance(baseline_snapshot.payload.get("risk_valuation"), dict)
+        or baseline_snapshot.payload["risk_valuation"].get("status") != "available"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "utc_daily_baseline_invalid",
+                "message": "The daily baseline failed its account, credential or integrity checks.",
+            },
+        )
+    _require_initial_session_asset_scope(
+        baseline_snapshot.payload["assets"],
+        field_name="daily baseline assets",
+    )
+
+    settings: Settings = request.app.state.settings
+    key = _encryption_key(settings)
+    credentials = _decrypt_connection(connection, key=key)
+    if credentials.get("api_environment", "production") != "testnet":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "production_credentials_refused"},
+        )
+
+    try:
+        clients = _clients_for(connection.exchange, credentials)
+        if not isinstance(clients.account, BinanceSpotClient) or not isinstance(clients.trading, BinanceSpotClient):
+            raise HTTPException(status_code=409, detail="Unsupported Binance Testnet client")
+        _verify_exchange_permissions(connection.exchange, clients)
+        account_snapshot = _read_account_snapshot(
+            connection.exchange,
+            clients,
+            include_raw_binance_account=True,
+        )
+        raw_account = account_snapshot.pop("_raw_account", None)
+        account_observed_at = account_snapshot.pop("_account_observed_at", None)
+        if not isinstance(raw_account, dict) or not isinstance(account_observed_at, datetime):
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "signed_account_snapshot_unavailable"},
+            )
+        _require_initial_session_asset_scope(
+            account_snapshot.get("assets"),
+            field_name="current account assets",
+        )
+        if account_snapshot.get("open_orders"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "open_orders_must_be_cleared",
+                    "message": "All exchange open orders must be cleared before refreshing session evidence.",
+                },
+            )
+        symbol_universe = _spot_symbol_universe_from_snapshot(account_snapshot)
+        if symbol_universe.get("BTCUSDT") != ("BTC", "USDT"):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "initial_execution_market_unavailable"},
+            )
+        valuation = _build_testnet_risk_valuation_evidence(
+            raw_account,
+            clients.account,
+            connection_id=connection.id,
+            credential_fingerprint_value=connection.credential_fingerprint,
+            account_observed_at=account_observed_at,
+            captured_at=account_observed_at,
+        )
+        if valuation.get("status") != "available":
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "testnet_account_valuation_unavailable"},
+            )
+
+        window_start_ms = int(_readiness_utc(baseline.baseline_at).timestamp() * 1000)
+        window_end_ms = int(_readiness_utc(account_observed_at).timestamp() * 1000)
+        if window_end_ms < window_start_ms:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "activity_window_invalid"},
+            )
+        history = fetch_binance_spot_activity_window(
+            clients.trading,
+            symbol="BTCUSDT",
+            start_time_ms=window_start_ms,
+            end_time_ms=window_end_ms,
+            limit=1000,
+            max_requests_per_feed=32,
+        )
+    except HTTPException:
+        raise
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "testnet_activity_evidence_unavailable", "message": str(exc)},
+        ) from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_activity_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+    try:
+        reconciliation = reconcile_daily_account_activity(
+            baseline_snapshot.payload["assets"],
+            raw_account,
+            (
+                SymbolActivityEvidence(
+                    symbol="BTCUSDT",
+                    orders_complete=history.orders_complete,
+                    fills_complete=history.fills_complete,
+                    orders=history.orders,
+                    fills=history.fills,
+                ),
+            ),
+            quote_currency="USDT",
+            allowed_instrument_ids=allowed_instruments,
+            start_time_ms=window_start_ms,
+            end_time_ms=window_end_ms,
+            baseline_equity=Decimal(baseline.total_equity),
+            current_equity=Decimal(str(valuation["total_equity"])),
+            spot_symbol_universe={"BTCUSDT": ("BTC", "USDT")},
+        )
+    except (ActivityReconciliationError, InvalidOperation, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account_activity_reconciliation_rejected", "message": str(exc)},
+        ) from exc
+
+    captured_at = _readiness_utc(account_observed_at)
+    activity_coverage: dict[str, object] = {
+        "status": "complete" if reconciliation.risk_evidence_available else "incomplete",
+        "scope": "atlas_allowed_spot_instruments",
+        "risk_evidence_available": reconciliation.risk_evidence_available,
+        "session_id": str(session_record.id),
+        "connection_id": str(connection.id),
+        "credential_fingerprint": connection.credential_fingerprint,
+        "baseline_id": str(baseline.id),
+        "baseline_source_snapshot_hash": baseline.source_snapshot_hash,
+        "window_start_ms": window_start_ms,
+        "window_end_ms": window_end_ms,
+        "required_symbols": list(reconciliation.required_symbols),
+        "missing_symbols": list(reconciliation.missing_symbols),
+        "incomplete_symbols": list(reconciliation.incomplete_symbols),
+        "orders_today": reconciliation.orders_today,
+        "daily_loss": (
+            format(reconciliation.daily_loss, "f")
+            if reconciliation.daily_loss is not None else None
+        ),
+        "balance_differences": [
+            {
+                "asset": item.asset,
+                "expected": format(item.expected, "f"),
+                "observed": format(item.observed, "f"),
+            }
+            for item in reconciliation.balance_differences
+        ],
+        "rejection_codes": list(reconciliation.rejection_codes),
+        "orders_complete": history.orders_complete,
+        "fills_complete": history.fills_complete,
+        "order_requests": history.order_requests,
+        "fill_requests": history.fill_requests,
+        "unresolved_order_windows": [list(item) for item in history.unresolved_order_windows],
+        "unresolved_fill_windows": [list(item) for item in history.unresolved_fill_windows],
+        "captured_at": captured_at.isoformat(),
+    }
+    payload: dict[str, object] = {
+        "environment": "testnet",
+        "account_scope": "Binance Spot Testnet",
+        "assets": account_snapshot["assets"],
+        "open_orders": [],
+        "activity_read_available": True,
+        "risk_valuation": valuation,
+        "spot_symbol_universe": [
+            {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
+            for symbol, pair in sorted(symbol_universe.items())
+        ],
+        "spot_symbol_universe_status": "available",
+        "capture_kind": "execution_session_activity_evidence",
+        "allowed_instrument_ids": list(allowed_instruments),
+        "activity_scope": "atlas_allowed_spot_instruments",
+        "activity_coverage": activity_coverage,
+        "activity_evidence": [
+            {
+                "symbol": history.symbol,
+                "orders": list(history.orders),
+                "fills": list(history.fills),
+            }
+        ],
+    }
+    snapshot_row = StoredExchangeAccountSnapshot(
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        exchange=connection.exchange,
+        captured_at=captured_at,
+        payload=payload,
+        content_hash=_session_snapshot_hash(
+            workspace_id,
+            connection.id,
+            connection.exchange,
+            captured_at,
+            payload,
+        ),
+    )
+    db.add(snapshot_row)
+    connection.last_synced_at = captured_at
+    connection.last_error_code = None
+    db.commit()
+    return {
+        "snapshot_id": str(snapshot_row.id),
+        "snapshot_hash": snapshot_row.content_hash,
+        "captured_at": captured_at.isoformat(),
+        "activity_coverage": activity_coverage,
+        "execution_ready": False,
+        "order_submission_enabled": False,
+        "readiness_blockers": (
+            [] if reconciliation.risk_evidence_available else list(reconciliation.rejection_codes)
+        ),
+    }
+
+
+
+
 @router.get("/sessions/active")
 def read_active_execution_session(
     workspace_id: UUID,
