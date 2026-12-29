@@ -6,16 +6,23 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
+from atlas_quant.api.execution_adapters import build_binance_testnet_adapter
+from atlas_quant.api.execution_risk import (
+    SpotValuationError,
+    build_binance_spot_account_valuation,
+    build_binance_testnet_risk_context,
+    required_binance_spot_symbols,
+)
 from atlas_quant.api.account_activity_reconciliation import (
     ActivityReconciliationError,
     SymbolActivityEvidence,
@@ -37,6 +44,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
@@ -49,7 +57,19 @@ from atlas_quant.api.workspaces import (
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 from atlas_quant.execution.binance_history import fetch_binance_spot_activity_window
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
-from atlas_quant.execution.service import ExecutionService
+from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
+from atlas_quant.execution.contracts import ExecutionRequest, ExecutionState, OrderType
+from atlas_quant.execution.service import (
+    ExecutionApprovalError,
+    ExecutionFillReconciliationIncomplete,
+    ExecutionHalted,
+    ExecutionService,
+    ExecutionSubmissionUnknown,
+)
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import OrderIntent
+from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
+from atlas_quant.paper.risk import RiskConfig, RiskEngine
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/execution",
@@ -80,6 +100,58 @@ class ExecutionSessionCloseRequest(BaseModel):
         if not normalized:
             raise ValueError("reason must not be blank")
         return normalized
+
+
+class ExecutionOrderRequest(BaseModel):
+    """One cash-funded crypto Spot order request; never accepts risk evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent_id: UUID
+    connection_id: UUID
+    instrument_id: str = Field(min_length=6, max_length=32)
+    side: Literal["buy", "sell"]
+    quantity: Decimal
+    order_type: Literal["market", "limit"] = "market"
+    limit_price: Decimal | None = None
+    time_in_force: Literal["GTC", "IOC", "FOK"] = "GTC"
+    confirm: bool = False
+
+    @field_validator("instrument_id")
+    @classmethod
+    def normalize_instrument(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        parts = normalized.split("/")
+        if (
+            len(parts) != 2
+            or not all(part.isalnum() and 2 <= len(part) <= 12 for part in parts)
+            or parts[0] == parts[1]
+        ):
+            raise ValueError("instrument_id must use BASE/QUOTE notation")
+        return normalized
+
+    @field_validator("quantity")
+    @classmethod
+    def positive_quantity(cls, value: Decimal) -> Decimal:
+        if not value.is_finite() or value <= 0:
+            raise ValueError("quantity must be a finite positive decimal")
+        return value
+
+    @field_validator("limit_price")
+    @classmethod
+    def positive_limit_price(cls, value: Decimal | None) -> Decimal | None:
+        if value is not None and (not value.is_finite() or value <= 0):
+            raise ValueError("limit_price must be a finite positive decimal")
+        return value
+
+    @model_validator(mode="after")
+    def validate_order_shape(self):
+        if self.order_type == "market" and self.limit_price is not None:
+            raise ValueError("market orders must not include limit_price")
+        if self.order_type == "limit" and self.limit_price is None:
+            raise ValueError("limit orders require limit_price")
+        return self
+
 
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
@@ -238,6 +310,575 @@ def _execution_service(request: Request) -> ExecutionService:
         )
     return ExecutionService(PostgreSQLExecutionRepository(factory))
 
+
+
+def _require_complete_session_activity_evidence(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    session: StoredExecutionSession,
+    connection: StoredExchangeConnection,
+    now: datetime,
+) -> dict[str, object]:
+    """Require today's verified UTC baseline and complete BTC/USDT activity."""
+    checked_at = _readiness_utc(now)
+    baseline = db.scalar(
+        select(StoredDailyAccountBaseline).where(
+            StoredDailyAccountBaseline.workspace_id == workspace_id,
+            StoredDailyAccountBaseline.connection_id == connection.id,
+            StoredDailyAccountBaseline.utc_date == checked_at.date(),
+        )
+    )
+    if baseline is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "utc_daily_baseline_missing",
+                "message": "A verified UTC-day opening baseline is required before submitting a Testnet order.",
+            },
+        )
+
+    source_snapshot = db.get(StoredExchangeAccountSnapshot, baseline.source_snapshot_id)
+    source_valid = (
+        source_snapshot is not None
+        and source_snapshot.workspace_id == workspace_id
+        and source_snapshot.connection_id == connection.id
+        and source_snapshot.exchange == "binance_spot"
+        and source_snapshot.payload.get("capture_kind") == "scheduled_utc_daily_baseline"
+        and source_snapshot.content_hash == baseline.source_snapshot_hash
+        and source_snapshot.content_hash == _session_snapshot_hash(
+            workspace_id,
+            connection.id,
+            "binance_spot",
+            _readiness_utc(source_snapshot.captured_at),
+            source_snapshot.payload,
+        )
+    )
+    baseline_valid = (
+        source_valid
+        and baseline.exchange == "binance_spot"
+        and baseline.environment == "testnet"
+        and baseline.credential_fingerprint == session.credential_fingerprint
+        and baseline.credential_fingerprint == connection.credential_fingerprint
+        and baseline.quote_currency == session.quote_currency
+        and baseline.content_hash == _baseline_hash(
+            workspace_id=baseline.workspace_id,
+            connection_id=baseline.connection_id,
+            source_snapshot_id=baseline.source_snapshot_id,
+            exchange=baseline.exchange,
+            utc_date=baseline.utc_date,
+            baseline_at=_readiness_utc(baseline.baseline_at),
+            credential_fingerprint=baseline.credential_fingerprint,
+            source_snapshot_hash=baseline.source_snapshot_hash,
+            quote_currency=baseline.quote_currency,
+            total_equity=baseline.total_equity,
+            gross_exposure=baseline.gross_exposure,
+        )
+    )
+    if not baseline_valid:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "utc_daily_baseline_integrity_failed"},
+        )
+
+    latest = db.scalar(
+        select(StoredExchangeAccountSnapshot)
+        .where(
+            StoredExchangeAccountSnapshot.workspace_id == workspace_id,
+            StoredExchangeAccountSnapshot.connection_id == connection.id,
+        )
+        .order_by(
+            StoredExchangeAccountSnapshot.captured_at.desc(),
+            StoredExchangeAccountSnapshot.id.desc(),
+        )
+        .limit(1)
+    )
+    if latest is None:
+        raise HTTPException(status_code=409, detail={"code": "account_activity_evidence_missing"})
+
+    coverage = latest.payload.get("activity_coverage") if isinstance(latest.payload, dict) else None
+    age_seconds = (checked_at - _readiness_utc(latest.captured_at)).total_seconds()
+    latest_hash_valid = latest.content_hash == _session_snapshot_hash(
+        workspace_id,
+        connection.id,
+        "binance_spot",
+        _readiness_utc(latest.captured_at),
+        latest.payload,
+    )
+    if not isinstance(coverage, dict):
+        coverage = {}
+    try:
+        daily_loss = Decimal(str(coverage.get("daily_loss")))
+        daily_equity = Decimal(str(baseline.total_equity))
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "account_activity_risk_values_invalid"},
+        ) from None
+
+    coverage_time_value = coverage.get("captured_at")
+    try:
+        coverage_time = (
+            datetime.fromisoformat(coverage_time_value)
+            if isinstance(coverage_time_value, str)
+            else None
+        )
+    except ValueError:
+        coverage_time = None
+
+    orders_today = coverage.get("orders_today")
+    valid = (
+        latest_hash_valid
+        and 0 <= age_seconds <= 60
+        and latest.workspace_id == workspace_id
+        and latest.connection_id == connection.id
+        and latest.exchange == "binance_spot"
+        and latest.payload.get("capture_kind") == "execution_session_activity_evidence"
+        and latest.payload.get("activity_scope") == "atlas_allowed_spot_instruments"
+        and latest.payload.get("allowed_instrument_ids") == list(_INITIAL_ALLOWED_INSTRUMENTS)
+        and coverage.get("status") == "complete"
+        and coverage.get("risk_evidence_available") is True
+        and coverage.get("scope") == "atlas_allowed_spot_instruments"
+        and coverage.get("session_id") == str(session.id)
+        and coverage.get("connection_id") == str(connection.id)
+        and coverage.get("credential_fingerprint") == connection.credential_fingerprint
+        and coverage.get("baseline_source_snapshot_hash") == source_snapshot.content_hash
+        and coverage.get("required_symbols") == ["BTCUSDT"]
+        and coverage.get("missing_symbols") == []
+        and coverage.get("incomplete_symbols") == []
+        and coverage.get("balance_differences") == []
+        and coverage.get("rejection_codes") == []
+        and daily_loss.is_finite()
+        and daily_loss >= 0
+        and isinstance(orders_today, int)
+        and not isinstance(orders_today, bool)
+        and orders_today >= 0
+        and daily_equity.is_finite()
+        and daily_equity > 0
+        and coverage_time is not None
+        and coverage_time.tzinfo is not None
+        and coverage_time.astimezone(UTC) == _readiness_utc(latest.captured_at)
+        and coverage.get("window_start_ms") == int(_readiness_utc(baseline.baseline_at).timestamp() * 1000)
+        and coverage.get("window_end_ms") == int(_readiness_utc(latest.captured_at).timestamp() * 1000)
+    )
+    if not valid:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "account_activity_evidence_incomplete",
+                "message": "Refresh session evidence and require complete BTC/USDT order/fill pagination and exact balance reconciliation before submitting.",
+            },
+        )
+    return {
+        "daily_baseline_equity": daily_equity,
+        "daily_loss": daily_loss,
+        "orders_today": orders_today,
+        "snapshot_id": str(latest.id),
+        "snapshot_hash": latest.content_hash,
+        "baseline_snapshot_hash": source_snapshot.content_hash,
+        "window_start_ms": coverage.get("window_start_ms"),
+        "window_end_ms": coverage.get("window_end_ms"),
+        "captured_at": _readiness_utc(latest.captured_at),
+    }
+
+
+
+
+_ORDER_ACTIVE_STATES = {
+    ExecutionState.AWAITING_APPROVAL,
+    ExecutionState.APPROVED,
+    ExecutionState.SUBMITTING,
+    ExecutionState.UNKNOWN,
+    ExecutionState.SUBMITTED,
+    ExecutionState.PARTIALLY_FILLED,
+}
+_ORDER_ATTEMPT_STATES = {
+    ExecutionState.SUBMITTING,
+    ExecutionState.UNKNOWN,
+    ExecutionState.SUBMITTED,
+    ExecutionState.PARTIALLY_FILLED,
+    ExecutionState.FILLED,
+    ExecutionState.CANCELLED,
+    ExecutionState.REJECTED,
+}
+
+
+def _aware_utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _session_and_connection(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    connection_id: UUID,
+) -> tuple[StoredExecutionSession, StoredExchangeConnection, StoredExchangeAccountSnapshot]:
+    session = db.scalar(
+        select(StoredExecutionSession)
+        .where(
+            StoredExecutionSession.workspace_id == workspace_id,
+            StoredExecutionSession.connection_id == connection_id,
+            StoredExecutionSession.status == "active",
+        )
+        .order_by(StoredExecutionSession.started_at.desc())
+        .with_for_update()
+    )
+    if session is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "active_execution_session_required"},
+        )
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.exchange != "binance_spot"
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or not connection.credential_ciphertext
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "active_binance_testnet_connection_required"},
+        )
+    if (
+        session.exchange != "binance_spot"
+        or session.environment != "testnet"
+        or connection.permission_summary.get("environment") != "testnet"
+        or session.credential_fingerprint != connection.credential_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_account_identity_changed"},
+        )
+    baseline = db.get(StoredExchangeAccountSnapshot, session.baseline_snapshot_id)
+    if (
+        baseline is None
+        or baseline.workspace_id != workspace_id
+        or baseline.connection_id != connection_id
+        or baseline.exchange != "binance_spot"
+        or baseline.content_hash != session.baseline_snapshot_hash
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_integrity_failed"},
+        )
+    recalculated_hash = _session_snapshot_hash(
+        workspace_id,
+        connection_id,
+        "binance_spot",
+        _aware_utc(baseline.captured_at),
+        baseline.payload,
+    )
+    if recalculated_hash != baseline.content_hash:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_integrity_failed"},
+        )
+    if (
+        not isinstance(baseline.payload.get("spot_symbol_universe"), list)
+        or not baseline.payload.get("spot_symbol_universe")
+        or not isinstance(baseline.payload.get("assets"), list)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_baseline_evidence_incomplete"},
+        )
+    return session, connection, baseline
+
+
+def _build_testnet_order_pretrade(
+    db: Session,
+    *,
+    request: Request,
+    workspace_id: UUID,
+    body: ExecutionOrderRequest,
+    now: datetime,
+) -> tuple[ExecutionRequest, PreTradeDecision, StoredExecutionSession, StoredExchangeConnection, dict[str, object]]:
+    """Build a fresh Testnet-only order and deterministic gates from host evidence."""
+    session, connection, baseline = _session_and_connection(
+        db,
+        workspace_id=workspace_id,
+        connection_id=body.connection_id,
+    )
+    daily_activity = _require_complete_session_activity_evidence(
+        db,
+        workspace_id=workspace_id,
+        session=session,
+        connection=connection,
+        now=now,
+    )
+    base_asset, quote_currency = body.instrument_id.split("/")
+    if body.instrument_id not in _INITIAL_ALLOWED_INSTRUMENTS:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "instrument_not_in_initial_execution_scope"},
+        )
+    if quote_currency != session.quote_currency or quote_currency != "USDT":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "session_quote_currency_mismatch",
+                "message": f"This session supports {session.quote_currency}-quoted instruments only.",
+            },
+        )
+    universe = {
+        item.get("symbol"): (item.get("base_asset"), item.get("quote_asset"))
+        for item in baseline.payload["spot_symbol_universe"]
+        if isinstance(item, dict)
+    }
+    symbol = base_asset + quote_currency
+    if universe.get(symbol) != (base_asset, quote_currency):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "instrument_not_in_session_symbol_universe"},
+        )
+
+    settings: Settings = request.app.state.settings
+    try:
+        credentials = _decrypt_connection(connection, key=_encryption_key(settings))
+        clients = _clients_for("binance_spot", credentials)
+        if not isinstance(clients.account, BinanceSpotClient):
+            raise HTTPException(status_code=409, detail={"code": "unsupported_execution_client"})
+        client = clients.account
+        _verify_exchange_permissions("binance_spot", clients)
+        account = client.fetch_account()
+        account_observed_at = datetime.now(UTC)
+        try:
+            current_pair = client.verify_spot_symbol_trading(symbol)
+        except BinanceReadOnlyError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "instrument_not_currently_spot_trading",
+                    "message": str(exc),
+                },
+            ) from exc
+        if current_pair != (base_asset, quote_currency):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "instrument_not_currently_spot_trading"},
+            )
+        open_orders = client.fetch_open_orders()
+    except HTTPException:
+        raise
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "testnet_account_evidence_unavailable", "message": str(exc)},
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_account_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+    if open_orders:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "unreconciled_exchange_orders_present",
+                "message": "Resolve every open Binance Spot Testnet order before proposing another Atlas order.",
+            },
+        )
+
+    try:
+        symbols = required_binance_spot_symbols(
+            account,
+            instrument_id=body.instrument_id,
+            quote_currency=quote_currency,
+        )
+        price_snapshot = client.fetch_spot_price_snapshot(symbols)
+        captured_at = datetime.now(UTC)
+        if (
+            abs((account_observed_at - price_snapshot.retrieved_at).total_seconds()) > 60
+            or abs((captured_at - account_observed_at).total_seconds()) > 60
+        ):
+            raise SpotValuationError("signed account and market evidence are not contemporaneous")
+        valuation = build_binance_spot_account_valuation(
+            account,
+            price_snapshot,
+            instrument_id=body.instrument_id,
+            quote_currency=quote_currency,
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            now=captured_at,
+            max_market_data_age_seconds=60,
+        )
+    except (SpotValuationError, BinanceReadOnlyError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_risk_valuation_unavailable", "message": str(exc)},
+        ) from exc
+
+    service = _execution_service(request)
+    orders = service.repository.list_orders(workspace_id=str(workspace_id), limit=500)
+    if len(orders) >= 500:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_history_limit_reached"},
+        )
+    session_started = _aware_utc(session.started_at)
+    session_orders = [
+        item for item in orders
+        if item.account_connection_id == str(connection.id)
+        and _aware_utc(item.created_at) >= session_started
+    ]
+    active = [item for item in session_orders if item.state in _ORDER_ACTIVE_STATES]
+    if active:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "another_execution_order_requires_resolution",
+                "message": "Resolve the existing Atlas order before submitting another order.",
+                "order_id": active[0].order_id,
+                "state": active[0].state.value,
+            },
+        )
+    attempted = [
+        _aware_utc(item.created_at)
+        for item in session_orders
+        if item.state in _ORDER_ATTEMPT_STATES
+    ]
+    halt = db.get(StoredExecutionHalt, workspace_id)
+    session_start_equity = daily_activity["daily_baseline_equity"]
+    peak_equity = max(Decimal(session.peak_equity), session_start_equity, valuation.total_equity)
+    if peak_equity != Decimal(session.peak_equity):
+        session.peak_equity = format(peak_equity, "f")
+        db.flush()
+
+    risk_context = build_binance_testnet_risk_context(
+        valuation,
+        session_start_equity=session_start_equity,
+        peak_equity=peak_equity,
+        recent_order_times=tuple(attempted),
+        manual_halt=bool(halt.halted) if halt is not None else False,
+        manual_halt_reason=halt.reason if halt is not None and halt.halted else None,
+    )
+    base_balance = next(
+        (item for item in valuation.assets if item.asset == base_asset),
+        None,
+    )
+    available_base = base_balance.available_quantity if base_balance is not None else Decimal("0")
+    owned_and_possessed = available_base >= body.quantity
+    side = Side(body.side)
+    proposal = TradeProposal(
+        instrument_id=body.instrument_id,
+        asset_class=AssetClass.CRYPTO,
+        side=side,
+        transaction_kind=TransactionKind.SPOT,
+        cash_funded=True,
+        borrowed_funds=False,
+        leverage=False,
+        interest_or_swap_charge=False,
+        short_selling=False,
+        ownership_confirmed=owned_and_possessed if side is Side.SELL else False,
+        possession_confirmed=owned_and_possessed,
+    )
+    reference_price = body.limit_price if body.order_type == "limit" else valuation.current_price
+    intent = OrderIntent(
+        intent_id=str(body.intent_id),
+        proposal=proposal,
+        quantity=body.quantity,
+        quote_currency=quote_currency,
+        strategy_id="manual",
+        strategy_version="atlas-human-spot-v1",
+        proposed_at=captured_at,
+        reference_price=reference_price,
+    )
+    execution_request = ExecutionRequest(
+        intent=intent,
+        order_type=OrderType(body.order_type),
+        limit_price=body.limit_price,
+        time_in_force=body.time_in_force,
+    )
+    try:
+        exact_order_validation = client.test_spot_order(
+            symbol=symbol,
+            side=body.side.upper(),
+            order_type=body.order_type.upper(),
+            quantity=format(body.quantity, "f"),
+            price=format(body.limit_price, "f") if body.limit_price is not None else None,
+            time_in_force=body.time_in_force,
+        )
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "testnet_order_filter_rejected",
+                "message": str(exc),
+            },
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "testnet_order_request_invalid", "message": str(exc)},
+        ) from exc
+    if (
+        exact_order_validation.get("validated") is not True
+        or exact_order_validation.get("matching_engine_submission") is not False
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_order_validation_unavailable"},
+        )
+    decision = evaluate_pretrade(
+        intent,
+        None,
+        RiskEngine(RiskConfig(max_market_data_age_seconds=60)),
+        risk_context,
+        decision_id=f"decision-{uuid4().hex}",
+    )
+    evidence = {
+        "environment": "testnet",
+        "session_id": str(session.id),
+        "session_started_at": _aware_utc(session.started_at).isoformat(),
+        "baseline_snapshot_hash": session.baseline_snapshot_hash,
+        "account_connection_id": str(connection.id),
+        "quote_currency": quote_currency,
+        "instrument_id": body.instrument_id,
+        "order_reference_price": format(reference_price, "f"),
+        "current_market_mark": format(valuation.current_price, "f"),
+        "account_observed_at": account_observed_at.isoformat(),
+        "market_data_at": valuation.market_data_at.isoformat(),
+        "account_equity": format(valuation.total_equity, "f"),
+        "session_start_equity": format(session_start_equity, "f"),
+        "peak_equity": format(peak_equity, "f"),
+        "available_quote_balance": format(valuation.available_quote_balance, "f"),
+        "available_base_quantity": format(available_base, "f"),
+        "gross_exposure": format(valuation.current_gross_exposure, "f"),
+        "asset_valuation": [
+            {
+                "asset": item.asset,
+                "available_quantity": format(item.available_quantity, "f"),
+                "locked_quantity": format(item.locked_quantity, "f"),
+                "unit_price": format(item.unit_price, "f"),
+                "available_value": format(item.available_value, "f"),
+                "total_value": format(item.total_value, "f"),
+            }
+            for item in valuation.assets
+        ],
+        "market_prices": {
+            symbol: format(price, "f")
+            for symbol, price in price_snapshot.prices
+        },
+        "exact_order_validation": exact_order_validation,
+        "exclusive_atlas_control_acknowledged": True,
+        "daily_loss_scope": "verified_utc_daily_baseline_with_complete_BTC_USDT_activity",
+        "daily_loss": format(daily_activity["daily_loss"], "f"),
+        "orders_today": daily_activity["orders_today"],
+        "daily_activity_snapshot_id": daily_activity["snapshot_id"],
+        "daily_activity_snapshot_hash": daily_activity["snapshot_hash"],
+        "daily_activity_window_start_ms": daily_activity["window_start_ms"],
+        "daily_activity_window_end_ms": daily_activity["window_end_ms"],
+    }
+    return execution_request, decision, session, connection, evidence
 
 def _record_payload(record) -> dict[str, object]:
     try:
@@ -1388,3 +2029,332 @@ def read_execution_order(
     except KeyError:
         raise HTTPException(status_code=404, detail="Execution order not found") from None
     return {"order": _record_payload(record)}
+
+
+def _account_bound_testnet_adapter(
+    db: Session,
+    *,
+    request: Request,
+    workspace_id: UUID,
+    record,
+):
+    if (
+        record.account_connection_id is None
+        or record.account_credential_fingerprint is None
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_not_account_bound"},
+        )
+    try:
+        connection_id = UUID(record.account_connection_id)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_account_binding_invalid"},
+        ) from None
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.exchange != "binance_spot"
+        or connection.credential_fingerprint != record.account_credential_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_account_identity_changed"},
+        )
+    return build_binance_testnet_adapter(
+        db,
+        settings=request.app.state.settings,
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
+
+
+def _same_idempotent_order(record, body: ExecutionOrderRequest) -> bool:
+    try:
+        saved = json.loads(record.request_json)
+        return (
+            record.account_connection_id == str(body.connection_id)
+            and saved.get("intent_id") == str(body.intent_id)
+            and saved.get("instrument_id") == body.instrument_id
+            and saved.get("side") == body.side
+            and Decimal(str(saved.get("quantity"))) == body.quantity
+            and saved.get("order_type") == body.order_type
+            and (
+                (saved.get("limit_price") is None and body.limit_price is None)
+                or Decimal(str(saved.get("limit_price"))) == body.limit_price
+            )
+            and saved.get("time_in_force") == body.time_in_force
+        )
+    except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
+        return False
+
+
+def _execution_response(record, *, evidence=None, duplicate: bool = False) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "order": _record_payload(record),
+        "duplicate_request": duplicate,
+    }
+    if evidence is not None:
+        payload["risk_evidence"] = evidence
+    return payload
+
+
+@router.post("/orders/preview")
+def preview_execution_order(
+    workspace_id: UUID,
+    body: ExecutionOrderRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Preview a cash-funded Binance Spot Testnet order without persisting or submitting it."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    try:
+        execution_request, decision, session, connection, evidence = _build_testnet_order_pretrade(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            body=body,
+            now=datetime.now(UTC),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_pretrade_evidence_rejected", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {
+        "allowed": decision.allowed,
+        "intent": execution_request.to_payload(),
+        "pretrade": decision.to_payload(),
+        "risk_evidence": evidence,
+        "session_id": str(session.id),
+        "connection_id": str(connection.id),
+        "execution_environment": "Binance Spot Testnet",
+        "human_confirmation_required": True,
+        "autonomous_execution_enabled": False,
+    }
+
+
+@router.post("/orders/execute")
+def execute_testnet_order(
+    workspace_id: UUID,
+    body: ExecutionOrderRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Execute one freshly revalidated Binance Testnet order on an explicit human action."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    if body.confirm is not True:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "explicit_order_confirmation_required",
+                "message": "Set confirm=true only from the user's explicit Place order action.",
+            },
+        )
+
+    service = _execution_service(request)
+    existing = db.scalar(
+        select(StoredExecutionOrder).where(
+            StoredExecutionOrder.workspace_id == workspace_id,
+            StoredExecutionOrder.intent_id == str(body.intent_id),
+        )
+    )
+    if existing is not None:
+        existing_record = service.repository.get(
+            existing.order_id,
+            workspace_id=str(workspace_id),
+        )
+        if not _same_idempotent_order(existing_record, body):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "idempotency_key_reused_with_different_order"},
+            )
+        return _execution_response(existing_record, duplicate=True)
+
+    try:
+        execution_request, decision, _session, connection, evidence = _build_testnet_order_pretrade(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            body=body,
+            now=datetime.now(UTC),
+        )
+        adapter = None
+        if decision.allowed:
+            # Reverify the Testnet write capability before recording approval.
+            adapter = build_binance_testnet_adapter(
+                db,
+                settings=request.app.state.settings,
+                workspace_id=workspace_id,
+                connection_id=connection.id,
+            )
+        proposal = service.propose(
+            execution_request,
+            decision,
+            workspace_id=str(workspace_id),
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            account_evidence=evidence,
+            now=decision.evaluated_at,
+        )
+        db.commit()
+        if not decision.allowed:
+            blocked = service.repository.get(
+                proposal.order_id,
+                workspace_id=str(workspace_id),
+            )
+            return _execution_response(blocked, evidence=evidence)
+
+        # The POST itself is the authenticated human's explicit approval action.
+        # The credential/account binding is persisted before broker submission.
+        service.approve(
+            proposal.order_id,
+            workspace_id=str(workspace_id),
+            fingerprint=proposal.fingerprint,
+            actor_id=str(principal.user_id),
+            actor_type="human",
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            now=datetime.now(UTC),
+        )
+        submitted = service.submit(
+            proposal.order_id,
+            execution_request,
+            decision,
+            adapter,
+            workspace_id=str(workspace_id),
+            account_evidence=evidence,
+            now=datetime.now(UTC),
+        )
+        db.commit()
+        return _execution_response(submitted, evidence=evidence)
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.commit()
+        try:
+            latest = service.repository.get(
+                str(getattr(exc, "order_id", "")) or proposal.order_id,
+                workspace_id=str(workspace_id),
+            )
+        except (KeyError, UnboundLocalError):
+            raise HTTPException(
+                status_code=202,
+                detail={"code": "execution_outcome_unknown", "message": str(exc)},
+            ) from exc
+        return {
+            **_execution_response(latest, evidence=evidence if "evidence" in locals() else None),
+            "execution_outcome": "unknown_or_incompletely_reconciled",
+            "message": "Do not submit again. Reconcile this order using its Atlas order ID.",
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except (ExecutionApprovalError, ExecutionHalted) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_gate_rejected", "message": str(exc)},
+        ) from exc
+    except (BinanceReadOnlyError, SpotValuationError) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+
+@router.post("/orders/{order_id}/reconcile")
+def reconcile_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Reconcile by Atlas's stable client order ID; this route never resubmits."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    adapter = _account_bound_testnet_adapter(
+        db,
+        request=request,
+        workspace_id=workspace_id,
+        record=record,
+    )
+    try:
+        reconciled = service.reconcile(
+            order_id,
+            adapter,
+            workspace_id=str(workspace_id),
+        )
+        db.commit()
+        return _execution_response(reconciled)
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.rollback()
+        latest = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            **_execution_response(latest),
+            "execution_outcome": "unknown_or_incompletely_reconciled",
+            "message": str(exc),
+        }
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Human-initiated cancellation of the remaining unfilled Testnet order quantity."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    adapter = _account_bound_testnet_adapter(
+        db,
+        request=request,
+        workspace_id=workspace_id,
+        record=record,
+    )
+    try:
+        cancelled = service.cancel(
+            order_id,
+            adapter,
+            workspace_id=str(workspace_id),
+            actor_id=str(principal.user_id),
+            actor_type="human",
+        )
+        db.commit()
+        return _execution_response(cancelled)
+    except (ExecutionApprovalError, ExecutionHalted) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_cancel_rejected", "message": str(exc)},
+        ) from exc
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.rollback()
+        latest = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            **_execution_response(latest),
+            "execution_outcome": "cancel_or_fill_reconciliation_incomplete",
+            "message": str(exc),
+        }
