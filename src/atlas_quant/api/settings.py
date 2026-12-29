@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     allowed_user_emails: str = ""
     open_registration: bool = False
     exchange_encryption_key: SecretStr | None = None
+    cron_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias="CRON_SECRET",
+    )
 
     @field_validator("cors_origins")
     @classmethod
@@ -59,6 +63,13 @@ class Settings(BaseSettings):
             if candidate not in normalized:
                 normalized.append(candidate)
         return tuple(normalized)
+
+    @field_validator("cron_secret")
+    @classmethod
+    def validate_cron_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < 32:
+            raise ValueError("CRON_SECRET must contain at least 32 characters")
+        return value
 
     @field_validator("exchange_encryption_key")
     @classmethod
