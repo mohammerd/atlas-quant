@@ -296,7 +296,7 @@ def test_unpriceable_balance_persists_unavailable_snapshot_without_baseline(tmp_
         ).all()
         assert len(snapshots) == 1
         assert snapshots[0].payload["risk_valuation"]["status"] == "unavailable"
-        assert snapshots[0].payload["risk_valuation"]["reason_code"] == "account_valuation_rejected"
+        assert snapshots[0].payload["risk_valuation"]["reason_code"] == "spot_mark_data_unavailable"
         assert baselines == []
 
 
