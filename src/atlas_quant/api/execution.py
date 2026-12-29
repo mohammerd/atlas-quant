@@ -65,6 +65,7 @@ from atlas_quant.execution.service import (
     ExecutionSubmissionUnknown,
 )
 from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import OrderIntent
 from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
 from atlas_quant.paper.risk import RiskEngine
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
@@ -145,10 +146,11 @@ class ExecutionProposalRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    session_id: UUID
     side: Side
-    quantity: str = Field(min_length=1, max_length=80)
+    quantity: str = Field(min_length=1, max_length=80, strict=True)
     order_type: OrderType = OrderType.MARKET
-    limit_price: str | None = Field(default=None, min_length=1, max_length=80)
+    limit_price: str | None = Field(default=None, min_length=1, max_length=80, strict=True)
     time_in_force: Literal["GTC", "IOC", "FOK"] = "GTC"
     ownership_confirmed: bool = False
     possession_confirmed: bool = False
@@ -290,6 +292,27 @@ def _load_trusted_execution_context(
     )
     if snapshot is None:
         raise HTTPException(status_code=409, detail={"code": "account_activity_evidence_missing"})
+    opening_snapshot = db.get(StoredExchangeAccountSnapshot, session_record.baseline_snapshot_id)
+    if (
+        opening_snapshot is None
+        or opening_snapshot.workspace_id != workspace_id
+        or opening_snapshot.connection_id != connection_id
+        or opening_snapshot.exchange != "binance_spot"
+        or opening_snapshot.content_hash != session_record.baseline_snapshot_hash
+        or opening_snapshot.content_hash != _session_snapshot_hash(
+            workspace_id,
+            connection_id,
+            "binance_spot",
+            _readiness_utc(opening_snapshot.captured_at),
+            opening_snapshot.payload,
+        )
+        or opening_snapshot.payload.get("capture_kind") != "execution_session_baseline"
+        or opening_snapshot.payload.get("allowed_instrument_ids") != list(_INITIAL_ALLOWED_INSTRUMENTS)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_session_opening_snapshot_invalid"},
+        )
     captured_at = _readiness_utc(snapshot.captured_at)
     age_seconds = (checked_at.astimezone(UTC) - captured_at).total_seconds()
     payload = snapshot.payload if isinstance(snapshot.payload, dict) else {}
@@ -338,6 +361,9 @@ def _load_trusted_execution_context(
         or coverage.get("unresolved_order_windows") != []
         or coverage.get("unresolved_fill_windows") != []
         or coverage.get("captured_at") != captured_at.isoformat()
+        or coverage.get("baseline_id") != str(baseline.id)
+        or coverage.get("baseline_source_snapshot_hash") != baseline.source_snapshot_hash
+        or coverage.get("window_start_ms") != int(_readiness_utc(baseline.baseline_at).timestamp() * 1000)
         or coverage.get("window_end_ms") != int(captured_at.timestamp() * 1000)
         or payload.get("environment") != "testnet"
         or not isinstance(risk_payload, dict)
@@ -405,6 +431,8 @@ def _load_trusted_execution_context(
         or baseline.quote_currency != "USDT"
         or not isinstance(baseline_snapshot.payload.get("risk_valuation"), dict)
         or baseline_snapshot.payload["risk_valuation"].get("status") != "available"
+        or baseline_snapshot.payload["risk_valuation"].get("account_connection_id") != str(connection_id)
+        or baseline_snapshot.payload["risk_valuation"].get("account_credential_fingerprint") != connection.credential_fingerprint
     ):
         raise HTTPException(
             status_code=409,
