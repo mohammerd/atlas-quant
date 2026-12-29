@@ -379,6 +379,13 @@ def test_binance_fetch_spot_symbol_universe_returns_every_tradable_pair():
                 "isSpotTradingAllowed": True,
             },
             {
+                "symbol": "ETHBTC",
+                "baseAsset": "ETH",
+                "quoteAsset": "BTC",
+                "status": "BREAK",
+                "isSpotTradingAllowed": True,
+            },
+            {
                 "symbol": "LTCUSDT",
                 "baseAsset": "LTC",
                 "quoteAsset": "USDT",
@@ -408,6 +415,7 @@ def test_binance_fetch_spot_symbol_universe_returns_every_tradable_pair():
     assert client.fetch_spot_symbol_universe() == {
         "BTCBNB": ("BTC", "BNB"),
         "BTCUSDT": ("BTC", "USDT"),
+        "ETHBTC": ("ETH", "BTC"),
     }
     assert len(requests) == 1
 
