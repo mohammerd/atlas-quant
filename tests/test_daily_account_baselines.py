@@ -229,7 +229,9 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert connection is not None
         assert baseline.workspace_id == workspace_id
         assert baseline.utc_date.isoformat() == "2026-12-29"
-        assert baseline.baseline_at == (BASELINE_AT + timedelta(seconds=2)).replace(tzinfo=None)
+        assert baseline.baseline_at == (
+            BASELINE_AT + timedelta(seconds=2)
+        ).replace(tzinfo=None)
         assert baseline.total_equity == "10200.000"
         assert baseline.gross_exposure == "9000.000"
         assert baseline.credential_fingerprint == connection.credential_fingerprint
@@ -302,7 +304,10 @@ def test_unpriceable_balance_persists_unavailable_snapshot_without_baseline(tmp_
         ).all()
         assert len(snapshots) == 1
         assert snapshots[0].payload["risk_valuation"]["status"] == "unavailable"
-        assert snapshots[0].payload["risk_valuation"]["reason_code"] == "account_valuation_rejected"
+        assert (
+            snapshots[0].payload["risk_valuation"]["reason_code"]
+            == "account_valuation_rejected"
+        )
         assert baselines == []
 
 
