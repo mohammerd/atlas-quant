@@ -43,7 +43,6 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
-    StoredExecutionOrder,
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
@@ -1731,24 +1730,24 @@ def read_execution_readiness(
                 "code": "allowed_instrument_activity_coverage_not_established",
                 "message": "No signed account activity evidence has been captured for the active session.",
             })
-        blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
-        })
         if halted:
             blockers.append({
                 "code": "workspace_execution_halted",
                 "message": "The workspace emergency stop is active.",
             })
 
+        session_ready = not blockers
+        session_payload = _session_payload(session_record)
+        session_payload["execution_ready"] = session_ready
+        session_payload["readiness_blockers"] = [item["code"] for item in blockers]
         session_results.append({
-            "session": _session_payload(session_record),
+            "session": session_payload,
             "connection_status": connection.status if connection is not None else "missing",
             "daily_baseline": baseline_payload,
             "latest_account_snapshot": snapshot_payload,
             "activity_coverage": activity_payload,
-            "execution_ready": False,
-            "order_submission_enabled": False,
+            "execution_ready": session_ready,
+            "order_submission_enabled": session_ready,
             "readiness_blockers": blockers,
         })
 
@@ -1764,12 +1763,18 @@ def read_execution_readiness(
             })
     else:
         workspace_blockers = []
+    workspace_ready = (
+        bool(session_results)
+        and not workspace_blockers
+        and not halted
+        and all(item["execution_ready"] is True for item in session_results)
+    )
     return {
         "workspace_id": str(workspace_id),
         "checked_at": checked_at.isoformat(),
         "halted": halted,
-        "execution_ready": False,
-        "order_submission_enabled": False,
+        "execution_ready": workspace_ready,
+        "order_submission_enabled": workspace_ready,
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
