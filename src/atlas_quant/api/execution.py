@@ -115,7 +115,18 @@ class ExecutionOrderRequest(BaseModel):
     order_type: Literal["market", "limit"] = "market"
     limit_price: Decimal | None = None
     time_in_force: Literal["GTC", "IOC", "FOK"] = "GTC"
+    preview_fingerprint: str | None = None
     confirm: bool = False
+
+    @field_validator("preview_fingerprint")
+    @classmethod
+    def valid_preview_fingerprint(cls, value: str | None) -> str | None:
+        if value is not None and (
+            len(value) != 64
+            or any(char not in "0123456789abcdef" for char in value)
+        ):
+            raise ValueError("preview_fingerprint must be a lowercase SHA-256 digest")
+        return value
 
     @field_validator("quantity")
     @classmethod
