@@ -16,11 +16,11 @@ CONNECTION_ID = "connection-1"
 FINGERPRINT = "a" * 64
 
 
-def _order(*, state="filled", executed="0.01", instrument="BTC/USDT", side="buy", created_at=None):
+def _order(*, state="filled", executed="0.01", requested_quantity="0.01", instrument="BTC/USDT", side="buy", created_at=None):
     request = {
         "instrument_id": instrument,
         "side": side,
-        "quantity": "0.01",
+        "quantity": requested_quantity,
     }
     receipt = {
         "client_order_id": "aq-client-1",
@@ -124,7 +124,7 @@ def test_session_reconciliation_handles_sell_and_third_asset_fee():
                 {"asset": "BNB", "free": "0.9998", "locked": "0"},
             ],
         },
-        orders=[_order(instrument="ETH/USDT", side="sell")],
+        orders=[_order(instrument="ETH/USDT", side="sell", executed="0.1", requested_quantity="0.1")],
         fills={
             "order-1": (
                 _fill(
