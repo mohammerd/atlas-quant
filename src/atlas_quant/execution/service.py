@@ -89,10 +89,11 @@ class ExecutionService:
             raise ValueError("account_credential_fingerprint must be a lowercase SHA-256 digest")
         if (account_connection_id is None) != (account_credential_fingerprint is None):
             raise ValueError("account connection and credential fingerprint must be supplied together")
-        if decision.account_evidence_snapshot_id is None or decision.account_evidence_snapshot_hash is None:
-            raise ValueError("a live execution proposal must be bound to a trusted account evidence snapshot")
-        if account_connection_id is None or account_credential_fingerprint is None:
-            raise ValueError("a live execution proposal must be bound to an exchange account")
+        if account_connection_id is not None and (
+            decision.account_evidence_snapshot_id is None
+            or decision.account_evidence_snapshot_hash is None
+        ):
+            raise ValueError("account-bound execution proposals require a trusted account evidence snapshot")
         if request.intent.intent_id != decision.intent_id:
             raise ValueError("pre-trade decision does not match the order intent")
         if decision.intent_fingerprint != order_intent_fingerprint(request.intent):
