@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
@@ -67,6 +68,8 @@ class PreTradeDecision:
     review: ShariahReview | None
     allowed: bool
     intent_fingerprint: str
+    account_evidence_snapshot_id: str | None = None
+    account_evidence_snapshot_hash: str | None = None
 
     def __post_init__(self) -> None:
         if not self.decision_id.strip() or any(c.isspace() for c in self.decision_id):
@@ -125,6 +128,22 @@ class PreTradeDecision:
             self.intent_fingerprint
         ):
             raise ValueError("intent_fingerprint must be the SHA-256 of the evaluated OrderIntent")
+        if self.account_evidence_snapshot_id is not None and (
+            not isinstance(self.account_evidence_snapshot_id, str)
+            or not self.account_evidence_snapshot_id.strip()
+            or len(self.account_evidence_snapshot_id) > 128
+            or any(character.isspace() for character in self.account_evidence_snapshot_id)
+        ):
+            raise ValueError("account_evidence_snapshot_id must be a non-empty identifier")
+        if self.account_evidence_snapshot_hash is not None and (
+            not isinstance(self.account_evidence_snapshot_hash, str)
+            or not _SHA256_PATTERN.fullmatch(self.account_evidence_snapshot_hash)
+        ):
+            raise ValueError("account_evidence_snapshot_hash must be a lowercase SHA-256 digest")
+        if (self.account_evidence_snapshot_id is None) != (
+            self.account_evidence_snapshot_hash is None
+        ):
+            raise ValueError("account evidence snapshot ID and hash must be supplied together")
 
     @property
     def rejection_code(self) -> str | None:
@@ -151,6 +170,8 @@ class PreTradeDecision:
             "decision_id": self.decision_id,
             "intent_id": self.intent_id,
             "intent_fingerprint": self.intent_fingerprint,
+            "account_evidence_snapshot_id": self.account_evidence_snapshot_id,
+            "account_evidence_snapshot_hash": self.account_evidence_snapshot_hash,
             "evaluated_at": self.evaluated_at.isoformat(),
             "allowed": self.allowed,
             "rejection_code": self.rejection_code,
@@ -174,6 +195,117 @@ class PreTradeDecision:
         }
 
 
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, object]) -> PreTradeDecision:
+        """Reconstruct a persisted pre-trade record; never accept it from a client."""
+        if not isinstance(payload, Mapping):
+            raise TypeError("pre-trade payload must be an object")
+
+        def object_field(value: object, field: str) -> Mapping[str, object]:
+            if not isinstance(value, Mapping):
+                raise ValueError(f"{field} must be an object")
+            return value
+
+        def string_field(value: object, field: str) -> str:
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"{field} must be a non-empty string")
+            return value
+
+        def bool_field(value: object, field: str) -> bool:
+            if not isinstance(value, bool):
+                raise ValueError(f"{field} must be a boolean")
+            return value
+
+        def timestamp_field(value: object, field: str) -> datetime:
+            raw = string_field(value, field)
+            try:
+                parsed = datetime.fromisoformat(raw)
+            except ValueError:
+                raise ValueError(f"{field} must be an ISO timestamp") from None
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError(f"{field} must include a timezone")
+            return parsed.astimezone(UTC)
+
+        compliance_payload = object_field(payload.get("compliance"), "compliance")
+        risk_payload = object_field(payload.get("risk"), "risk")
+        review_payload = payload.get("review")
+        review: ShariahReview | None = None
+        if review_payload is not None:
+            review_data = object_field(review_payload, "review")
+            review = ShariahReview(
+                instrument_id=string_field(review_data.get("instrument_id"), "review.instrument_id"),
+                status=ReviewStatus(string_field(review_data.get("status"), "review.status")),
+                reviewer=string_field(review_data.get("reviewer"), "review.reviewer"),
+                methodology=string_field(review_data.get("methodology"), "review.methodology"),
+                decision_reference=string_field(
+                    review_data.get("decision_reference"), "review.decision_reference"
+                ),
+                reviewed_at=timestamp_field(review_data.get("reviewed_at"), "review.reviewed_at"),
+                expires_at=timestamp_field(review_data.get("expires_at"), "review.expires_at"),
+                transaction_scope=string_field(
+                    review_data.get("transaction_scope"), "review.transaction_scope"
+                ),
+            )
+
+        applied_rules = risk_payload.get("applied_rules")
+        rejection_codes = risk_payload.get("rejection_codes")
+        if not isinstance(applied_rules, list) or not all(
+            isinstance(value, str) for value in applied_rules
+        ):
+            raise ValueError("risk.applied_rules must be a list of strings")
+        if not isinstance(rejection_codes, list) or not all(
+            isinstance(value, str) for value in rejection_codes
+        ):
+            raise ValueError("risk.rejection_codes must be a list of strings")
+
+        risk = RiskDecision(
+            decision_id=string_field(risk_payload.get("decision_id"), "risk.decision_id"),
+            intent_id=string_field(risk_payload.get("intent_id"), "risk.intent_id"),
+            outcome=RiskOutcome(string_field(risk_payload.get("outcome"), "risk.outcome")),
+            evaluated_at=timestamp_field(risk_payload.get("evaluated_at"), "risk.evaluated_at"),
+            policy_version=string_field(risk_payload.get("policy_version"), "risk.policy_version"),
+            applied_rules=tuple(applied_rules),
+            rejection_codes=tuple(rejection_codes),
+            explanation=string_field(risk_payload.get("explanation"), "risk.explanation"),
+        )
+        compliance = ComplianceDecision(
+            policy_checks_passed=bool_field(
+                compliance_payload.get("policy_checks_passed"),
+                "compliance.policy_checks_passed",
+            ),
+            code=string_field(compliance_payload.get("code"), "compliance.code"),
+            explanation=string_field(
+                compliance_payload.get("explanation"), "compliance.explanation"
+            ),
+            policy_version=string_field(
+                compliance_payload.get("policy_version"), "compliance.policy_version"
+            ),
+            review_required=bool_field(
+                compliance_payload.get("review_required"), "compliance.review_required"
+            ),
+        )
+        return cls(
+            decision_id=string_field(payload.get("decision_id"), "decision_id"),
+            intent_id=string_field(payload.get("intent_id"), "intent_id"),
+            evaluated_at=timestamp_field(payload.get("evaluated_at"), "evaluated_at"),
+            compliance_decision=compliance,
+            risk_decision=risk,
+            review=review,
+            allowed=bool_field(payload.get("allowed"), "allowed"),
+            intent_fingerprint=string_field(
+                payload.get("intent_fingerprint"), "intent_fingerprint"
+            ),
+            account_evidence_snapshot_id=(
+                string_field(payload.get("account_evidence_snapshot_id"), "account_evidence_snapshot_id")
+                if payload.get("account_evidence_snapshot_id") is not None else None
+            ),
+            account_evidence_snapshot_hash=(
+                string_field(payload.get("account_evidence_snapshot_hash"), "account_evidence_snapshot_hash")
+                if payload.get("account_evidence_snapshot_hash") is not None else None
+            ),
+        )
+
+
 def evaluate_pretrade(
     intent: OrderIntent,
     review: ShariahReview | None,
@@ -182,6 +314,8 @@ def evaluate_pretrade(
     *,
     decision_id: str,
     shariah_policy: ShariahPolicy | None = None,
+    account_evidence_snapshot_id: str | None = None,
+    account_evidence_snapshot_hash: str | None = None,
 ) -> PreTradeDecision:
     """Run both gates; a paper order is eligible only when both approve."""
     policy = shariah_policy if shariah_policy is not None else ShariahPolicy()
@@ -206,4 +340,6 @@ def evaluate_pretrade(
         review=review,
         allowed=allowed,
         intent_fingerprint=order_intent_fingerprint(intent),
+        account_evidence_snapshot_id=account_evidence_snapshot_id,
+        account_evidence_snapshot_hash=account_evidence_snapshot_hash,
     )
