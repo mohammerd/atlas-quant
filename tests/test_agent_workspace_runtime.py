@@ -151,6 +151,43 @@ def test_workspace_manifest_rejects_dataset_path_traversal(tmp_path, monkeypatch
         factory(workspace_id)
 
 
+def test_workspace_directory_rejects_symlink_alias_to_another_workspace(tmp_path, monkeypatch):
+    _, target_workspace_id = make_workspace(tmp_path)
+    aliased_workspace_id = uuid4()
+    (tmp_path / str(aliased_workspace_id)).symlink_to(
+        tmp_path / str(target_workspace_id),
+        target_is_directory=True,
+    )
+    monkeypatch.setenv("ATLAS_AGENT_WORKSPACE_ROOT", str(tmp_path))
+    configure_provider(monkeypatch)
+
+    factory = workspace_runtime.build_runtime_factory()
+    with pytest.raises(FileNotFoundError, match="must not be a symlink"):
+        factory(aliased_workspace_id)
+
+
+def test_workspace_manifest_rejects_dataset_ids_that_normalize_to_duplicates(tmp_path, monkeypatch):
+    workspace_dir, workspace_id = make_workspace(tmp_path)
+    write_bars(workspace_dir / "datasets" / "other.csv", make_bars())
+    (workspace_dir / "workspace.json").write_text(
+        json.dumps(
+            {
+                "datasets": {
+                    "btc": "datasets/btc.csv",
+                    " btc ": "datasets/other.csv",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ATLAS_AGENT_WORKSPACE_ROOT", str(tmp_path))
+    configure_provider(monkeypatch)
+
+    factory = workspace_runtime.build_runtime_factory()
+    with pytest.raises(ValueError, match="unique after normalization"):
+        factory(workspace_id)
+
+
 def test_workspace_manifest_rejects_unknown_fields(tmp_path, monkeypatch):
     _, workspace_id = make_workspace(tmp_path)
     workspace_dir = tmp_path / str(workspace_id)
