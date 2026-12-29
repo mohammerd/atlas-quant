@@ -277,3 +277,84 @@ def test_binance_testnet_order_permission_rejects_invalid_quote_amount():
     for amount in ("0", "-1", "NaN", "Infinity", "not-a-number"):
         with pytest.raises(ValueError, match="positive decimal"):
             client.test_spot_order_permission(quote_order_qty=amount)
+
+
+def test_binance_all_orders_uses_signed_bounded_spot_get_request():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        params = parse_qs(parsed.query)
+        signature = params.pop("signature")[0]
+        unsigned_query = request.full_url.split("?", 1)[1].rsplit("&signature=", 1)[0]
+        expected = hmac.new(b"private-secret", unsigned_query.encode(), hashlib.sha256).hexdigest()
+        headers = {key.casefold(): value for key, value in request.header_items()}
+        seen.update({
+            "method": request.method,
+            "path": parsed.path,
+            "symbol": params["symbol"][0],
+            "start_time": params["startTime"][0],
+            "end_time": params["endTime"][0],
+            "limit": params["limit"][0],
+            "signature_valid": hmac.compare_digest(signature, expected),
+            "api_key": headers["x-mbx-apikey"],
+            "timeout": timeout,
+        })
+        return b'[{"symbol":"BTCUSDT","orderId":1001,"time":1777000000000}]'
+
+    client = BinanceSpotReadOnlyClient(
+        "public-key",
+        "private-secret",
+        clock_ms=lambda: 1_777_000_000_000,
+        transport=transport,
+    )
+    rows = client.fetch_all_orders(
+        "btcusdt", start_time_ms=1_777_000_000_000, end_time_ms=1_777_000_000_500, limit=25
+    )
+
+    assert rows[0]["orderId"] == 1001
+    assert seen == {
+        "method": "GET",
+        "path": "/api/v3/allOrders",
+        "symbol": "BTCUSDT",
+        "start_time": "1777000000000",
+        "end_time": "1777000000500",
+        "limit": "25",
+        "signature_valid": True,
+        "api_key": "public-key",
+        "timeout": 15.0,
+    }
+
+
+def test_binance_my_trades_supports_time_bounded_reads_without_cursor_mix():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        params = parse_qs(parsed.query)
+        seen.update({"path": parsed.path, "params": params, "method": request.method})
+        return b'[{"symbol":"BTCUSDT","id":7,"orderId":9,"time":1777000000000}]'
+
+    client = BinanceSpotReadOnlyClient(
+        "public-key",
+        "private-secret",
+        clock_ms=lambda: 1_777_000_000_000,
+        transport=transport,
+    )
+    rows = client.fetch_my_trades(
+        "BTCUSDT", start_time_ms=1_777_000_000_000, end_time_ms=1_777_000_000_500, limit=10
+    )
+
+    assert rows[0]["id"] == 7
+    assert seen["path"] == "/api/v3/myTrades"
+    assert seen["method"] == "GET"
+    assert seen["params"]["startTime"] == ["1777000000000"]
+    assert seen["params"]["endTime"] == ["1777000000500"]
+    with pytest.raises(ValueError, match="cannot be combined"):
+        client.fetch_my_trades(
+            "BTCUSDT",
+            from_id=1,
+            start_time_ms=1_777_000_000_000,
+            end_time_ms=1_777_000_000_500,
+        )
+
