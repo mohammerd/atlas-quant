@@ -21,7 +21,7 @@ _SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
 
 def _bus(request: Request) -> RedisMarketDataBus:
     bus = getattr(request.app.state, "market_data_bus", None)
-    if not isinstance(bus, RedisMarketDataBus):
+    if bus is None or any(not callable(getattr(bus, method, None)) for method in ("ping", "latest", "latest_stream_id", "read_events")):
         raise HTTPException(
             status_code=503,
             detail={"status": "unavailable", "dependency": "shared_market_data", "reason": "not_configured"},
@@ -91,9 +91,14 @@ async def stream_shared_market_events(
     if not selected_types or not selected_types.issubset(allowed_types):
         raise HTTPException(status_code=422, detail="event_types must contain ticker, candle, trade or book")
     bus = _bus(request)
+    last_event_id = request.headers.get("last-event-id")
+    if last_event_id is not None and (
+        len(last_event_id) > 32 or not re.fullmatch(r"^[0-9]{1,20}-[0-9]{1,10}$", last_event_id)
+    ):
+        raise HTTPException(status_code=400, detail="Last-Event-ID is invalid")
 
     async def generate() -> AsyncIterator[str]:
-        cursor = request.headers.get("last-event-id")
+        cursor = last_event_id
         if not cursor:
             try:
                 cursor = await bus.latest_stream_id(exchange)
