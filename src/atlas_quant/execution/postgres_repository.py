@@ -190,9 +190,20 @@ class PostgreSQLExecutionRepository:
         pretrade_json: str,
         allowed: bool,
         now: datetime,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
     ) -> ExecutionRecord:
         if not workspace_id.strip():
             raise ValueError("workspace_id is required")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
+        if account_connection_id is not None and (
+            not account_connection_id.strip()
+            or len(account_connection_id) > 128
+            or len(account_credential_fingerprint or "") != 64
+            or any(char not in "0123456789abcdef" for char in account_credential_fingerprint or "")
+        ):
+            raise ValueError("account binding must contain a valid connection ID and SHA-256 fingerprint")
         state = ExecutionState.AWAITING_APPROVAL if allowed else ExecutionState.BLOCKED
         with self._session_factory() as db, db.begin():
             parsed_workspace = self._workspace_lock(db, workspace_id)
@@ -209,6 +220,13 @@ class PostgreSQLExecutionRepository:
                     raise ExecutionIntegrityError(
                         "intent_id already exists in this workspace with a different payload"
                     )
+                if account_connection_id is not None and (
+                    existing.account_connection_id != account_connection_id
+                    or existing.account_credential_fingerprint != account_credential_fingerprint
+                ):
+                    raise ExecutionIntegrityError(
+                        "intent_id already exists with different exchange account credentials"
+                    )
                 return self._record(existing)
             record = StoredExecutionOrder(
                 order_id=order_id,
@@ -221,6 +239,8 @@ class PostgreSQLExecutionRepository:
                 state=state.value,
                 created_at=now.astimezone(UTC),
                 updated_at=now.astimezone(UTC),
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
             db.add(record)
             db.flush()
@@ -230,7 +250,13 @@ class PostgreSQLExecutionRepository:
                 workspace_id=parsed_workspace,
                 event_type="proposal_created",
                 occurred_at=now,
-                payload={"state": state.value, "fingerprint": fingerprint, "allowed": allowed},
+                payload={
+                    "state": state.value,
+                    "fingerprint": fingerprint,
+                    "allowed": allowed,
+                    "account_connection_id": account_connection_id,
+                    "account_credential_fingerprint": account_credential_fingerprint,
+                },
             )
             return self._record(record)
 
