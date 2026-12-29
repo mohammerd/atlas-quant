@@ -204,6 +204,7 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
     FakeBinanceBaselineClient.observed_at = BASELINE_AT
     FrozenDateTime.current = BASELINE_AT
     FakeBinanceBaselineClient.unpriceable = False
+    FakeBinanceBaselineClient.symbol_universe_unavailable = False
     monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
     monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
     monkeypatch.setattr(daily_account_baselines, "_utc_now", lambda: BASELINE_AT + timedelta(minutes=2))
