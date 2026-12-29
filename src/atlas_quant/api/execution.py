@@ -543,16 +543,37 @@ def _build_testnet_order_pretrade(
     )
     evidence = {
         "environment": "testnet",
+        "session_id": str(session.id),
+        "session_started_at": _aware_utc(session.started_at).isoformat(),
+        "baseline_snapshot_hash": session.baseline_snapshot_hash,
         "account_connection_id": str(connection.id),
         "quote_currency": quote_currency,
         "instrument_id": body.instrument_id,
-        "reference_price": format(valuation.current_price, "f"),
+        "order_reference_price": format(reference_price, "f"),
+        "current_market_mark": format(valuation.current_price, "f"),
+        "account_observed_at": account_observed_at.isoformat(),
+        "market_data_at": valuation.market_data_at.isoformat(),
         "account_equity": format(valuation.total_equity, "f"),
         "session_start_equity": format(session_start_equity, "f"),
         "peak_equity": format(peak_equity, "f"),
         "available_quote_balance": format(valuation.available_quote_balance, "f"),
         "available_base_quantity": format(available_base, "f"),
-        "market_data_at": valuation.market_data_at.isoformat(),
+        "gross_exposure": format(valuation.current_gross_exposure, "f"),
+        "asset_valuation": [
+            {
+                "asset": item.asset,
+                "available_quantity": format(item.available_quantity, "f"),
+                "locked_quantity": format(item.locked_quantity, "f"),
+                "unit_price": format(item.unit_price, "f"),
+                "available_value": format(item.available_value, "f"),
+                "total_value": format(item.total_value, "f"),
+            }
+            for item in valuation.assets
+        ],
+        "market_prices": {
+            symbol: format(price, "f")
+            for symbol, price in price_snapshot.prices
+        },
         "exclusive_atlas_control_acknowledged": True,
         "daily_loss_scope": "session_start_equity_only",
         "daily_activity_history": "not_established; agent and mandate execution remain disabled",
@@ -1148,6 +1169,7 @@ def execute_testnet_order(
             decision,
             adapter,
             workspace_id=str(workspace_id),
+            account_evidence=evidence,
             now=datetime.now(UTC),
         )
         db.commit()
