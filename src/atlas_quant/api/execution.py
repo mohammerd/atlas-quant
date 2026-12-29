@@ -141,8 +141,9 @@ class ExecutionOrderRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
+        "utc_day_baseline_and_complete_account_activity_history_not_established",
+        "standing_mandate_and_agent_execution_remain_disabled",
+        "production_execution_not_enabled",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -247,23 +248,6 @@ def _aware_utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
-
-
-def _request_fingerprint_fields(payload: dict[str, object]) -> dict[str, object]:
-    """Return stable user-authored order terms, excluding server market evidence."""
-    return {
-        key: payload.get(key)
-        for key in (
-            "intent_id",
-            "instrument_id",
-            "side",
-            "quantity",
-            "quote_currency",
-            "order_type",
-            "limit_price",
-            "time_in_force",
-        )
-    }
 
 
 def _session_and_connection(
@@ -395,11 +379,20 @@ def _build_testnet_order_pretrade(
         _verify_exchange_permissions("binance_spot", clients)
         account = client.fetch_account()
         account_observed_at = datetime.now(UTC)
-        current_universe = client.fetch_spot_symbol_universe()
-        if current_universe.get(symbol) != (base_asset, quote_currency):
+        try:
+            current_pair = client.verify_spot_symbol_trading(symbol)
+        except BinanceReadOnlyError as exc:
             raise HTTPException(
                 status_code=409,
-                detail={"code": "instrument_not_currently_spot_enabled"},
+                detail={
+                    "code": "instrument_not_currently_spot_trading",
+                    "message": str(exc),
+                },
+            ) from exc
+        if current_pair != (base_asset, quote_currency):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "instrument_not_currently_spot_trading"},
             )
         open_orders = client.fetch_open_orders()
     except HTTPException:
@@ -534,6 +527,36 @@ def _build_testnet_order_pretrade(
         limit_price=body.limit_price,
         time_in_force=body.time_in_force,
     )
+    try:
+        exact_order_validation = client.test_spot_order(
+            symbol=symbol,
+            side=body.side.upper(),
+            order_type=body.order_type.upper(),
+            quantity=format(body.quantity, "f"),
+            price=format(body.limit_price, "f") if body.limit_price is not None else None,
+            time_in_force=body.time_in_force,
+        )
+    except BinanceReadOnlyError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "testnet_order_filter_rejected",
+                "message": str(exc),
+            },
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "testnet_order_request_invalid", "message": str(exc)},
+        ) from exc
+    if (
+        exact_order_validation.get("validated") is not True
+        or exact_order_validation.get("matching_engine_submission") is not False
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_order_validation_unavailable"},
+        )
     decision = evaluate_pretrade(
         intent,
         None,
@@ -574,6 +597,7 @@ def _build_testnet_order_pretrade(
             symbol: format(price, "f")
             for symbol, price in price_snapshot.prices
         },
+        "exact_order_validation": exact_order_validation,
         "exclusive_atlas_control_acknowledged": True,
         "daily_loss_scope": "session_start_equity_only",
         "daily_activity_history": "not_established; agent and mandate execution remain disabled",
