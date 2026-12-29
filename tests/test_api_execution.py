@@ -385,7 +385,7 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
         assert session["peak_equity"] == "7000"
         assert session["status"] == "active"
         assert session["execution_ready"] is False
-        assert "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk" in result["readiness_blockers"]
+        assert "utc_day_baseline_and_complete_account_activity_history_not_established" in result["readiness_blockers"]
         assert result["baseline_snapshot_hash"]
         assert "credential" not in str(result).lower()
         assert fake.calls == ["symbol_universe"]
