@@ -46,7 +46,7 @@ def _json_payload(raw: bytes) -> object:
 class BitgetUTAClient:
     """Bitget UTA client with separate-key account reads and Spot trade access."""
 
-    __slots__ = ("_api_key", "_api_secret", "_passphrase", "_timeout", "_transport", "_clock_ms", "_account_scope_verified", "_trade_scope_verified")
+    __slots__ = ("_api_key", "_api_secret", "_passphrase", "_environment", "_timeout", "_transport", "_clock_ms", "_account_scope_verified", "_trade_scope_verified")
 
     def __init__(
         self,
@@ -54,6 +54,7 @@ class BitgetUTAClient:
         api_secret: str,
         passphrase: str,
         *,
+        environment: str = "production",
         timeout: float = 15.0,
         transport: Callable[[Request, float], bytes] | None = None,
         clock_ms: Callable[[], int] | None = None,
@@ -65,9 +66,12 @@ class BitgetUTAClient:
         ):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        if environment not in {"production", "demo"}:
+            raise ValueError("Bitget environment must be production or demo")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         self._api_key = api_key.strip()
+        self._environment = environment
         self._api_secret = api_secret.strip().encode("utf-8")
         self._passphrase = passphrase.strip()
         self._timeout = timeout
@@ -77,7 +81,12 @@ class BitgetUTAClient:
         self._trade_scope_verified = False
 
     def __repr__(self) -> str:
-        return f"BitgetUTAClient(timeout={self._timeout!r}, mode='spot_trade_only')"
+        return f"BitgetUTAClient(environment={self._environment!r}, timeout={self._timeout!r}, mode='spot_trade_only')"
+
+    @property
+    def environment(self) -> str:
+        """Return the configured Bitget UTA environment without exposing credentials."""
+        return self._environment
 
     def fetch_account_info(self) -> dict[str, object]:
         """Read account key permission metadata and IP allowlist."""
@@ -402,19 +411,23 @@ class BitgetUTAClient:
             hashlib.sha256,
         ).digest()
         signature = base64.b64encode(digest).decode("ascii")
+        headers = {
+            "ACCESS-KEY": self._api_key,
+            "ACCESS-SIGN": signature,
+            "ACCESS-PASSPHRASE": self._passphrase,
+            "ACCESS-TIMESTAMP": timestamp,
+            "locale": "en-US",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "atlas-quant/0.1.0",
+        }
+        if self._environment == "demo":
+            # Bitget requires Demo API keys and this header for Demo Trading REST.
+            headers["paptrading"] = "1"
         request = Request(
             f"{_BASE_URL}{request_path}",
             data=body_text.encode("utf-8") if body_text else None,
-            headers={
-                "ACCESS-KEY": self._api_key,
-                "ACCESS-SIGN": signature,
-                "ACCESS-PASSPHRASE": self._passphrase,
-                "ACCESS-TIMESTAMP": timestamp,
-                "locale": "en-US",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "atlas-quant/0.1.0",
-            },
+            headers=headers,
             method=method,
         )
         try:

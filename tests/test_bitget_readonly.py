@@ -60,6 +60,52 @@ def test_bitget_uta_assets_uses_signed_get_and_expected_read_endpoint():
     assert not hasattr(client, "withdraw")
 
 
+def test_bitget_demo_requests_include_paptrading_header():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        headers = {key.casefold(): value for key, value in request.header_items()}
+        seen.update(headers)
+        return json.dumps({
+            "code": "00000",
+            "msg": "success",
+            "data": {"assets": []},
+        }).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "demo-key", "demo-secret", "demo-passphrase",
+        environment="demo", transport=transport,
+    )
+    assert client.environment == "demo"
+    client.fetch_account_assets()
+    assert seen["paptrading"] == "1"
+    assert seen["access-key"] == "demo-key"
+
+
+def test_bitget_production_requests_do_not_set_demo_header():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        seen.update({key.casefold(): value for key, value in request.header_items()})
+        return json.dumps({
+            "code": "00000",
+            "msg": "success",
+            "data": {"assets": []},
+        }).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "live-key", "live-secret", "live-passphrase",
+        environment="production", transport=transport,
+    )
+    client.fetch_account_assets()
+    assert "paptrading" not in seen
+
+
+def test_bitget_client_rejects_unknown_environment():
+    with pytest.raises(ValueError, match="production or demo"):
+        BitgetUTAReadOnlyClient("key", "secret", "passphrase", environment="testnet")
+
+
 def test_bitget_account_read_key_requires_read_only_uta_management_only():
     calls = []
 

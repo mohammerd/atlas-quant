@@ -53,7 +53,7 @@ router = APIRouter(
 
 ExchangeName = Literal["binance_spot", "bitget_uta"]
 BinanceKeyType = Literal["hmac", "ed25519"]
-ExchangeEnvironment = Literal["production", "testnet"]
+ExchangeEnvironment = Literal["production", "testnet", "demo"]
 
 
 class ExchangeConnectionCreate(BaseModel):
@@ -89,8 +89,8 @@ class ExchangeConnectionCreate(BaseModel):
     @model_validator(mode="after")
     def validate_provider_credentials(self) -> ExchangeConnectionCreate:
         if self.exchange == "bitget_uta":
-            if self.environment != "production":
-                raise ValueError("Bitget UTA currently supports production accounts only")
+            if self.environment not in {"production", "demo"}:
+                raise ValueError("Bitget UTA supports production or demo accounts only")
             if any(value is None for value in (
                 self.api_passphrase,
                 self.trade_api_key,
@@ -102,13 +102,16 @@ class ExchangeConnectionCreate(BaseModel):
                 )
             if self.api_key.get_secret_value() == self.trade_api_key.get_secret_value():
                 raise ValueError("Bitget account and trading permissions require separate API keys")
-        elif any(value is not None for value in (
-            self.api_passphrase,
-            self.trade_api_key,
-            self.trade_api_secret,
-            self.trade_api_passphrase,
-        )):
-            raise ValueError("Bitget passphrases and the separate trade key are only valid for Bitget UTA")
+        else:
+            if self.environment not in {"production", "testnet"}:
+                raise ValueError("Binance Spot supports production or testnet environments only")
+            if any(value is not None for value in (
+                self.api_passphrase,
+                self.trade_api_key,
+                self.trade_api_secret,
+                self.trade_api_passphrase,
+            )):
+                raise ValueError("Bitget passphrases and the separate trade key are only valid for Bitget UTA")
         return self
 
 
@@ -292,6 +295,7 @@ def _credential_dict(request: ExchangeConnectionCreate) -> dict[str, str]:
         assert request.trade_api_key is not None
         assert request.trade_api_secret is not None
         assert request.trade_api_passphrase is not None
+        values["api_environment"] = request.environment
         values.update({
             "account_api_passphrase": request.api_passphrase.get_secret_value().strip(),
             "trade_api_key": request.trade_api_key.get_secret_value().strip(),
@@ -352,15 +356,20 @@ def _clients_for(exchange: str, credentials: dict[str, str]) -> ExchangeClients:
         )
         return ExchangeClients(account=client, trading=client)
     if exchange == "bitget_uta":
+        environment = credentials.get("api_environment", "production")
+        if environment not in {"production", "demo"}:
+            raise HTTPException(status_code=409, detail="Stored Bitget environment is invalid")
         account_client = BitgetUTAClient(
             credentials["api_key"],
             credentials["api_secret"],
             credentials["account_api_passphrase"],
+            environment=environment,
         )
         trading_client = BitgetUTAClient(
             credentials["trade_api_key"],
             credentials["trade_api_secret"],
             credentials["trade_api_passphrase"],
+            environment=environment,
         )
         return ExchangeClients(account=account_client, trading=trading_client)
     raise HTTPException(status_code=422, detail="Unsupported exchange provider")
@@ -400,7 +409,7 @@ def _verify_exchange_permissions(
             "Bitget account-read and trade keys do not belong to the same account"
         )
     return {
-        "environment": "production",
+        "environment": account_client.environment,
         "account_key": account_report,
         "trade_key": trade_report,
         "same_account": True,
@@ -449,8 +458,11 @@ def _read_account_snapshot(
     account_data = account.get("data")
     return {
         "exchange": exchange,
-        "environment": "production",
-        "account_scope": "Bitget Unified Trading Account",
+        "environment": account_client.environment,
+        "account_scope": (
+            "Bitget UTA Demo" if account_client.environment == "demo"
+            else "Bitget Unified Trading Account"
+        ),
         "account_mode": settings_data.get("accountMode") if isinstance(settings_data, dict) else None,
         "account_level": settings_data.get("accountLevel") if isinstance(settings_data, dict) else None,
         "equity_usd": str(account_data.get("accountEquity", "0")) if isinstance(account_data, dict) else "0",
@@ -583,7 +595,7 @@ def _connection_response(record: StoredExchangeConnection) -> ExchangeConnection
         exchange=record.exchange,
         environment=(
             record.permission_summary.get("environment", "production")
-            if record.permission_summary.get("environment") in {"production", "testnet"}
+            if record.permission_summary.get("environment") in {"production", "testnet", "demo"}
             else "production"
         ),
         label=record.label,
@@ -636,16 +648,21 @@ def create_exchange_connection(
         raise HTTPException(status_code=422, detail="Connection label must not be blank")
     fingerprint_material = credentials["api_key"] + "|" + credentials.get("trade_api_key", "")
     legacy_fingerprint: str | None = None
-    if body.exchange == "binance_spot":
-        environment = credentials.get("api_environment", "production")
-        fingerprint_material = f"binance_spot|{environment}|{fingerprint_material}"
-        if environment == "production":
-            # Recognize pre-environment Binance records so existing production
-            # connections remain unique and can be safely reconnected in place.
-            legacy_fingerprint = credential_fingerprint(
-                credentials["api_key"] + "|" + credentials.get("trade_api_key", ""),
-                key,
-            )
+    environment = credentials.get("api_environment", body.environment)
+    fingerprint_material = f"{body.exchange}|{environment}|{fingerprint_material}"
+    if body.exchange == "binance_spot" and environment == "production":
+        # Recognize pre-environment Binance records so existing production
+        # connections remain unique when reconnecting an existing account.
+        legacy_fingerprint = credential_fingerprint(
+            credentials["api_key"] + "|" + credentials.get("trade_api_key", ""),
+            key,
+        )
+    elif body.exchange == "bitget_uta" and environment == "production":
+        # Preserve the pre-environment Bitget credential identity for existing links.
+        legacy_fingerprint = credential_fingerprint(
+            credentials["api_key"] + "|" + credentials.get("trade_api_key", ""),
+            key,
+        )
     fingerprint = credential_fingerprint(fingerprint_material, key)
     lookup_fingerprints = [fingerprint]
     if legacy_fingerprint is not None:
@@ -964,7 +981,7 @@ def read_exchange_activity(
     db.commit()
     return {
         "exchange": record.exchange,
-        "environment": clients.account.environment if isinstance(clients.account, BinanceSpotClient) else "production",
+        "environment": clients.account.environment,
         "symbol": symbol.upper(),
         "orders": orders[:100],
         "fills": fills[:100],
