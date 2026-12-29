@@ -21,6 +21,7 @@ from atlas_quant.api.exchange_connections import (
     _decrypt_connection,
     _encryption_key,
     _read_account_snapshot,
+    _spot_symbol_universe_from_snapshot,
     _verify_exchange_permissions,
 )
 from atlas_quant.api.models import (
@@ -172,7 +173,7 @@ def _capture_connection_baseline(
             # account snapshot. This is a point-in-time registry seed for later
             # activity reconciliation; it is not by itself proof that no market
             # was listed and delisted between registry observations.
-            spot_symbol_universe = clients.account.fetch_spot_symbol_universe()
+            spot_symbol_universe = _spot_symbol_universe_from_snapshot(snapshot)
             risk_valuation = _build_testnet_risk_valuation_evidence(
                 raw_account,
                 clients.account,
