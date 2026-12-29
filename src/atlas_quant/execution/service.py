@@ -97,7 +97,7 @@ class ExecutionService:
                 "pre-trade gates did not evaluate this exact order intent; re-run both gates"
             )
         timestamp = self._now(now)
-        fingerprint = execution_fingerprint(request, decision)
+        fingerprint = execution_fingerprint(request, decision, account_evidence=account_evidence)
         request_json = json.dumps(
             request.to_payload(), sort_keys=True, separators=(",", ":"), allow_nan=False
         )
@@ -351,6 +351,7 @@ class ExecutionService:
         adapter: BrokerAdapter,
         *,
         workspace_id: str,
+        account_evidence: dict[str, object] | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Submit once after approval; uncertain results are reconciled, not retried."""
@@ -372,7 +373,7 @@ class ExecutionService:
         age = timestamp - decision.evaluated_at
         if age < timedelta(0) or age > timedelta(seconds=self.max_pretrade_age_seconds):
             raise ExecutionApprovalError("pre-trade decision is stale; create and approve a fresh proposal")
-        if execution_fingerprint(request, decision) != record.fingerprint:
+        if execution_fingerprint(request, decision, account_evidence=account_evidence) != record.fingerprint:
             raise ExecutionApprovalError("order or gate evidence changed after approval")
         if json.dumps(request.to_payload(), sort_keys=True, separators=(",", ":")) != record.request_json:
             raise ExecutionApprovalError("request does not match the persisted proposal")
