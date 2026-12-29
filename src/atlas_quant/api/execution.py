@@ -330,7 +330,7 @@ def _session_and_connection(
         workspace_id,
         connection_id,
         "binance_spot",
-        baseline.captured_at,
+        _aware_utc(baseline.captured_at),
         baseline.payload,
     )
     if recalculated_hash != baseline.content_hash:
@@ -395,6 +395,12 @@ def _build_testnet_order_pretrade(
         _verify_exchange_permissions("binance_spot", clients)
         account = client.fetch_account()
         account_observed_at = datetime.now(UTC)
+        current_universe = client.fetch_spot_symbol_universe()
+        if current_universe.get(symbol) != (base_asset, quote_currency):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "instrument_not_currently_spot_enabled"},
+            )
         open_orders = client.fetch_open_orders()
     except HTTPException:
         raise
@@ -987,7 +993,8 @@ def _same_idempotent_order(record, body: ExecutionOrderRequest) -> bool:
     try:
         saved = json.loads(record.request_json)
         return (
-            saved.get("intent_id") == str(body.intent_id)
+            record.account_connection_id == str(body.connection_id)
+            and saved.get("intent_id") == str(body.intent_id)
             and saved.get("instrument_id") == body.instrument_id
             and saved.get("side") == body.side
             and Decimal(str(saved.get("quantity"))) == body.quantity
@@ -1097,6 +1104,15 @@ def execute_testnet_order(
             body=body,
             now=datetime.now(UTC),
         )
+        adapter = None
+        if decision.allowed:
+            # Reverify the Testnet write capability before recording approval.
+            adapter = build_binance_testnet_adapter(
+                db,
+                settings=request.app.state.settings,
+                workspace_id=workspace_id,
+                connection_id=connection.id,
+            )
         proposal = service.propose(
             execution_request,
             decision,
@@ -1112,13 +1128,7 @@ def execute_testnet_order(
             return _execution_response(blocked, evidence=evidence)
 
         # The POST itself is the authenticated human's explicit approval action.
-        # The credential/account binding is persisted before a broker adapter is built.
-        adapter = build_binance_testnet_adapter(
-            db,
-            settings=request.app.state.settings,
-            workspace_id=workspace_id,
-            connection_id=connection.id,
-        )
+        # The credential/account binding is persisted before broker submission.
         service.approve(
             proposal.order_id,
             workspace_id=str(workspace_id),
