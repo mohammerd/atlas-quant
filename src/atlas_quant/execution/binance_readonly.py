@@ -304,6 +304,64 @@ class BinanceSpotClient:
             "quote_order_qty": format(amount, "f"),
         }
 
+    def test_spot_order(
+        self,
+        *,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: str,
+        price: str | None = None,
+        time_in_force: str = "GTC",
+    ) -> dict[str, object]:
+        """Validate the exact Spot order on Testnet without matching or execution."""
+        if self._environment != "testnet":
+            raise ValueError("Testnet order validation requires environment='testnet'")
+        ticker = _symbol(symbol)
+        if side not in {"BUY", "SELL"}:
+            raise ValueError("side must be BUY or SELL")
+        if order_type not in {"MARKET", "LIMIT"}:
+            raise ValueError("order_type must be MARKET or LIMIT")
+        try:
+            amount = Decimal(quantity)
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("quantity must be a positive decimal string") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("quantity must be a positive decimal string")
+        params = [
+            ("symbol", ticker),
+            ("side", side),
+            ("type", order_type),
+            ("quantity", format(amount, "f")),
+        ]
+        if order_type == "LIMIT":
+            try:
+                limit_price = Decimal(price) if price is not None else Decimal(0)
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError("limit orders require a positive price") from None
+            if not limit_price.is_finite() or limit_price <= 0:
+                raise ValueError("limit orders require a positive price")
+            if time_in_force not in {"GTC", "IOC", "FOK"}:
+                raise ValueError("time_in_force must be GTC, IOC or FOK")
+            params.extend([
+                ("price", format(limit_price, "f")),
+                ("timeInForce", time_in_force),
+            ])
+        elif price is not None:
+            raise ValueError("market orders must not specify a price")
+        payload = self._signed_order_request("POST", "/api/v3/order/test", params)
+        if not isinstance(payload, dict):
+            raise BinanceReadOnlyError("Binance returned an unexpected Testnet order-test response")
+        return {
+            "validated": True,
+            "matching_engine_submission": False,
+            "symbol": ticker,
+            "side": side,
+            "order_type": order_type,
+            "quantity": format(amount, "f"),
+            "price": format(limit_price, "f") if order_type == "LIMIT" else None,
+        }
+
     def fetch_account(self) -> dict[str, object]:
         """Read the authenticated Binance Spot account and balances."""
         payload = self._get("/api/v3/account", signed=True)
@@ -354,6 +412,33 @@ class BinanceSpotClient:
         if not result:
             raise BinanceReadOnlyError("Binance Spot exchange-info contains no tradable Spot symbols")
         return dict(sorted(result.items()))
+
+    def verify_spot_symbol_trading(self, symbol: str) -> tuple[str, str]:
+        """Require one exact Spot symbol whose current exchange status is TRADING."""
+        ticker = _symbol(symbol)
+        payload = self._get(
+            "/api/v3/exchangeInfo",
+            signed=False,
+            params=[("symbol", ticker)],
+        )
+        rows = payload.get("symbols") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise BinanceReadOnlyError("Binance returned incomplete metadata for the requested Spot symbol")
+        row = rows[0]
+        base_asset = row.get("baseAsset")
+        quote_asset = row.get("quoteAsset")
+        if (
+            row.get("symbol") != ticker
+            or row.get("status") != "TRADING"
+            or row.get("isSpotTradingAllowed") is not True
+            or not isinstance(base_asset, str)
+            or not re.fullmatch(r"[A-Z0-9]{2,20}", base_asset)
+            or not isinstance(quote_asset, str)
+            or not re.fullmatch(r"[A-Z0-9]{2,20}", quote_asset)
+            or ticker != base_asset + quote_asset
+        ):
+            raise BinanceReadOnlyError("Binance Spot symbol is not currently eligible for trading")
+        return base_asset, quote_asset
 
     def fetch_open_orders(self, symbol: str | None = None) -> list[dict[str, object]]:
         """Read open Spot orders, optionally limited to one validated symbol."""
