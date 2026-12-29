@@ -150,6 +150,7 @@ class FakeBitgetUTAClient(BitgetUTAClient):
 
     def __init__(self, api_key, *args, **kwargs):
         self.api_key = api_key
+        self.environment = kwargs.get("environment", "production")
         self.is_trade_key = "trade" in api_key
         self.calls = []
 
@@ -535,6 +536,63 @@ def test_bitget_trade_read_scope_enables_spot_orders_and_fills_only(tmp_path, mo
         assert payload["orders"][0]["order_id"] == "bg-order-1"
         assert payload["fills"][0]["trade_id"] == "bg-fill-1"
         assert payload["exchange"] == "bitget_uta"
+
+
+def test_bitget_demo_environment_is_bound_and_reported_separately(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    FakeBitgetUTAClient.instances = []
+    monkeypatch.setattr(exchange_connections, "BitgetUTAClient", FakeBitgetUTAClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    body = bitget_request()
+    body["environment"] = "demo"
+
+    with TestClient(app) as client:
+        response = client.post(path, headers={"x-test-user": "owner"}, json=body)
+        assert response.status_code == 201, response.text
+        connection = response.json()
+        assert connection["environment"] == "demo"
+        assert connection["permission_summary"]["environment"] == "demo"
+
+        refreshed = client.post(
+            f"{path}/{connection['id']}/account",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["account"]["environment"] == "demo"
+        assert refreshed.json()["account"]["account_scope"] == "Bitget UTA Demo"
+
+        activity = client.get(
+            f"{path}/{connection['id']}/activity?symbol=BTCUSDT&limit=10",
+            headers={"x-test-user": "owner"},
+        )
+        assert activity.status_code == 200, activity.text
+        assert activity.json()["environment"] == "demo"
+
+    assert len(FakeBitgetUTAClient.instances) >= 2
+    assert all(client.environment == "demo" for client in FakeBitgetUTAClient.instances)
+
+
+def test_bitget_demo_and_production_environment_fingerprints_are_separate(tmp_path, monkeypatch):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(exchange_connections, "BitgetUTAClient", FakeBitgetUTAClient)
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+    production = bitget_request()
+    demo = bitget_request()
+    demo["environment"] = "demo"
+
+    with TestClient(app) as client:
+        production_response = client.post(
+            path, headers={"x-test-user": "owner"}, json=production
+        )
+        demo_response = client.post(
+            path, headers={"x-test-user": "owner"}, json=demo
+        )
+
+    assert production_response.status_code == 201, production_response.text
+    assert demo_response.status_code == 201, demo_response.text
+    assert production_response.json()["id"] != demo_response.json()["id"]
+    assert production_response.json()["environment"] == "production"
+    assert demo_response.json()["environment"] == "demo"
 
 
 def test_exchange_connections_are_limited_to_workspace_owners_and_admins(tmp_path, monkeypatch):
