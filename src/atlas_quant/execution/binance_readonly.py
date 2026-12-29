@@ -311,6 +311,50 @@ class BinanceSpotClient:
             raise BinanceReadOnlyError("Binance returned an unexpected Spot account response")
         return payload
 
+    def fetch_spot_symbol_universe(self) -> dict[str, tuple[str, str]]:
+        """Read exchangeInfo-listed Spot-enabled symbols, including temporarily halted markets.
+
+        This is a snapshot for updating a trusted historical symbol registry. It is
+        not, by itself, proof of the symbol universe for an earlier activity window.
+        """
+        payload = self._get("/api/v3/exchangeInfo", signed=False)
+        if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
+            raise BinanceReadOnlyError("Binance returned an unexpected Spot exchange-info response")
+
+        result: dict[str, tuple[str, str]] = {}
+        for row in payload["symbols"]:
+            if not isinstance(row, dict):
+                raise BinanceReadOnlyError("Binance Spot exchange-info contains a malformed symbol row")
+            symbol = row.get("symbol")
+            base_asset = row.get("baseAsset")
+            quote_asset = row.get("quoteAsset")
+            spot_allowed = row.get("isSpotTradingAllowed")
+            status = row.get("status")
+            if not isinstance(spot_allowed, bool) or not isinstance(status, str):
+                raise BinanceReadOnlyError("Binance Spot exchange-info omitted market eligibility fields")
+            if not spot_allowed:
+                continue
+            try:
+                ticker = _symbol(symbol)
+            except (TypeError, ValueError):
+                raise BinanceReadOnlyError("Binance Spot exchange-info contains an invalid symbol") from None
+            if (
+                not isinstance(base_asset, str)
+                or not isinstance(quote_asset, str)
+                or not re.fullmatch(r"[A-Z0-9]{2,20}", base_asset)
+                or not re.fullmatch(r"[A-Z0-9]{2,20}", quote_asset)
+                or ticker != base_asset + quote_asset
+                or base_asset == quote_asset
+            ):
+                raise BinanceReadOnlyError("Binance Spot exchange-info contains an invalid asset pair")
+            if ticker in result:
+                raise BinanceReadOnlyError("Binance Spot exchange-info contains duplicate symbols")
+            result[ticker] = (base_asset, quote_asset)
+
+        if not result:
+            raise BinanceReadOnlyError("Binance Spot exchange-info contains no tradable Spot symbols")
+        return dict(sorted(result.items()))
+
     def fetch_open_orders(self, symbol: str | None = None) -> list[dict[str, object]]:
         """Read open Spot orders, optionally limited to one validated symbol."""
         params = [("symbol", _symbol(symbol))] if symbol is not None else []
@@ -635,6 +679,7 @@ class BinanceSpotClient:
         allowed_paths = {
             "/api/v3/time",
             "/api/v3/account",
+            "/api/v3/exchangeInfo",
             "/api/v3/openOrders",
             "/api/v3/allOrders",
             "/api/v3/myTrades",

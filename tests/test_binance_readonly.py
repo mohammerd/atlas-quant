@@ -358,3 +358,118 @@ def test_binance_my_trades_supports_time_bounded_reads_without_cursor_mix():
             end_time_ms=1_777_000_000_500,
         )
 
+
+
+def test_binance_fetch_spot_symbol_universe_returns_every_tradable_pair():
+    requests = []
+    payload = {
+        "symbols": [
+            {
+                "symbol": "BTCUSDT",
+                "baseAsset": "BTC",
+                "quoteAsset": "USDT",
+                "status": "TRADING",
+                "isSpotTradingAllowed": True,
+            },
+            {
+                "symbol": "BTCBNB",
+                "baseAsset": "BTC",
+                "quoteAsset": "BNB",
+                "status": "TRADING",
+                "isSpotTradingAllowed": True,
+            },
+            {
+                "symbol": "ETHBTC",
+                "baseAsset": "ETH",
+                "quoteAsset": "BTC",
+                "status": "BREAK",
+                "isSpotTradingAllowed": True,
+            },
+            {
+                "symbol": "LTCUSDT",
+                "baseAsset": "LTC",
+                "quoteAsset": "USDT",
+                "status": "BREAK",
+                "isSpotTradingAllowed": False,
+            },
+        ]
+    }
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        assert request.method == "GET"
+        assert urlparse(request.full_url).netloc == "testnet.binance.vision"
+        assert urlparse(request.full_url).path == "/api/v3/exchangeInfo"
+        assert "x-mbx-apikey" not in {
+            key.casefold() for key, _ in request.header_items()
+        }
+        return json.dumps(payload).encode()
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+    )
+
+    assert client.fetch_spot_symbol_universe() == {
+        "BTCBNB": ("BTC", "BNB"),
+        "BTCUSDT": ("BTC", "USDT"),
+        "ETHBTC": ("ETH", "BTC"),
+    }
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "symbols",
+    [
+        [{"symbol": "BTCUSDT", "baseAsset": "BTC", "quoteAsset": "USDT", "status": "TRADING"}],
+        [{
+            "symbol": "BTCUSDT",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "isSpotTradingAllowed": True,
+        }, {
+            "symbol": "BTCUSDT",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "isSpotTradingAllowed": True,
+        }],
+        [{
+            "symbol": "BTCUSDT",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDC",
+            "status": "TRADING",
+            "isSpotTradingAllowed": True,
+        }],
+        [{
+            "symbol": "BTCUSDT",
+            "baseAsset": "BTC",
+            "quoteAsset": "USDT",
+            "status": "TRADING",
+            "isSpotTradingAllowed": "true",
+        }],
+    ],
+)
+def test_binance_fetch_spot_symbol_universe_rejects_incomplete_or_conflicting_metadata(symbols):
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: json.dumps({"symbols": symbols}).encode(),
+    )
+    with pytest.raises(BinanceReadOnlyError):
+        client.fetch_spot_symbol_universe()
+
+
+def test_binance_fetch_spot_symbol_universe_rejects_empty_tradable_market_set():
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b'{"symbols":[{"symbol":"LTCUSDT","baseAsset":"LTC","quoteAsset":"USDT","status":"BREAK","isSpotTradingAllowed":false}]}',
+    )
+    with pytest.raises(BinanceReadOnlyError, match="no tradable Spot symbols"):
+        client.fetch_spot_symbol_universe()
