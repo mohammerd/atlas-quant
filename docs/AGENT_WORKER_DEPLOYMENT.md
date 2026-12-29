@@ -34,6 +34,8 @@ ATLAS_MARKET_DATA_REDIS_URL=rediss://<private-redis-endpoint>
 
 The model endpoint and credentials are process configuration. Do not put them in a workspace manifest, user message, agent context, source file, or Git repository. The provider adapter accepts HTTPS endpoints (HTTP is allowed only for localhost development). Optional provider controls are `ATLAS_AGENT_TIMEOUT_SECONDS` and `ATLAS_AGENT_MAX_TOKENS`.
 
+For the existing Neon project, the built-in provider can use Neon AI Gateway without an additional adapter. Configure its branch-scoped `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` plus `ATLAS_AGENT_MODEL`; omit `ATLAS_AGENT_BASE_URL` and `ATLAS_AGENT_API_KEY` in this mode. Explicit Atlas provider variables override the Neon gateway values. Use the model ID returned by the gateway's `/v1/models` endpoint. The gateway supports OpenAI-compatible chat completions, so the existing structured-output provider continues to validate every plan and tool call. Enabling the gateway and buying prepaid credits are separate operator actions; the worker will not provision them.
+
 When `ATLAS_MARKET_DATA_REDIS_URL` is configured, the runtime also registers read-only `market.data.live_snapshot` and `market.data.recent_events` tools for every specialist role. These tools consume the same Redis-backed public feed as the Markets terminal. The Redis URL stays in process configuration; it is never placed in agent context or tool arguments. Without the URL, the live-feed tools are omitted and existing workspace dataset tools continue to work. See [shared live market-data plane](SHARED_MARKET_DATA.md).
 
 Create the workspace root on a persistent worker volume and start the process:
