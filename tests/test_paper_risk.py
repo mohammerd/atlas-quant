@@ -292,6 +292,48 @@ def test_sell_cannot_exceed_recorded_long_position():
     assert "sell_exceeds_owned_position" in result.rejection_codes
 
 
+def test_sell_cannot_use_exchange_locked_position_units():
+    position = Position(
+        instrument_id="ABC",
+        asset_class=AssetClass.EQUITY,
+        quantity=Decimal("2"),
+        available_quantity=Decimal("0.5"),
+        average_entry_price=Decimal("90"),
+        mark_price=Decimal("100"),
+        quote_currency="USD",
+        marked_at=NOW,
+    )
+    context = make_context(
+        portfolio=make_snapshot(
+            equity="1000",
+            cash="800",
+            gross="200",
+            positions=(position,),
+        )
+    )
+    result = RiskEngine().evaluate(
+        make_intent(side=Side.SELL, quantity="1"),
+        context,
+        decision_id="risk-sell-locked",
+    )
+    assert result.outcome is RiskOutcome.REJECTED
+    assert "sell_exceeds_owned_position" in result.rejection_codes
+
+
+def test_position_rejects_available_quantity_above_total_quantity():
+    with pytest.raises(ValueError, match="available_quantity cannot exceed"):
+        Position(
+            instrument_id="ABC",
+            asset_class=AssetClass.EQUITY,
+            quantity=Decimal("1"),
+            available_quantity=Decimal("1.1"),
+            average_entry_price=Decimal("90"),
+            mark_price=Decimal("100"),
+            quote_currency="USD",
+            marked_at=NOW,
+        )
+
+
 def test_sell_within_owned_position_can_pass():
     position = Position(
         instrument_id="ABC",
