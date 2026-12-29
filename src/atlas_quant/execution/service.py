@@ -69,15 +69,30 @@ class ExecutionService:
         decision: PreTradeDecision,
         *,
         workspace_id: str,
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
-        """Persist a workspace-scoped proposal; this method cannot contact a venue."""
+        """Persist a workspace- and account-bound proposal; never contacts a venue."""
         if not isinstance(request, ExecutionRequest):
             raise TypeError("request must be an ExecutionRequest")
         if not isinstance(decision, PreTradeDecision):
             raise TypeError("decision must be a PreTradeDecision")
         if not isinstance(workspace_id, str) or not workspace_id.strip():
             raise ValueError("workspace_id must be provided by the trusted host")
+        if account_connection_id is not None and not account_connection_id.strip():
+            raise ValueError("account_connection_id must not be blank")
+        if account_credential_fingerprint is not None and (
+            len(account_credential_fingerprint) != 64
+            or any(character not in "0123456789abcdef" for character in account_credential_fingerprint)
+        ):
+            raise ValueError("account_credential_fingerprint must be a lowercase SHA-256 digest")
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
+        if decision.account_evidence_snapshot_id is None or decision.account_evidence_snapshot_hash is None:
+            raise ValueError("a live execution proposal must be bound to a trusted account evidence snapshot")
+        if account_connection_id is None or account_credential_fingerprint is None:
+            raise ValueError("a live execution proposal must be bound to an exchange account")
         if request.intent.intent_id != decision.intent_id:
             raise ValueError("pre-trade decision does not match the order intent")
         if decision.intent_fingerprint != order_intent_fingerprint(request.intent):
@@ -103,6 +118,8 @@ class ExecutionService:
             pretrade_json=pretrade_json,
             allowed=decision.allowed,
             now=timestamp,
+            account_connection_id=account_connection_id,
+            account_credential_fingerprint=account_credential_fingerprint,
         )
 
     def approve(
@@ -113,6 +130,8 @@ class ExecutionService:
         fingerprint: str,
         actor_id: str,
         actor_type: str = "human",
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
         """Record a human approval bound to the exact payload and gate result."""
@@ -127,6 +146,8 @@ class ExecutionService:
                 actor_type=actor_type,
                 approved_at=approved_at,
                 expires_at=expires_at,
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
