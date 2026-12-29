@@ -56,7 +56,6 @@ from atlas_quant.execution.contracts import (
     ExecutionState,
     OrderType,
 )
-from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.execution.service import (
     ExecutionApprovalError,
     ExecutionFillReconciliationIncomplete,
@@ -259,9 +258,10 @@ def _reconcile_session_ledger(
         )
 
     recent_order_times: list[datetime] = []
+    session_started_at = _as_utc(session.started_at)
     for record in records:
-        created_at = record.created_at
-        if created_at < session.started_at:
+        created_at = _as_utc(record.created_at)
+        if created_at < session_started_at:
             continue
         if record.account_connection_id != str(connection_id):
             if record.account_connection_id is None and record.state not in _TERMINAL_STATES_WITHOUT_ACTIVITY:
@@ -291,7 +291,7 @@ def _reconcile_session_ledger(
         for fill in fills:
             if (
                 fill.client_order_id != record.client_order_id
-                or fill.executed_at < session.started_at
+                or fill.executed_at < session_started_at
                 or fill.executed_at > now
             ):
                 raise HTTPException(
@@ -412,7 +412,6 @@ def _current_testnet_evidence(
     opening: StoredExchangeAccountSnapshot,
     instrument_id: str,
     service: ExecutionService,
-    now: datetime,
 ) -> tuple[object, object, tuple[datetime, ...], datetime]:
     settings: Settings = request.app.state.settings
     key = _encryption_key(settings)
@@ -612,6 +611,7 @@ def submit_testnet_order(
             detail={"code": "sell_ownership_and_possession_confirmation_required"},
         )
 
+    now = _now()
     service = _service(request)
     session, connection, opening = _active_session(
         db,
@@ -627,7 +627,6 @@ def submit_testnet_order(
         opening=opening,
         instrument_id=body.instrument_id,
         service=service,
-        now=now,
     )
 
     reference_price = valuation.current_price
