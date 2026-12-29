@@ -32,6 +32,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
@@ -417,6 +418,31 @@ def close_execution_session(
         raise HTTPException(status_code=404, detail="Execution session not found")
     if record.status != "active":
         raise HTTPException(status_code=409, detail="Execution session is not active")
+    unresolved_order = db.scalar(
+        select(StoredExecutionOrder.order_id)
+        .where(
+            StoredExecutionOrder.workspace_id == workspace_id,
+            StoredExecutionOrder.account_connection_id == str(record.connection_id),
+            StoredExecutionOrder.state.in_([
+                "awaiting_approval",
+                "approved",
+                "submitting",
+                "unknown",
+                "submitted",
+                "partially_filled",
+            ]),
+        )
+        .limit(1)
+    )
+    if unresolved_order is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "unresolved_execution_order",
+                "order_id": unresolved_order,
+                "message": "Reconcile, fill or cancel every outstanding Atlas order before closing this session.",
+            },
+        )
     record.status = "closed"
     record.ended_at = datetime.now(UTC)
     db.commit()
