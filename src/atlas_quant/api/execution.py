@@ -6,11 +6,11 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -22,6 +22,13 @@ from atlas_quant.api.account_activity_reconciliation import (
     reconcile_daily_account_activity,
 )
 from atlas_quant.api.database import get_session
+from atlas_quant.api.execution_adapters import build_binance_testnet_adapter
+from atlas_quant.api.execution_risk import (
+    SpotValuationError,
+    build_binance_spot_account_valuation,
+    build_binance_testnet_risk_context,
+    required_binance_spot_symbols,
+)
 from atlas_quant.api.daily_account_baselines import _baseline_hash
 from atlas_quant.api.exchange_connections import (
     _build_testnet_risk_valuation_evidence,
@@ -37,6 +44,7 @@ from atlas_quant.api.models import (
     StoredExchangeAccountSnapshot,
     StoredExchangeConnection,
     StoredExecutionHalt,
+    StoredExecutionOrder,
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
@@ -46,10 +54,22 @@ from atlas_quant.api.workspaces import (
     WorkspacePermissionDenied,
     require_workspace_role,
 )
+from atlas_quant.compliance.policy import Side, TradeProposal, TransactionKind
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.contracts import ExecutionRequest, ExecutionState, OrderType
 from atlas_quant.execution.binance_history import fetch_binance_spot_activity_window
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
-from atlas_quant.execution.service import ExecutionService
+from atlas_quant.execution.service import (
+    ExecutionApprovalError,
+    ExecutionFillReconciliationIncomplete,
+    ExecutionHalted,
+    ExecutionService,
+    ExecutionSubmissionUnknown,
+)
+from atlas_quant.models import AssetClass
+from atlas_quant.paper.contracts import OrderIntent
+from atlas_quant.paper.pretrade import PreTradeDecision, evaluate_pretrade
+from atlas_quant.paper.risk import RiskConfig, RiskEngine
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/execution",
@@ -80,6 +100,44 @@ class ExecutionSessionCloseRequest(BaseModel):
         if not normalized:
             raise ValueError("reason must not be blank")
         return normalized
+
+
+class ExecutionOrderRequest(BaseModel):
+    """One BTC/USDT cash-funded Spot order. Risk evidence is host-derived."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent_id: UUID
+    connection_id: UUID
+    instrument_id: Literal["BTC/USDT"] = "BTC/USDT"
+    side: Literal["buy", "sell"]
+    quantity: Decimal
+    order_type: Literal["market", "limit"] = "market"
+    limit_price: Decimal | None = None
+    time_in_force: Literal["GTC", "IOC", "FOK"] = "GTC"
+    confirm: bool = False
+
+    @field_validator("quantity")
+    @classmethod
+    def positive_quantity(cls, value: Decimal) -> Decimal:
+        if not value.is_finite() or value <= 0:
+            raise ValueError("quantity must be a finite positive decimal")
+        return value
+
+    @field_validator("limit_price")
+    @classmethod
+    def positive_limit_price(cls, value: Decimal | None) -> Decimal | None:
+        if value is not None and (not value.is_finite() or value <= 0):
+            raise ValueError("limit_price must be a finite positive decimal")
+        return value
+
+    @model_validator(mode="after")
+    def validate_order_shape(self):
+        if self.order_type == "market" and self.limit_price is not None:
+            raise ValueError("market orders must not include limit_price")
+        if self.order_type == "limit" and self.limit_price is None:
+            raise ValueError("limit orders require limit_price")
+        return self
 
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
