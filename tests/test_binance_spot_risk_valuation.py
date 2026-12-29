@@ -211,6 +211,23 @@ def test_risk_portfolio_snapshot_preserves_locked_funds_and_sellable_units():
     assert bnb.available_quantity == Decimal("2")
 
 
+def test_risk_portfolio_snapshot_keeps_fully_locked_assets_as_unavailable_positions():
+    account = {
+        "accountType": "SPOT",
+        "canTrade": True,
+        "permissions": ["SPOT"],
+        "balances": [
+            {"asset": "BTC", "free": "0", "locked": "0.1"},
+            {"asset": "USDT", "free": "100", "locked": "0"},
+        ],
+    }
+    valuation = build(account=account, prices={"BTCUSDT": Decimal("60000")})
+    portfolio = build_binance_spot_risk_portfolio(valuation)
+    btc = portfolio.positions[0]
+    assert btc.quantity == Decimal("0.1")
+    assert btc.available_quantity == Decimal("0")
+
+
 def test_risk_portfolio_snapshot_adds_zero_cash_without_inventing_quote_balance():
     account = {
         "accountType": "SPOT",
