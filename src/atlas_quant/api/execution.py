@@ -16,6 +16,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
+from atlas_quant.api.account_activity_reconciliation import (
+    ActivityReconciliationError,
+    SymbolActivityEvidence,
+    reconcile_daily_account_activity,
+)
 from atlas_quant.api.database import get_session
 from atlas_quant.api.daily_account_baselines import _baseline_hash
 from atlas_quant.api.exchange_connections import (
@@ -42,6 +47,7 @@ from atlas_quant.api.workspaces import (
     require_workspace_role,
 )
 from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
+from atlas_quant.execution.binance_history import fetch_binance_spot_activity_window
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.execution.service import ExecutionService
 
@@ -49,6 +55,11 @@ router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/execution",
     tags=["execution"],
 )
+
+# V0.1 first qualifies one dedicated sandbox market. This keeps the initial
+# reconciled execution scope narrow; adding markets requires expanding this policy.
+_INITIAL_ALLOWED_INSTRUMENTS = ("BTC/USDT",)
+_INITIAL_ALLOWED_ASSETS = frozenset({"BTC", "USDT"})
 
 
 
@@ -73,7 +84,7 @@ class ExecutionSessionCloseRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
+        "allowed_instrument_activity_coverage_not_yet_established",
         "authenticated_order_lifecycle_routes_not_yet_enabled",
     ] if record.status == "active" else []
     return {
@@ -256,7 +267,19 @@ def start_execution_session(
                     "message": "Cancel or reconcile existing exchange orders before opening an Atlas session.",
                 },
             )
+        _require_initial_session_asset_scope(
+            snapshot.get("assets"),
+            field_name="current Binance Spot Testnet assets",
+        )
         symbol_universe = _spot_symbol_universe_from_snapshot(snapshot)
+        if symbol_universe.get("BTCUSDT") != ("BTC", "USDT"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "initial_execution_market_unavailable",
+                    "message": "The initial execution session requires the BTC/USDT Spot market.",
+                },
+            )
         valuation = _build_testnet_risk_valuation_evidence(
             raw_account,
             client,
@@ -322,6 +345,8 @@ def start_execution_session(
             {"symbol": symbol, "base_asset": pair[0], "quote_asset": pair[1]}
             for symbol, pair in sorted(symbol_universe.items())
         ],
+        "allowed_instrument_ids": list(_INITIAL_ALLOWED_INSTRUMENTS),
+        "activity_scope": "atlas_allowed_spot_instruments",
         "exclusive_atlas_control_acknowledged_by": str(principal.user_id),
         "exclusive_atlas_control_acknowledged_at": started_at.isoformat(),
     }
