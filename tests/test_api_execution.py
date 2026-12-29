@@ -36,6 +36,7 @@ from atlas_quant.api.workspaces import create_workspace
 
 
 def build_app(tmp_path, *, members=()):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     database_path = tmp_path / "execution-api.sqlite3"
     app = create_app(Settings(
         environment="test",
