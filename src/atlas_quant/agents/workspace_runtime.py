@@ -7,6 +7,8 @@ credentials, ledgers, or tool implementations.
 
 from __future__ import annotations
 
+import atexit
+
 from collections.abc import Callable, Mapping
 from datetime import datetime
 import json
@@ -23,6 +25,8 @@ from atlas_quant.agents.providers.openai_compatible import (
 )
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.paper.ledger import PaperLedger
+from atlas_quant.market_data.client import MarketDataSnapshotClient
+from atlas_quant.agents.market_data_tools import register_market_data_tools
 
 _MANIFEST_NAME = "workspace.json"
 _MAX_MANIFEST_BYTES = 256 * 1024
@@ -274,6 +278,12 @@ def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
         raise ValueError("ATLAS_AGENT_WORKSPACE_ROOT must be an existing directory")
 
     provider = OpenAICompatibleProvider(OpenAICompatibleConfig.from_environment())
+    # Live market data is optional until the shared Redis feed is provisioned.
+    # The same public feed client is read-only and shared across workspace runtimes.
+    market_data_url = os.environ.get("ATLAS_MARKET_DATA_REDIS_URL", "").strip()
+    market_data_client = MarketDataSnapshotClient(market_data_url) if market_data_url else None
+    if market_data_client is not None:
+        atexit.register(market_data_client.close)
 
     def runtime_factory(workspace_id: UUID) -> AgentRuntime:
         config = _load_workspace_manifest(workspace_root, workspace_id)
@@ -284,9 +294,9 @@ def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
             shariah_reviews=config["shariah_reviews"],
             max_dataset_observations=config["max_dataset_observations"],
         )
-        return AgentRuntime(
-            provider=provider,
-            tools=build_agent_tool_registry(services),
-        )
+        registry = build_agent_tool_registry(services)
+        if market_data_client is not None:
+            register_market_data_tools(registry, market_data_client)
+        return AgentRuntime(provider=provider, tools=registry)
 
     return runtime_factory
