@@ -312,13 +312,17 @@ class BinanceSpotClient:
         return payload
 
     def fetch_spot_symbol_universe(self) -> dict[str, tuple[str, str]]:
-        """Read every currently Spot-tradable symbol with its exact asset pair."""
+        """Read exchangeInfo-listed Spot-enabled symbols, including temporarily halted markets.
+
+        This is a snapshot for updating a trusted historical symbol registry. It is
+        not, by itself, proof of the symbol universe for an earlier activity window.
+        """
         payload = self._get("/api/v3/exchangeInfo", signed=False)
         if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
             raise BinanceReadOnlyError("Binance returned an unexpected Spot exchange-info response")
 
         result: dict[str, tuple[str, str]] = {}
-        for index, row in enumerate(payload["symbols"]):
+        for row in payload["symbols"]:
             if not isinstance(row, dict):
                 raise BinanceReadOnlyError("Binance Spot exchange-info contains a malformed symbol row")
             symbol = row.get("symbol")
@@ -328,7 +332,7 @@ class BinanceSpotClient:
             status = row.get("status")
             if not isinstance(spot_allowed, bool) or not isinstance(status, str):
                 raise BinanceReadOnlyError("Binance Spot exchange-info omitted market eligibility fields")
-            if not spot_allowed or status != "TRADING":
+            if not spot_allowed:
                 continue
             try:
                 ticker = _symbol(symbol)
