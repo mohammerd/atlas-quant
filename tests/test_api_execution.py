@@ -363,7 +363,9 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
         assert session["peak_equity"] == "7000"
         assert session["status"] == "active"
         assert session["execution_ready"] is False
-        assert "allowed_instrument_activity_coverage_not_yet_established" in result["readiness_blockers"]
+        assert session["order_submission_route_enabled"] is True
+        assert "utc_daily_account_history_not_qualified_for_autonomous_execution" in result["readiness_blockers"]
+        assert "fresh_session_balance_reconciliation_required_for_each_testnet_order" in result["readiness_blockers"]
         assert result["baseline_snapshot_hash"]
         assert "credential" not in str(result).lower()
         assert fake.calls == ["symbol_universe"]
@@ -509,7 +511,8 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         }
         assert "utc_daily_baseline_missing" in blocker_codes
         assert "allowed_instrument_activity_coverage_not_established" in blocker_codes
-        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "session_ledger_reconciliation_required_at_submission" in blocker_codes
+        assert session_result["order_submission_route_enabled"] is True
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
 
@@ -588,9 +591,11 @@ def test_refresh_execution_evidence_reconciles_btc_usdt_and_updates_readiness(
         assert session_result["activity_coverage"]["daily_loss"] == "0"
         blockers = {item["code"] for item in session_result["readiness_blockers"]}
         assert "allowed_instrument_activity_coverage_not_established" not in blockers
-        assert "authenticated_order_lifecycle_not_enabled" in blockers
+        assert "session_ledger_reconciliation_required_at_submission" in blockers
+        assert session_result["order_submission_route_enabled"] is True
         assert readiness.json()["execution_ready"] is False
         assert readiness.json()["order_submission_enabled"] is False
+        assert readiness.json()["order_submission_route_enabled"] is True
 
     with app.state.session_factory() as db:
         rows = db.query(StoredExchangeAccountSnapshot).filter(
