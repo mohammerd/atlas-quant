@@ -417,6 +417,7 @@ def _read_account_snapshot(
         client = clients.account
         assert isinstance(client, BinanceSpotClient)
         account = client.fetch_account()
+        account_observed_at = datetime.now(UTC)
         open_orders = client.fetch_open_orders()
         result: dict[str, object] = {
             "exchange": exchange,
@@ -430,9 +431,10 @@ def _read_account_snapshot(
             "last_synced_at": datetime.now(UTC),
         }
         if include_raw_binance_account:
-            # This private value is consumed only by the host-side valuation step.
-            # The route removes it before constructing any HTTP response or DB payload.
+            # These private values are consumed only by the host-side valuation step.
+            # The route removes them before constructing any HTTP response or DB payload.
             result["_raw_account"] = account
+            result["_account_observed_at"] = account_observed_at
         return result
 
     account_client = clients.account
@@ -739,6 +741,7 @@ def refresh_exchange_account(
         raise _translate_provider_error(exc) from exc
     captured_at = datetime.now(UTC)
     raw_account = snapshot.pop("_raw_account", None)
+    account_observed_at = snapshot.pop("_account_observed_at", None)
     if record.exchange != "binance_spot":
         risk_valuation: dict[str, object] = {
             "status": "unavailable",
@@ -749,7 +752,10 @@ def refresh_exchange_account(
             "status": "unavailable",
             "reason_code": "testnet_valuation_only",
         }
-    elif not isinstance(raw_account, dict):
+    elif (
+        not isinstance(raw_account, dict)
+        or not isinstance(account_observed_at, datetime)
+    ):
         risk_valuation = {
             "status": "unavailable",
             "reason_code": "signed_account_evidence_unavailable",
@@ -763,7 +769,7 @@ def refresh_exchange_account(
                 client,
                 connection_id=record.id,
                 credential_fingerprint_value=record.credential_fingerprint,
-                account_observed_at=snapshot["last_synced_at"],
+                account_observed_at=account_observed_at,
                 captured_at=captured_at,
             )
         except BinanceReadOnlyError:
