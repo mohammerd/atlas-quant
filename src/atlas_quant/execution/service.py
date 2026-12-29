@@ -113,9 +113,13 @@ class ExecutionService:
         fingerprint: str,
         actor_id: str,
         actor_type: str = "human",
+        account_connection_id: str | None = None,
+        account_credential_fingerprint: str | None = None,
         now: datetime | None = None,
     ) -> ExecutionRecord:
-        """Record a human approval bound to the exact payload and gate result."""
+        """Record a human approval bound to the exact order and exchange account."""
+        if (account_connection_id is None) != (account_credential_fingerprint is None):
+            raise ValueError("account connection and credential fingerprint must be supplied together")
         approved_at = self._now(now)
         expires_at = approved_at + timedelta(seconds=self.approval_ttl_seconds)
         try:
@@ -127,6 +131,8 @@ class ExecutionService:
                 actor_type=actor_type,
                 approved_at=approved_at,
                 expires_at=expires_at,
+                account_connection_id=account_connection_id,
+                account_credential_fingerprint=account_credential_fingerprint,
             )
         except ExecutionStateError as exc:
             raise ExecutionApprovalError(str(exc)) from exc
