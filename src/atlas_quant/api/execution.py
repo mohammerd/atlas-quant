@@ -2130,20 +2130,20 @@ def submit_execution_order(
             workspace_id=str(workspace_id),
             now=datetime.now(UTC),
         )
-    except ExecutionSubmissionUnknown as exc:
-        current = service.repository.get(order_id, workspace_id=str(workspace_id))
-        return {
-            "order": _record_payload(current),
-            "outcome": "unknown",
-            "message": "Submission outcome is uncertain. Reconcile this same order; do not create a replacement.",
-            "account_evidence_snapshot_id": str(snapshot.id),
-        }
     except ExecutionFillReconciliationIncomplete as exc:
         current = service.repository.get(order_id, workspace_id=str(workspace_id))
         return {
             "order": _record_payload(current),
             "outcome": "fill_reconciliation_incomplete",
             "message": str(exc),
+            "account_evidence_snapshot_id": str(snapshot.id),
+        }
+    except ExecutionSubmissionUnknown as exc:
+        current = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            "order": _record_payload(current),
+            "outcome": "unknown",
+            "message": "Submission outcome is uncertain. Reconcile this same order; do not create a replacement.",
             "account_evidence_snapshot_id": str(snapshot.id),
         }
     except ExecutionHalted as exc:
