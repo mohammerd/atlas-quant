@@ -245,6 +245,10 @@ def test_scheduled_capture_persists_one_credential_bound_utc_baseline(tmp_path, 
         assert baseline.source_snapshot_hash == snapshot.content_hash
         assert len(baseline.content_hash) == 64
         assert snapshot.payload["capture_kind"] == "scheduled_utc_daily_baseline"
+        assert snapshot.payload["spot_symbol_universe"] == [
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+        ]
         assert snapshot.payload["risk_valuation"]["total_equity"] == "10200.000"
         assert snapshot.payload["risk_valuation"]["valuation_checked_at"] == (
             BASELINE_AT + timedelta(seconds=2)
