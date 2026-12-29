@@ -80,6 +80,32 @@ def enqueue_agent_job(
     return job
 
 
+def list_agent_jobs(
+    db: Session,
+    *,
+    user_id: UUID,
+    workspace_id: UUID,
+    session_id: UUID | None = None,
+    limit: int = 50,
+) -> list[AgentJob]:
+    """List recent jobs after verifying current membership in the workspace."""
+    require_workspace_role(
+        db,
+        user_id=user_id,
+        workspace_id=workspace_id,
+        allowed_roles=READ_ROLES,
+    )
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    statement = select(AgentJob).where(AgentJob.workspace_id == workspace_id)
+    if session_id is not None:
+        statement = statement.where(AgentJob.session_id == session_id)
+    statement = statement.order_by(
+        AgentJob.created_at.desc(), AgentJob.id.desc()
+    ).limit(limit)
+    return list(db.scalars(statement).all())
+
+
 def get_agent_job(
     db: Session,
     *,
