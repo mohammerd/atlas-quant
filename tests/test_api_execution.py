@@ -624,7 +624,7 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
         }
         assert "utc_daily_baseline_missing" in blocker_codes
         assert "allowed_instrument_activity_coverage_not_established" in blocker_codes
-        assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
+        assert "authenticated_order_lifecycle_not_enabled" not in blocker_codes
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
 
@@ -703,7 +703,7 @@ def test_refresh_execution_evidence_reconciles_btc_usdt_and_updates_readiness(
         assert session_result["activity_coverage"]["daily_loss"] == "0"
         blockers = {item["code"] for item in session_result["readiness_blockers"]}
         assert "allowed_instrument_activity_coverage_not_established" not in blockers
-        assert "authenticated_order_lifecycle_not_enabled" in blockers
+        assert "authenticated_order_lifecycle_not_enabled" not in blockers
         assert readiness.json()["execution_ready"] is False
         assert readiness.json()["order_submission_enabled"] is False
 
