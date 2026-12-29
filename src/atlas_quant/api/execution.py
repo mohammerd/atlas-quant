@@ -23,6 +23,7 @@ from atlas_quant.api.exchange_connections import (
     _decrypt_connection,
     _encryption_key,
     _read_account_snapshot,
+    _spot_symbol_universe_from_snapshot,
     _verify_exchange_permissions,
 )
 from atlas_quant.api.models import (
@@ -253,7 +254,7 @@ def start_execution_session(
                     "message": "Cancel or reconcile existing exchange orders before opening an Atlas session.",
                 },
             )
-        symbol_universe = client.fetch_spot_symbol_universe()
+        symbol_universe = _spot_symbol_universe_from_snapshot(snapshot)
         valuation = _build_testnet_risk_valuation_evidence(
             raw_account,
             client,
