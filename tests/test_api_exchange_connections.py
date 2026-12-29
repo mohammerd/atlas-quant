@@ -148,11 +148,14 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
 class FakeBitgetUTAClient(BitgetUTAClient):
     """Test double for separately-scoped account-read and Spot-trade keys."""
 
+    instances = []
+
     def __init__(self, api_key, *args, **kwargs):
         self.api_key = api_key
         self.environment = kwargs.get("environment", "production")
         self.is_trade_key = "trade" in api_key
         self.calls = []
+        self.__class__.instances.append(self)
 
     def fetch_account_info(self):
         self.calls.append("account_info")
