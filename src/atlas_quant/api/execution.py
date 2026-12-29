@@ -74,8 +74,8 @@ class ExecutionSessionCloseRequest(BaseModel):
 
 def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
     blockers = [
-        "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk",
-        "authenticated_order_lifecycle_routes_not_yet_enabled",
+        "utc_daily_account_history_not_qualified_for_autonomous_execution",
+        "fresh_session_balance_reconciliation_required_for_each_testnet_order",
     ] if record.status == "active" else []
     return {
         "id": str(record.id),
@@ -89,6 +89,7 @@ def _session_payload(record: StoredExecutionSession) -> dict[str, object]:
         "status": record.status,
         "ended_at": record.ended_at.isoformat() if record.ended_at else None,
         "execution_ready": False,
+        "order_submission_route_enabled": True,
         "readiness_blockers": blockers,
     }
 
@@ -462,7 +463,7 @@ def read_execution_readiness(
     db: Annotated[Session, Depends(get_session)],
     principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
 ) -> dict[str, object]:
-    """Return evidence-backed sandbox readiness without enabling order submission."""
+    """Return Testnet order-path availability and remaining evidence qualification blockers."""
     _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
     checked_at = datetime.now(UTC)
     utc_date = checked_at.date()
@@ -715,8 +716,8 @@ def read_execution_readiness(
             "message": "Complete account-wide order and fill history is not yet persisted and reconciled for this session.",
         })
         blockers.append({
-            "code": "authenticated_order_lifecycle_not_enabled",
-            "message": "Authenticated proposal, approval, submit, reconcile and cancel routes are not yet enabled.",
+            "code": "session_ledger_reconciliation_required_at_submission",
+            "message": "The authenticated Testnet order route is enabled. Each order is still blocked until fresh signed balances reconcile exactly to the session opening ledger plus Atlas fills and the server-side pre-trade gates pass.",
         })
         if halted:
             blockers.append({
@@ -737,6 +738,7 @@ def read_execution_readiness(
             },
             "execution_ready": False,
             "order_submission_enabled": False,
+            "order_submission_route_enabled": True,
             "readiness_blockers": blockers,
         })
 
@@ -758,6 +760,7 @@ def read_execution_readiness(
         "halted": halted,
         "execution_ready": False,
         "order_submission_enabled": False,
+        "order_submission_route_enabled": True,
         "sessions": session_results,
         "readiness_blockers": workspace_blockers,
     }
