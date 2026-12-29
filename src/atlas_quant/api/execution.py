@@ -553,35 +553,6 @@ def _build_testnet_order_pretrade(
     }
     return execution_request, decision, session, connection, evidence
 
-
-def _record_for_account(
-    service: ExecutionService,
-    *,
-    order_id: str,
-    workspace_id: UUID,
-    request: Request,
-) -> tuple[object, object]:
-    try:
-        record = service.repository.get(order_id, workspace_id=str(workspace_id))
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Execution order not found") from None
-    if (
-        record.account_connection_id is None
-        or record.account_credential_fingerprint is None
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "execution_order_not_account_bound"},
-        )
-    try:
-        connection_id = UUID(record.account_connection_id)
-    except ValueError:
-        raise HTTPException(status_code=409, detail={"code": "execution_order_account_binding_invalid"}) from None
-    connection = db_connection = request.app.state.session_factory
-    del connection
-    return record, connection_id
-
-
 def _record_payload(record) -> dict[str, object]:
     try:
         request_payload = json.loads(record.request_json)
@@ -965,3 +936,324 @@ def read_execution_order(
     except KeyError:
         raise HTTPException(status_code=404, detail="Execution order not found") from None
     return {"order": _record_payload(record)}
+
+
+def _account_bound_testnet_adapter(
+    db: Session,
+    *,
+    request: Request,
+    workspace_id: UUID,
+    record,
+):
+    if (
+        record.account_connection_id is None
+        or record.account_credential_fingerprint is None
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_not_account_bound"},
+        )
+    try:
+        connection_id = UUID(record.account_connection_id)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_account_binding_invalid"},
+        ) from None
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == connection_id,
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.exchange != "binance_spot"
+        or connection.credential_fingerprint != record.account_credential_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_account_identity_changed"},
+        )
+    return build_binance_testnet_adapter(
+        db,
+        settings=request.app.state.settings,
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
+
+
+def _same_idempotent_order(record, body: ExecutionOrderRequest) -> bool:
+    try:
+        saved = json.loads(record.request_json)
+        return (
+            saved.get("intent_id") == str(body.intent_id)
+            and saved.get("instrument_id") == body.instrument_id
+            and saved.get("side") == body.side
+            and Decimal(str(saved.get("quantity"))) == body.quantity
+            and saved.get("order_type") == body.order_type
+            and (
+                (saved.get("limit_price") is None and body.limit_price is None)
+                or Decimal(str(saved.get("limit_price"))) == body.limit_price
+            )
+            and saved.get("time_in_force") == body.time_in_force
+        )
+    except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
+        return False
+
+
+def _execution_response(record, *, evidence=None, duplicate: bool = False) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "order": _record_payload(record),
+        "duplicate_request": duplicate,
+    }
+    if evidence is not None:
+        payload["risk_evidence"] = evidence
+    return payload
+
+
+@router.post("/orders/preview")
+def preview_execution_order(
+    workspace_id: UUID,
+    body: ExecutionOrderRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Preview a cash-funded Binance Spot Testnet order without persisting or submitting it."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    try:
+        execution_request, decision, session, connection, evidence = _build_testnet_order_pretrade(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            body=body,
+            now=datetime.now(UTC),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "testnet_pretrade_evidence_rejected", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {
+        "allowed": decision.allowed,
+        "intent": execution_request.to_payload(),
+        "pretrade": decision.to_payload(),
+        "risk_evidence": evidence,
+        "session_id": str(session.id),
+        "connection_id": str(connection.id),
+        "execution_environment": "Binance Spot Testnet",
+        "human_confirmation_required": True,
+        "autonomous_execution_enabled": False,
+    }
+
+
+@router.post("/orders/execute")
+def execute_testnet_order(
+    workspace_id: UUID,
+    body: ExecutionOrderRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Execute one freshly revalidated Binance Testnet order on an explicit human action."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    if body.confirm is not True:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "explicit_order_confirmation_required",
+                "message": "Set confirm=true only from the user's explicit Place order action.",
+            },
+        )
+
+    service = _execution_service(request)
+    existing = db.scalar(
+        select(StoredExecutionOrder).where(
+            StoredExecutionOrder.workspace_id == workspace_id,
+            StoredExecutionOrder.intent_id == str(body.intent_id),
+        )
+    )
+    if existing is not None:
+        existing_record = service.repository.get(
+            existing.order_id,
+            workspace_id=str(workspace_id),
+        )
+        if not _same_idempotent_order(existing_record, body):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "idempotency_key_reused_with_different_order"},
+            )
+        return _execution_response(existing_record, duplicate=True)
+
+    try:
+        execution_request, decision, _session, connection, evidence = _build_testnet_order_pretrade(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            body=body,
+            now=datetime.now(UTC),
+        )
+        proposal = service.propose(
+            execution_request,
+            decision,
+            workspace_id=str(workspace_id),
+            now=decision.evaluated_at,
+        )
+        db.commit()
+        if not decision.allowed:
+            blocked = service.repository.get(
+                proposal.order_id,
+                workspace_id=str(workspace_id),
+            )
+            return _execution_response(blocked, evidence=evidence)
+
+        # The POST itself is the authenticated human's explicit approval action.
+        # The credential/account binding is persisted before a broker adapter is built.
+        adapter = build_binance_testnet_adapter(
+            db,
+            settings=request.app.state.settings,
+            workspace_id=workspace_id,
+            connection_id=connection.id,
+        )
+        service.approve(
+            proposal.order_id,
+            workspace_id=str(workspace_id),
+            fingerprint=proposal.fingerprint,
+            actor_id=str(principal.user_id),
+            actor_type="human",
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            now=datetime.now(UTC),
+        )
+        submitted = service.submit(
+            proposal.order_id,
+            execution_request,
+            decision,
+            adapter,
+            workspace_id=str(workspace_id),
+            now=datetime.now(UTC),
+        )
+        db.commit()
+        return _execution_response(submitted, evidence=evidence)
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.commit()
+        try:
+            latest = service.repository.get(
+                str(getattr(exc, "order_id", "")) or proposal.order_id,
+                workspace_id=str(workspace_id),
+            )
+        except (KeyError, UnboundLocalError):
+            raise HTTPException(
+                status_code=202,
+                detail={"code": "execution_outcome_unknown", "message": str(exc)},
+            ) from exc
+        return {
+            **_execution_response(latest, evidence=evidence if "evidence" in locals() else None),
+            "execution_outcome": "unknown_or_incompletely_reconciled",
+            "message": "Do not submit again. Reconcile this order using its Atlas order ID.",
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except (ExecutionApprovalError, ExecutionHalted) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_gate_rejected", "message": str(exc)},
+        ) from exc
+    except (BinanceReadOnlyError, SpotValuationError) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_evidence_rejected", "message": str(exc)},
+        ) from exc
+
+
+@router.post("/orders/{order_id}/reconcile")
+def reconcile_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Reconcile by Atlas's stable client order ID; this route never resubmits."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    adapter = _account_bound_testnet_adapter(
+        db,
+        request=request,
+        workspace_id=workspace_id,
+        record=record,
+    )
+    try:
+        reconciled = service.reconcile(
+            order_id,
+            adapter,
+            workspace_id=str(workspace_id),
+        )
+        db.commit()
+        return _execution_response(reconciled)
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.rollback()
+        latest = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            **_execution_response(latest),
+            "execution_outcome": "unknown_or_incompletely_reconciled",
+            "message": str(exc),
+        }
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Human-initiated cancellation of the remaining unfilled Testnet order quantity."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    adapter = _account_bound_testnet_adapter(
+        db,
+        request=request,
+        workspace_id=workspace_id,
+        record=record,
+    )
+    try:
+        cancelled = service.cancel(
+            order_id,
+            adapter,
+            workspace_id=str(workspace_id),
+            actor_id=str(principal.user_id),
+            actor_type="human",
+        )
+        db.commit()
+        return _execution_response(cancelled)
+    except (ExecutionApprovalError, ExecutionHalted) as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_cancel_rejected", "message": str(exc)},
+        ) from exc
+    except (ExecutionSubmissionUnknown, ExecutionFillReconciliationIncomplete) as exc:
+        db.rollback()
+        latest = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            **_execution_response(latest),
+            "execution_outcome": "cancel_or_fill_reconciliation_incomplete",
+            "message": str(exc),
+        }
