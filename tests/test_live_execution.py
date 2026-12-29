@@ -839,3 +839,60 @@ def test_agent_cannot_use_rejected_or_mismatched_mandate_authorization(tmp_path)
             account_connection_id="connection-test-001",
             now=NOW,
         )
+
+
+def test_execution_request_payload_round_trips_exact_decimal_order_terms():
+    request = _request(quantity=Decimal("0.012500"))
+
+    restored = ExecutionRequest.from_payload(request.to_payload())
+
+    assert restored.to_payload() == request.to_payload()
+    assert restored.intent.quantity == Decimal("0.012500")
+
+
+def test_execution_request_payload_rejects_float_amounts_and_invalid_policy_flags():
+    payload = _request().to_payload()
+    payload["quantity"] = 0.01
+    with pytest.raises(ValueError, match="decimal string"):
+        ExecutionRequest.from_payload(payload)
+
+    payload = _request().to_payload()
+    payload["borrowed_funds"] = True
+    with pytest.raises(ValueError, match="cash-funded"):
+        ExecutionRequest.from_payload(payload)
+
+
+def test_account_bound_proposal_persists_connection_and_credential_fingerprint(tmp_path):
+    repository = SQLiteExecutionRepository(tmp_path / "account-bound-proposal.db")
+    service = ExecutionService(repository)
+    request = _request()
+    decision = replace(
+        _decision(request),
+        account_evidence_snapshot_id="snapshot-42",
+        account_evidence_snapshot_hash="b" * 64,
+    )
+    connection_id = "d3c39fc3-9873-4d1b-9a73-2fdcb19f8970"
+    fingerprint = "c" * 64
+
+    record = service.propose(
+        request,
+        decision,
+        workspace_id=WORKSPACE,
+        account_connection_id=connection_id,
+        account_credential_fingerprint=fingerprint,
+        now=NOW,
+    )
+
+    assert record.account_connection_id == connection_id
+    assert record.account_credential_fingerprint == fingerprint
+    approved = service.approve(
+        record.order_id,
+        workspace_id=WORKSPACE,
+        fingerprint=record.fingerprint,
+        actor_id="human-owner",
+        account_connection_id=connection_id,
+        account_credential_fingerprint=fingerprint,
+        now=NOW + timedelta(seconds=1),
+    )
+    assert approved.account_connection_id == connection_id
+    assert approved.account_credential_fingerprint == fingerprint
