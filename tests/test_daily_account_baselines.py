@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -29,11 +30,13 @@ BASELINE_AT = datetime(2026, 12, 29, 0, 2, tzinfo=UTC)
 
 
 class FrozenDateTime(datetime):
+    current = BASELINE_AT
+
     @classmethod
     def now(cls, tz=None):
         if tz is None:
-            return BASELINE_AT.replace(tzinfo=None)
-        return BASELINE_AT.astimezone(tz)
+            return cls.current.replace(tzinfo=None)
+        return cls.current.astimezone(tz)
 
 
 class FakeBinanceBaselineClient(BinanceSpotClient):
@@ -167,6 +170,8 @@ def cron_headers():
 
 def test_daily_baseline_requires_configured_secret_and_exact_schedule(tmp_path, monkeypatch):
     app, _, _ = build_app(tmp_path)
+    with pytest.raises(ValueError, match="at least 32 characters"):
+        Settings(cron_secret="too-short")
     monkeypatch.setattr(daily_account_baselines, "_utc_now", lambda: BASELINE_AT + timedelta(minutes=2))
 
     with TestClient(app) as client:
@@ -299,6 +304,7 @@ def test_unpriceable_balance_persists_unavailable_snapshot_without_baseline(tmp_
 def test_late_signed_account_observation_does_not_create_daily_baseline(tmp_path, monkeypatch):
     app, _, connection_id = build_app(tmp_path)
     FakeBinanceBaselineClient.observed_at = BASELINE_AT + timedelta(minutes=5, seconds=1)
+    FrozenDateTime.current = FakeBinanceBaselineClient.observed_at
     FakeBinanceBaselineClient.unpriceable = False
     monkeypatch.setattr(exchange_connections, "datetime", FrozenDateTime)
     monkeypatch.setattr(exchange_connections, "BinanceSpotClient", FakeBinanceBaselineClient)
