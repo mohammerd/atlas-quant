@@ -733,6 +733,10 @@ def test_testnet_order_execute_is_account_bound_idempotent_and_human_approved(
             assert stored.account_connection_id == str(connection_id)
             assert stored.account_credential_fingerprint == "a" * 64
         assert payload["risk_evidence"]["environment"] == "testnet"
+        persisted_evidence = payload["order"]["pretrade"]["account_evidence"]
+        assert persisted_evidence["environment"] == "testnet"
+        assert persisted_evidence["account_equity"] == "1000"
+        assert "account_credential_fingerprint" not in persisted_evidence
 
         duplicate = client.post(path, headers={"x-test-user": "owner"}, json=body)
         assert duplicate.status_code == 200, duplicate.text
