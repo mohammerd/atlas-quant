@@ -64,6 +64,13 @@ class Settings(BaseSettings):
                 normalized.append(candidate)
         return tuple(normalized)
 
+    @field_validator("cron_secret")
+    @classmethod
+    def validate_cron_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < 32:
+            raise ValueError("CRON_SECRET must contain at least 32 characters")
+        return value
+
     @field_validator("exchange_encryption_key")
     @classmethod
     def validate_exchange_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
