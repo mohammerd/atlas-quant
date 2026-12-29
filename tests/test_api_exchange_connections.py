@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -19,7 +21,10 @@ from atlas_quant.api.models import (
 )
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.workspaces import create_workspace
-from atlas_quant.execution.binance_readonly import BinanceSpotClient
+from atlas_quant.execution.binance_readonly import (
+    BinanceSpotClient,
+    BinanceSpotPriceSnapshot,
+)
 from atlas_quant.execution.bitget_readonly import BitgetUTAClient
 
 
@@ -91,6 +96,17 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
                 {"asset": "ZERO", "free": "0", "locked": "0"},
             ],
         }
+
+    def fetch_spot_price_snapshot(self, symbols):
+        self.calls.append(("spot_price_snapshot", tuple(symbols)))
+        return BinanceSpotPriceSnapshot(
+            environment=self.environment,
+            retrieved_at=datetime.now(UTC) - timedelta(seconds=2),
+            prices=tuple(
+                (symbol, Decimal("60000") if symbol == "BTCUSDT" else Decimal("1"))
+                for symbol in symbols
+            ),
+        )
 
     def fetch_open_orders(self, symbol=None):
         self.calls.append(("open_orders", symbol))
@@ -358,6 +374,8 @@ def test_binance_connection_encrypts_credentials_and_reads_spot_account(tmp_path
         assert snapshot.status_code == 200, snapshot.text
         account = snapshot.json()["account"]
         assert account["account_scope"] == "Binance Spot"
+        assert account["risk_valuation"]["status"] == "unavailable"
+        assert account["risk_valuation"]["reason_code"] == "testnet_valuation_only"
         assert account["assets"] == [
             {"asset": "BTC", "available": "0.125", "locked": "0.025", "total": "0.150"},
             {"asset": "USDT", "available": "1200.00", "locked": "0", "total": "1200.00"},
@@ -406,6 +424,55 @@ def test_binance_connection_encrypts_credentials_and_reads_spot_account(tmp_path
             headers={"x-test-user": "owner"},
         )
         assert missing.status_code == 404
+
+
+class FakeBinanceUnpriceableAccountClient(FakeBinanceReadOnlyClient):
+    def fetch_account(self):
+        account = super().fetch_account()
+        account["balances"].append({
+            "asset": "UNPRICED",
+            "free": "1",
+            "locked": "0",
+        })
+        return account
+
+
+def test_testnet_account_snapshot_records_unavailable_valuation_for_unpriced_asset(
+    tmp_path,
+    monkeypatch,
+):
+    app, workspace_id, _ = build_app(tmp_path)
+    monkeypatch.setattr(
+        exchange_connections,
+        "BinanceSpotClient",
+        FakeBinanceUnpriceableAccountClient,
+    )
+    path = f"/api/v1/workspaces/{workspace_id}/exchange-connections"
+
+    with TestClient(app) as client:
+        created = client.post(
+            path,
+            headers={"x-test-user": "owner"},
+            json=binance_request(environment="testnet"),
+        )
+        assert created.status_code == 201, created.text
+
+        refreshed = client.post(
+            f"{path}/{created.json()['id']}/account",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        valuation = refreshed.json()["account"]["risk_valuation"]
+        assert valuation["status"] == "unavailable"
+        assert valuation["reason_code"] == "account_valuation_rejected"
+        assert "total_equity" not in valuation
+        with app.state.session_factory() as db:
+            saved = db.scalars(
+                select(StoredExchangeAccountSnapshot).where(
+                    StoredExchangeAccountSnapshot.connection_id == UUID(created.json()["id"])
+                )
+            ).one()
+            assert saved.payload["risk_valuation"] == valuation
 
 
 class FakeBitgetManagementOnlyClient(FakeBitgetUTAClient):
@@ -585,6 +652,27 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         assert account["environment"] == "testnet"
         assert account["account_scope"] == "Binance Spot Testnet"
         assert refreshed.json()["connection"]["environment"] == "testnet"
+        valuation = account["risk_valuation"]
+        assert valuation["status"] == "available"
+        assert valuation["environment"] == "testnet"
+        assert valuation["total_equity"] == "10200.00"
+        assert valuation["available_quote_balance"] == "1200.00"
+        assert valuation["gross_exposure"] == "9000.000"
+        assert valuation["prices"] == {"BTCUSDT": "60000"}
+        assert valuation["daily_history"]["status"] == "not_established"
+        assert valuation["account_connection_id"] == linked["id"]
+        assert valuation["account_credential_fingerprint"]
+        assert "api_secret" not in str(valuation)
+        with app.state.session_factory() as db:
+            persisted = db.scalars(
+                select(StoredExchangeAccountSnapshot).where(
+                    StoredExchangeAccountSnapshot.connection_id == UUID(linked["id"])
+                )
+            ).all()
+            assert len(persisted) == 1
+            saved_valuation = persisted[0].payload["risk_valuation"]
+            assert saved_valuation == valuation
+            assert persisted[0].content_hash == refreshed.json()["snapshot_hash"]
 
         activity = client.get(
             f"{path}/{linked['id']}/activity?symbol=BTCUSDT&limit=20",
