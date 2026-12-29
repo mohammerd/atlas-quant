@@ -2,8 +2,8 @@
 
 This module is a pure evidence checker. It does not authorize orders, contact an
 exchange, or treat a symbol-scoped query as account-wide history. A trusted host
-must set account_scope_complete only after it has independently enumerated and
-queried the complete Spot symbol universe for the requested window.
+must supply a persisted historical Spot symbol registry and complete activity
+coverage for every symbol that could have traded during the requested window.
 """
 from __future__ import annotations
 
@@ -303,12 +303,12 @@ def reconcile_daily_account_activity(
 ) -> DailyAccountActivityReconciliation:
     """Reconcile known Spot symbol histories to the baseline/current asset vectors.
 
-    `spot_symbol_universe` maps each symbol to its (base, quote) assets from the
-    trusted exchangeInfo response. When supplied, every listed Spot market must
-    have complete order and fill history for this interval; this includes
-    unheld, unapproved pairs whose round-trip activity would not change closing
-    balances. Without this mapping, only the currently held and mandate symbols
-    are checked and daily_loss/orders_today stay unavailable.
+    `spot_symbol_universe` maps each symbol to its (base, quote) assets from a
+    trusted historical market registry. The registry must retain symbols that
+    were listed during the interval even if they are now halted or delisted.
+    A current exchangeInfo response alone is not sufficient. Every registry
+    symbol must have complete order and fill history; otherwise daily_loss and
+    orders_today stay unavailable.
     """
     if (
         isinstance(start_time_ms, bool)
