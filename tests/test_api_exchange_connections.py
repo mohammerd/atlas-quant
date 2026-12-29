@@ -436,6 +436,14 @@ class FakeBinanceUnpriceableAccountClient(FakeBinanceReadOnlyClient):
         })
         return account
 
+    def fetch_spot_price_snapshot(self, symbols):
+        self.calls.append(("spot_price_snapshot", tuple(symbols)))
+        return BinanceSpotPriceSnapshot(
+            environment=self.environment,
+            retrieved_at=datetime.now(UTC) - timedelta(seconds=2),
+            prices=(("BTCUSDT", Decimal("60000")),),
+        )
+
 
 def test_testnet_account_snapshot_records_unavailable_valuation_for_unpriced_asset(
     tmp_path,
@@ -655,11 +663,12 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         valuation = account["risk_valuation"]
         assert valuation["status"] == "available"
         assert valuation["environment"] == "testnet"
-        assert valuation["total_equity"] == "10200.00"
+        assert valuation["total_equity"] == "10200.000"
         assert valuation["available_quote_balance"] == "1200.00"
         assert valuation["gross_exposure"] == "9000.000"
         assert valuation["prices"] == {"BTCUSDT": "60000"}
         assert valuation["daily_history"]["status"] == "not_established"
+        assert "_raw_account" not in account
         assert valuation["account_connection_id"] == linked["id"]
         assert valuation["account_credential_fingerprint"]
         assert "api_secret" not in str(valuation)
