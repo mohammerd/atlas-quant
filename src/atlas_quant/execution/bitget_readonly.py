@@ -302,6 +302,9 @@ class BitgetUTAClient:
         entire window. The hard page limit fails closed on truncation.
         """
         self._validate_time_window(start_time_ms, end_time_ms)
+        now_ms = self._clock_ms()
+        if end_time_ms > now_ms:
+            raise ValueError("activity end_time_ms cannot be in the future")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
         if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= 100:
@@ -413,8 +416,8 @@ class BitgetUTAClient:
             end_time_ms=end_time_ms,
             orders=orders,
             fills=fills,
-            orders_complete=start_time_ms >= self._clock_ms() - 2 * 60 * 60 * 1000,
-            fills_complete=True,
+            orders_complete=start_time_ms >= now_ms - 2 * 60 * 60 * 1000,
+            fills_complete=start_time_ms >= now_ms - 90 * 24 * 60 * 60 * 1000,
         )
 
     def place_spot_order(
