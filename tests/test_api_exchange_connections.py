@@ -122,8 +122,15 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
             "time": 1_800_000_000_000,
         }]
 
-    def fetch_my_trades(self, symbol, *, limit=100):
-        self.calls.append(("my_trades", symbol, limit))
+    def fetch_all_orders(self, symbol, *, start_time_ms, end_time_ms, limit=1000):
+        self.calls.append(("all_orders", symbol, start_time_ms, end_time_ms, limit))
+        return [{
+            **self.fetch_open_orders(symbol)[0],
+            "time": start_time_ms,
+        }]
+
+    def fetch_my_trades(self, symbol, *, limit=100, start_time_ms=None, end_time_ms=None):
+        self.calls.append(("my_trades", symbol, limit, start_time_ms, end_time_ms))
         return [{
             "symbol": symbol,
             "id": 5001,
@@ -134,7 +141,7 @@ class FakeBinanceReadOnlyClient(BinanceSpotClient):
             "quoteQty": "120",
             "commission": "0.000002",
             "commissionAsset": "BTC",
-            "time": 1_800_000_000_000,
+            "time": start_time_ms if start_time_ms is not None else 1_800_000_000_000,
         }]
 
 
@@ -698,6 +705,11 @@ def test_binance_testnet_connection_uses_and_persists_testnet_environment(tmp_pa
         )
         assert activity.status_code == 200, activity.text
         assert activity.json()["environment"] == "testnet"
+        assert activity.json()["coverage"]["status"] == "complete"
+        assert activity.json()["coverage"]["complete"] is True
+        assert activity.json()["coverage"]["orders_complete"] is True
+        assert activity.json()["coverage"]["fills_complete"] is True
+        assert activity.json()["orders"][0]["order_id"] == "1001"
 
         listed_snapshots = client.get(
             f"{path}/{linked['id']}/snapshots",

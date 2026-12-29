@@ -319,6 +319,57 @@ class BinanceSpotClient:
             raise BinanceReadOnlyError("Binance returned an unexpected open-orders response")
         return payload
 
+    @staticmethod
+    def _validate_history_window(
+        start_time_ms: int | None,
+        end_time_ms: int | None,
+    ) -> tuple[int, int]:
+        if start_time_ms is None or end_time_ms is None:
+            raise ValueError("start_time_ms and end_time_ms must be provided together")
+        if (
+            isinstance(start_time_ms, bool)
+            or not isinstance(start_time_ms, int)
+            or start_time_ms < 0
+        ):
+            raise ValueError("start_time_ms must be a non-negative integer")
+        if (
+            isinstance(end_time_ms, bool)
+            or not isinstance(end_time_ms, int)
+            or end_time_ms < 0
+        ):
+            raise ValueError("end_time_ms must be a non-negative integer")
+        if end_time_ms < start_time_ms:
+            raise ValueError("end_time_ms must not be earlier than start_time_ms")
+        if end_time_ms - start_time_ms > 24 * 60 * 60 * 1000:
+            raise ValueError("history time window must not exceed 24 hours")
+        return start_time_ms, end_time_ms
+
+    def fetch_all_orders(
+        self,
+        symbol: str,
+        *,
+        start_time_ms: int,
+        end_time_ms: int,
+        limit: int = 1000,
+    ) -> list[dict[str, object]]:
+        """Read one time-bounded page of all Spot order states for a symbol."""
+        start, end = self._validate_history_window(start_time_ms, end_time_ms)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        payload = self._get(
+            "/api/v3/allOrders",
+            signed=True,
+            params=[
+                ("symbol", _symbol(symbol)),
+                ("startTime", str(start)),
+                ("endTime", str(end)),
+                ("limit", str(limit)),
+            ],
+        )
+        if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
+            raise BinanceReadOnlyError("Binance returned an unexpected all-orders response")
+        return payload
+
     def fetch_my_trades(
         self,
         symbol: str,
@@ -326,8 +377,10 @@ class BinanceSpotClient:
         limit: int = 100,
         order_id: int | None = None,
         from_id: int | None = None,
+        start_time_ms: int | None = None,
+        end_time_ms: int | None = None,
     ) -> list[dict[str, object]]:
-        """Read recent Spot fills, optionally restricted to one venue order ID."""
+        """Read Spot fills for one symbol using an ID cursor or a bounded time window."""
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer between 1 and 1000")
         if order_id is not None and (
@@ -339,10 +392,17 @@ class BinanceSpotClient:
         ):
             raise ValueError("from_id must be a non-negative integer")
         params = [("symbol", _symbol(symbol)), ("limit", str(limit))]
-        if order_id is not None:
-            params.append(("orderId", str(order_id)))
-        if from_id is not None:
-            params.append(("fromId", str(from_id)))
+        has_time_filter = start_time_ms is not None or end_time_ms is not None
+        if has_time_filter:
+            start, end = self._validate_history_window(start_time_ms, end_time_ms)
+            if order_id is not None or from_id is not None:
+                raise ValueError("time filters cannot be combined with order_id or from_id")
+            params.extend([("startTime", str(start)), ("endTime", str(end))])
+        else:
+            if order_id is not None:
+                params.append(("orderId", str(order_id)))
+            if from_id is not None:
+                params.append(("fromId", str(from_id)))
         payload = self._get(
             "/api/v3/myTrades",
             signed=True,
@@ -576,6 +636,7 @@ class BinanceSpotClient:
             "/api/v3/time",
             "/api/v3/account",
             "/api/v3/openOrders",
+            "/api/v3/allOrders",
             "/api/v3/myTrades",
             "/api/v3/ticker/24hr",
             "/sapi/v1/account/apiRestrictions",
