@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from atlas_quant.api.main import create_app
 from atlas_quant.api.models import (
     Base,
     StoredExchangeAccountSnapshot,
+    StoredDailyAccountBaseline,
     StoredExchangeConnection,
     StoredExecutionHalt,
     StoredExecutionSession,
@@ -179,6 +181,138 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
 
 
 
+def seed_daily_baseline(app, workspace_id, connection_id, baseline_at):
+    assets = [
+        {"asset": "BTC", "available_quantity": "0.1", "locked_quantity": "0"},
+        {"asset": "USDT", "available_quantity": "1000", "locked_quantity": "0"},
+    ]
+    payload = {
+        "environment": "testnet",
+        "account_scope": "Binance Spot Testnet",
+        "assets": assets,
+        "open_orders": [],
+        "spot_symbol_universe": [
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+        ],
+        "risk_valuation": {
+            "status": "available",
+            "environment": "testnet",
+            "total_equity": "7000",
+            "gross_exposure": "6000",
+        },
+        "capture_kind": "scheduled_utc_daily_baseline",
+    }
+    with app.state.session_factory() as db:
+        source = StoredExchangeAccountSnapshot(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            exchange="binance_spot",
+            captured_at=baseline_at,
+            payload=payload,
+            content_hash=execution_api._session_snapshot_hash(
+                workspace_id,
+                connection_id,
+                "binance_spot",
+                baseline_at,
+                payload,
+            ),
+        )
+        db.add(source)
+        db.flush()
+        content_hash = execution_api._baseline_hash(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            source_snapshot_id=source.id,
+            exchange="binance_spot",
+            utc_date=baseline_at.date(),
+            baseline_at=baseline_at,
+            credential_fingerprint="a" * 64,
+            source_snapshot_hash=source.content_hash,
+            quote_currency="USDT",
+            total_equity="7000",
+            gross_exposure="6000",
+        )
+        baseline = StoredDailyAccountBaseline(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            source_snapshot_id=source.id,
+            exchange="binance_spot",
+            environment="testnet",
+            utc_date=baseline_at.date(),
+            baseline_at=baseline_at,
+            credential_fingerprint="a" * 64,
+            source_snapshot_hash=source.content_hash,
+            quote_currency="USDT",
+            total_equity="7000",
+            gross_exposure="6000",
+            content_hash=content_hash,
+        )
+        db.add(baseline)
+        db.commit()
+        return baseline.id, source.id
+
+
+def patch_activity_refresh(monkeypatch, *, orders_complete=True, fills_complete=True, extra_asset=None, open_orders=None):
+    observed_at = datetime.now(UTC) + timedelta(seconds=2)
+    raw_balances = [
+        {"asset": "BTC", "free": "0.1", "locked": "0"},
+        {"asset": "USDT", "free": "1000", "locked": "0"},
+    ]
+    if extra_asset is not None:
+        raw_balances.append({"asset": extra_asset, "free": "0.0001", "locked": "0"})
+    raw_account = {
+        "accountType": "SPOT",
+        "canTrade": True,
+        "permissions": ["SPOT"],
+        "balances": raw_balances,
+    }
+
+    def read_snapshot(exchange, clients, include_raw_binance_account):
+        return {
+            "environment": "testnet",
+            "account_scope": "Binance Spot Testnet",
+            "assets": [
+                {
+                    "asset": row["asset"],
+                    "available_quantity": row["free"],
+                    "locked_quantity": row["locked"],
+                }
+                for row in raw_balances
+            ],
+            "open_orders": open_orders or [],
+            "activity_read_available": True,
+            "spot_symbol_universe": [
+                {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+                {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+            ],
+            "spot_symbol_universe_status": "available",
+            "_raw_account": raw_account,
+            "_account_observed_at": observed_at,
+        }
+
+    def fetch_history(*args, **kwargs):
+        return SimpleNamespace(
+            symbol="BTCUSDT",
+            start_time_ms=kwargs["start_time_ms"],
+            end_time_ms=kwargs["end_time_ms"],
+            orders=(),
+            fills=(),
+            orders_complete=orders_complete,
+            fills_complete=fills_complete,
+            order_requests=1,
+            fill_requests=1,
+            unresolved_order_windows=(),
+            unresolved_fill_windows=(),
+            complete=orders_complete and fills_complete,
+        )
+
+    monkeypatch.setattr(execution_api, "_read_account_snapshot", read_snapshot)
+    monkeypatch.setattr(execution_api, "fetch_binance_spot_activity_window", fetch_history)
+    return observed_at
+
+
+
 def test_execution_session_requires_admin_and_explicit_exclusive_control(tmp_path, monkeypatch):
     app, workspace_id = build_app(
         tmp_path,
@@ -229,7 +363,7 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
         assert session["peak_equity"] == "7000"
         assert session["status"] == "active"
         assert session["execution_ready"] is False
-        assert "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk" in result["readiness_blockers"]
+        assert "allowed_instrument_activity_coverage_not_yet_established" in result["readiness_blockers"]
         assert result["baseline_snapshot_hash"]
         assert "credential" not in str(result).lower()
         assert fake.calls == ["symbol_universe"]
@@ -374,7 +508,7 @@ def test_execution_readiness_requires_admin_and_always_fails_closed_without_dail
             item["code"] for item in session_result["readiness_blockers"]
         }
         assert "utc_daily_baseline_missing" in blocker_codes
-        assert "account_wide_activity_coverage_not_established" in blocker_codes
+        assert "allowed_instrument_activity_coverage_not_established" in blocker_codes
         assert "authenticated_order_lifecycle_not_enabled" in blocker_codes
         assert "binance-testnet-private-secret" not in response.text
         assert "api_secret" not in response.text.lower()
@@ -406,6 +540,190 @@ def test_execution_readiness_reports_missing_session_and_workspace_halt(tmp_path
             "active_execution_session_required",
             "workspace_execution_halted",
         }
+
+
+
+def test_refresh_execution_evidence_reconciles_btc_usdt_and_updates_readiness(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    _, session_observed_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+
+        seed_daily_baseline(app, workspace_id, connection_id, session_observed_at)
+        activity_observed_at = patch_activity_refresh(monkeypatch)
+
+        refreshed = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        coverage = refreshed.json()["activity_coverage"]
+        assert coverage["status"] == "complete"
+        assert coverage["risk_evidence_available"] is True
+        assert coverage["scope"] == "atlas_allowed_spot_instruments"
+        assert coverage["required_symbols"] == ["BTCUSDT"]
+        assert coverage["orders_today"] == 0
+        assert coverage["daily_loss"] == "0"
+        assert refreshed.json()["order_submission_enabled"] is False
+
+        readiness = client.get(
+            f"/api/v1/workspaces/{workspace_id}/execution/readiness",
+            headers={"x-test-user": "owner"},
+        )
+        assert readiness.status_code == 200, readiness.text
+        session_result = readiness.json()["sessions"][0]
+        assert session_result["activity_coverage"]["status"] == "complete"
+        assert session_result["activity_coverage"]["orders_today"] == 0
+        assert session_result["activity_coverage"]["daily_loss"] == "0"
+        blockers = {item["code"] for item in session_result["readiness_blockers"]}
+        assert "allowed_instrument_activity_coverage_not_established" not in blockers
+        assert "authenticated_order_lifecycle_not_enabled" in blockers
+        assert readiness.json()["execution_ready"] is False
+        assert readiness.json()["order_submission_enabled"] is False
+
+    with app.state.session_factory() as db:
+        rows = db.query(StoredExchangeAccountSnapshot).filter(
+            StoredExchangeAccountSnapshot.connection_id == connection_id,
+            StoredExchangeAccountSnapshot.payload["capture_kind"].as_string() == "execution_session_activity_evidence",
+        ).all()
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.content_hash == execution_api._session_snapshot_hash(
+            workspace_id,
+            connection_id,
+            "binance_spot",
+            row.captured_at.replace(tzinfo=UTC) if row.captured_at.tzinfo is None else row.captured_at,
+            row.payload,
+        )
+        assert row.payload["activity_evidence"][0]["symbol"] == "BTCUSDT"
+        assert row.payload["activity_coverage"]["captured_at"] == activity_observed_at.isoformat()
+
+
+def test_incomplete_activity_page_is_persisted_as_unavailable_risk_evidence(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    _, session_observed_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+        seed_daily_baseline(app, workspace_id, connection_id, session_observed_at)
+        patch_activity_refresh(monkeypatch, fills_complete=False)
+
+        refreshed = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        coverage = refreshed.json()["activity_coverage"]
+        assert coverage["status"] == "incomplete"
+        assert coverage["risk_evidence_available"] is False
+        assert coverage["orders_today"] is None
+        assert coverage["daily_loss"] is None
+        assert "ACTIVITY_HISTORY_INCOMPLETE" in coverage["rejection_codes"]
+
+        readiness = client.get(
+            f"/api/v1/workspaces/{workspace_id}/execution/readiness",
+            headers={"x-test-user": "owner"},
+        )
+        assert readiness.status_code == 200
+        session_result = readiness.json()["sessions"][0]
+        assert session_result["activity_coverage"]["status"] == "not_established"
+        assert session_result["activity_coverage"]["orders_today"] is None
+        assert session_result["activity_coverage"]["daily_loss"] is None
+        assert "allowed_instrument_activity_coverage_not_established" in {
+            item["code"] for item in session_result["readiness_blockers"]
+        }
+
+
+def test_activity_refresh_rejects_other_assets_and_open_orders(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    _, session_observed_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+        seed_daily_baseline(app, workspace_id, connection_id, session_observed_at)
+
+        patch_activity_refresh(monkeypatch, extra_asset="BNB")
+        unsupported = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert unsupported.status_code == 409
+        assert unsupported.json()["detail"]["code"] == "unsupported_session_asset"
+
+        patch_activity_refresh(monkeypatch, open_orders=[{"symbol": "BTCUSDT", "orderId": "99"}])
+        open_orders = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert open_orders.status_code == 409
+        assert open_orders.json()["detail"]["code"] == "open_orders_must_be_cleared"
+
+
+def test_activity_refresh_requires_authorized_workspace_admin_and_daily_baseline(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER),),
+    )
+    connection_id = seed_session_connection(app, workspace_id)
+    _, session_observed_at = patch_session_providers(monkeypatch)
+    sessions_path = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        started = client.post(
+            sessions_path,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert started.status_code == 201, started.text
+        session_id = started.json()["session"]["id"]
+        patch_activity_refresh(monkeypatch)
+
+        denied = client.post(f"{sessions_path}/{session_id}/refresh-evidence")
+        assert denied.status_code == 401
+        viewer = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "viewer"},
+        )
+        assert viewer.status_code == 403
+        missing_baseline = client.post(
+            f"{sessions_path}/{session_id}/refresh-evidence",
+            headers={"x-test-user": "owner"},
+        )
+        assert missing_baseline.status_code == 409
+        assert missing_baseline.json()["detail"]["code"] == "utc_daily_baseline_missing"
 
 
 def test_execution_status_halt_resume_and_order_monitor_are_workspace_scoped(tmp_path):
