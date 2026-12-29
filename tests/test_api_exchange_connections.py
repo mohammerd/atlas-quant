@@ -152,7 +152,7 @@ class FakeBitgetUTAClient(BitgetUTAClient):
 
     def __init__(self, api_key, *args, **kwargs):
         self.api_key = api_key
-        self.environment = kwargs.get("environment", "production")
+        self._environment = kwargs.get("environment", "production")
         self.is_trade_key = "trade" in api_key
         self.calls = []
         self.__class__.instances.append(self)
