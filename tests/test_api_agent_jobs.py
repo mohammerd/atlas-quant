@@ -15,6 +15,7 @@ from atlas_quant.agents.runtime import AgentRuntime
 from atlas_quant.api.agent_job_store import (
     enqueue_agent_job,
     get_agent_job,
+    list_agent_jobs,
     request_agent_job_cancellation,
 )
 from atlas_quant.api.agent_session_store import create_agent_session
@@ -197,6 +198,51 @@ def test_queued_job_can_be_cancelled_and_is_never_claimed(database):
         assert db.get(AgentJob, job_id).status == "cancelled"
 
 
+def test_job_history_is_workspace_scoped_filterable_and_bounded(database):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        first = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="First research task.",
+        )
+        second = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Second research task.",
+        )
+        db.commit()
+
+    with factory() as db:
+        records = list_agent_jobs(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            limit=10,
+        )
+        assert {item.id for item in records} == {first.id, second.id}
+        assert records[0].created_at >= records[1].created_at
+        assert list_agent_jobs(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=UUID(int=0),
+        ) == []
+        with pytest.raises(ValueError, match="between 1 and 100"):
+            list_agent_jobs(
+                db,
+                user_id=owner_id,
+                workspace_id=workspace_id,
+                limit=101,
+            )
+
+
 def test_non_member_cannot_read_another_workspaces_job(database):
     _, factory = database
     owner_id, workspace_id, session_id = create_owner_session(factory)
@@ -301,6 +347,13 @@ def test_job_http_endpoints_require_principal_and_enforce_workspace_scope(tmp_pa
         )
         assert created.status_code == 202
         job_id = created.json()["id"]
+        history = client.get(
+            path,
+            headers={"x-test-auth": "trusted-test-principal"},
+        )
+        assert history.status_code == 200
+        assert len(history.json()["jobs"]) == 1
+        assert history.json()["jobs"][0]["id"] == job_id
         assert client.get(
             f"{path}/{job_id}",
             headers={"x-test-auth": "trusted-test-principal"},
