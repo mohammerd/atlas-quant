@@ -7,8 +7,6 @@ deliberately limited to an active Binance Spot Testnet session.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
@@ -484,7 +482,7 @@ def _current_testnet_evidence(
             detail={"code": "account_risk_valuation_rejected", "message": str(exc)},
         ) from exc
 
-    records, recent_times = _reconcile_session_ledger(
+    _records, recent_times = _reconcile_session_ledger(
         baseline_payload=opening.payload,
         current_account=raw_account,
         session=session,
