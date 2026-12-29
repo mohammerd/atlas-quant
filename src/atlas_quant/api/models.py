@@ -1,13 +1,14 @@
 """Persistence models for users, identities, workspaces and agent sessions."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -364,6 +365,73 @@ class StoredExchangeAccountSnapshot(Base):
     exchange: Mapped[str] = mapped_column(String(24), nullable=False)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class StoredDailyAccountBaseline(Base):
+    """Immutable, credential-bound UTC-day equity baseline backed by one account snapshot."""
+
+    __tablename__ = "daily_account_baselines"
+    __table_args__ = (
+        UniqueConstraint(
+            "connection_id",
+            "utc_date",
+            name="uq_daily_account_baselines_connection_day",
+        ),
+        CheckConstraint(
+            "exchange = 'binance_spot'",
+            name="ck_daily_account_baselines_exchange",
+        ),
+        CheckConstraint(
+            "environment = 'testnet'",
+            name="ck_daily_account_baselines_environment",
+        ),
+        CheckConstraint(
+            "length(credential_fingerprint) = 64",
+            name="ck_daily_account_baselines_credential_fingerprint",
+        ),
+        CheckConstraint(
+            "length(source_snapshot_hash) = 64",
+            name="ck_daily_account_baselines_source_snapshot_hash",
+        ),
+        CheckConstraint(
+            "length(content_hash) = 64",
+            name="ck_daily_account_baselines_content_hash",
+        ),
+        Index(
+            "ix_daily_account_baselines_workspace_connection_day",
+            "workspace_id",
+            "connection_id",
+            "utc_date",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("exchange_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_snapshot_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("exchange_account_snapshots.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    exchange: Mapped[str] = mapped_column(String(24), nullable=False)
+    environment: Mapped[str] = mapped_column(String(16), nullable=False)
+    utc_date: Mapped[date] = mapped_column(Date, nullable=False)
+    baseline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    credential_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    quote_currency: Mapped[str] = mapped_column(String(12), nullable=False)
+    total_equity: Mapped[str] = mapped_column(String(80), nullable=False)
+    gross_exposure: Mapped[str] = mapped_column(String(80), nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
