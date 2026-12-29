@@ -1,0 +1,126 @@
+"""Read-only API access to Atlas's shared, normalized public market feed."""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections.abc import AsyncIterator
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+
+from atlas_quant.market_data.events import Exchange, EventType, MarketEvent
+from atlas_quant.market_data.redis_bus import MarketDataUnavailable, RedisMarketDataBus
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/v1/markets/shared", tags=["market-data"])
+_SYMBOL = re.compile(r"^[A-Z0-9]{5,20}$")
+
+
+def _bus(request: Request) -> RedisMarketDataBus:
+    bus = getattr(request.app.state, "market_data_bus", None)
+    if not isinstance(bus, RedisMarketDataBus):
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "unavailable", "dependency": "shared_market_data", "reason": "not_configured"},
+        )
+    return bus
+
+
+def _symbols(value: str) -> tuple[str, ...]:
+    items = tuple(dict.fromkeys(part.strip().upper() for part in value.split(",") if part.strip()))
+    if not items or len(items) > 20 or any(not _SYMBOL.fullmatch(item) for item in items):
+        raise HTTPException(status_code=422, detail="request between 1 and 20 valid uppercase spot symbols")
+    return items
+
+
+@router.get("/health")
+async def shared_market_data_health(request: Request) -> dict[str, object]:
+    """Report shared feed-store connectivity without claiming an exchange feed is fresh."""
+    bus = _bus(request)
+    try:
+        await bus.ping()
+    except MarketDataUnavailable as exc:
+        logger.warning("Shared market-data store health check failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "unavailable", "dependency": "shared_market_data", "reason": "store_unavailable"},
+        ) from exc
+    return {"status": "connected", "transport": "redis_streams"}
+
+
+@router.get("/snapshot")
+async def read_shared_market_snapshot(
+    request: Request,
+    exchange: Exchange = "binance",
+    symbol: str = Query(default="BTCUSDT", min_length=5, max_length=20),
+    event_type: EventType = "ticker",
+    interval: str | None = None,
+    max_age_seconds: int = Query(default=15, ge=1, le=300),
+) -> dict[str, object]:
+    """Return one latest shared snapshot, failing closed when it is missing or stale."""
+    normalized = symbol.strip().upper()
+    if not _SYMBOL.fullmatch(normalized):
+        raise HTTPException(status_code=422, detail="symbol must be an uppercase spot pair")
+    bus = _bus(request)
+    try:
+        event = await bus.latest(exchange, normalized, event_type, interval)
+    except MarketDataUnavailable as exc:
+        raise HTTPException(status_code=503, detail="shared market-data store unavailable") from exc
+    if event is None:
+        raise HTTPException(status_code=503, detail="shared market-data snapshot not available")
+    age_ms = max(0, int(time.time() * 1000) - event.received_at_ms)
+    if age_ms > max_age_seconds * 1000:
+        raise HTTPException(status_code=503, detail="shared market-data snapshot is stale")
+    return {"event": event.model_dump(mode="json"), "age_ms": age_ms, "fresh": True}
+
+
+@router.get("/stream")
+async def stream_shared_market_events(
+    request: Request,
+    exchange: Exchange = "binance",
+    symbols: str = Query(default="BTCUSDT", min_length=5, max_length=500),
+    event_types: str = Query(default="ticker,candle", min_length=1, max_length=80),
+) -> StreamingResponse:
+    """Stream normalized exchange events over SSE with Redis Streams reconnect cursors."""
+    selected_symbols = set(_symbols(symbols))
+    selected_types = {item.strip() for item in event_types.split(",") if item.strip()}
+    allowed_types = {"ticker", "candle", "trade", "book"}
+    if not selected_types or not selected_types.issubset(allowed_types):
+        raise HTTPException(status_code=422, detail="event_types must contain ticker, candle, trade or book")
+    bus = _bus(request)
+
+    async def generate() -> AsyncIterator[str]:
+        cursor = request.headers.get("last-event-id")
+        if not cursor:
+            try:
+                cursor = await bus.latest_stream_id(exchange)
+            except MarketDataUnavailable:
+                yield "event: feed_error\ndata: {\"reason\":\"store_unavailable\"}\n\n"
+                return
+        while not await request.is_disconnected():
+            try:
+                batch = await bus.read_events(exchange, last_event_id=cursor, count=500, block_ms=1000)
+            except MarketDataUnavailable:
+                yield "event: feed_error\ndata: {\"reason\":\"store_unavailable\"}\n\n"
+                return
+            if not batch:
+                yield ": keep-alive\n\n"
+                continue
+            for redis_id, event in batch:
+                cursor = redis_id
+                if event.symbol not in selected_symbols or event.event_type not in selected_types:
+                    continue
+                yield f"id: {redis_id}\nevent: {event.event_type}\ndata: {event.model_dump_json()}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
