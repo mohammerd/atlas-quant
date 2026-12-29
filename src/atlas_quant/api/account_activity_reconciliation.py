@@ -175,6 +175,7 @@ def _required_symbols(
     *,
     allowed_instrument_ids: Sequence[str],
     quote_currency: str,
+    spot_symbol_universe: Sequence[str] | None,
 ) -> tuple[str, ...]:
     if not _ASSET.fullmatch(quote_currency):
         raise ActivityReconciliationError("quote_currency must be an uppercase asset code")
@@ -184,6 +185,13 @@ def _required_symbols(
         for asset in set(baseline) | set(current)
         if asset != quote_currency
     }
+    if spot_symbol_universe is not None:
+        for index, symbol in enumerate(spot_symbol_universe):
+            if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
+                raise ActivityReconciliationError(
+                    f"Spot symbol universe entry {index} is invalid"
+                )
+            symbols.add(symbol)
     for index, instrument_id in enumerate(allowed_instrument_ids):
         if not isinstance(instrument_id, str):
             raise ActivityReconciliationError(f"allowed instruments[{index}] is invalid")
@@ -277,17 +285,17 @@ def reconcile_daily_account_activity(
     end_time_ms: int,
     baseline_equity: Decimal,
     current_equity: Decimal,
-    account_scope_complete: bool = False,
+    spot_symbol_universe: Sequence[str] | None = None,
 ) -> DailyAccountActivityReconciliation:
     """Reconcile known Spot symbol histories to the baseline/current asset vectors.
 
-    `account_scope_complete` is an internal host assertion, not request input. It
-    may be true only after the trusted adapter has enumerated the entire Spot
-    symbol universe and obtained complete order and fill coverage for every
-    symbol in the requested interval. Baseline/current asset symbols alone are
-    not sufficient: an unheld, unapproved symbol can still have hidden round-trip
-    activity. Without that independent proof, daily_loss and orders_today remain
-    unavailable even when the observed balances happen to reconcile.
+    `spot_symbol_universe` must come from the trusted exchangeInfo response. The
+    coordinator adds every listed market to the baseline/current asset symbols
+    and the mandate's instruments, then requires complete order and fill history
+    for each one. Baseline/current asset symbols alone are not sufficient: an
+    unheld, unapproved symbol can still have hidden round-trip activity. If the
+    host cannot retrieve the full symbol universe or history for any symbol,
+    daily_loss and orders_today remain unavailable.
     """
     if (
         isinstance(start_time_ms, bool)
@@ -300,8 +308,8 @@ def reconcile_daily_account_activity(
         raise ActivityReconciliationError("activity window timestamps are invalid")
     if end_time_ms - start_time_ms > 24 * 60 * 60 * 1000:
         raise ActivityReconciliationError("daily activity window must not exceed 24 hours")
-    if not isinstance(account_scope_complete, bool):
-        raise ActivityReconciliationError("account_scope_complete must be boolean")
+    if spot_symbol_universe is not None and not spot_symbol_universe:
+        raise ActivityReconciliationError("spot_symbol_universe must not be empty")
 
     baseline = _baseline_balances(baseline_assets)
     current = _current_balances(current_account)
@@ -310,6 +318,7 @@ def reconcile_daily_account_activity(
         current,
         allowed_instrument_ids=allowed_instrument_ids,
         quote_currency=quote_currency,
+        spot_symbol_universe=spot_symbol_universe,
     )
 
     activity_by_symbol: dict[str, SymbolActivityEvidence] = {}
@@ -385,16 +394,13 @@ def reconcile_daily_account_activity(
         rejections.append("ACTIVITY_HISTORY_INCOMPLETE")
     if differences:
         rejections.append("ACCOUNT_BALANCE_RECONCILIATION_FAILED")
+    account_scope_complete = spot_symbol_universe is not None
     if not account_scope_complete:
         rejections.append("ACCOUNT_SYMBOL_UNIVERSE_NOT_PROVEN")
 
     baseline_equity_value = _decimal(baseline_equity, "baseline_equity", allow_zero=False)
     current_equity_value = _decimal(current_equity, "current_equity", allow_zero=False)
-    evidence_available = (
-        not rejections
-        and account_scope_complete
-        and not differences
-    )
+    evidence_available = not rejections and account_scope_complete and not differences
     daily_loss = (
         max(Decimal(0), baseline_equity_value - current_equity_value)
         if evidence_available
