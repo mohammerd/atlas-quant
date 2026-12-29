@@ -83,9 +83,12 @@ class OpenAICompatibleConfig:
         """Load fixed operator configuration; never read endpoint data from an agent."""
         # Prefer an explicit Atlas endpoint. Otherwise, use the branch-scoped
         # Neon AI Gateway endpoint/token when that service is provisioned.
-        base_url = (
-            os.environ.get("ATLAS_AGENT_BASE_URL", "").strip()
-            or os.environ.get("NEON_AI_GATEWAY_BASE_URL", "").strip()
+        explicit_base_url = os.environ.get("ATLAS_AGENT_BASE_URL", "").strip()
+        neon_gateway_base_url = os.environ.get("NEON_AI_GATEWAY_BASE_URL", "").strip()
+        # Neon injects a bare branch host (no /v1 path). This adapter uses
+        # OpenAI Chat Completions, which is served beneath the /v1 dialect.
+        base_url = explicit_base_url or (
+            neon_gateway_base_url.rstrip("/") + "/v1" if neon_gateway_base_url else ""
         )
         model = os.environ.get("ATLAS_AGENT_MODEL", "").strip()
         if not base_url or not model:
