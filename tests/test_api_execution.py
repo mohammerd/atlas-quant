@@ -7,10 +7,8 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 
 from atlas_quant.api import execution as execution_api
-from atlas_quant.api.exchange_connections import ExchangeClients
-
-
 from atlas_quant.api.auth import AuthenticatedPrincipal
+from atlas_quant.api.exchange_connections import ExchangeClients
 from atlas_quant.api.main import create_app
 from atlas_quant.api.models import (
     Base,
@@ -230,8 +228,9 @@ def test_execution_session_captures_immutable_testnet_baseline_but_remains_block
             headers={"x-test-user": "owner"},
         )
         assert active.status_code == 200
-        assert active.json()["session"]["id"] == session["id"]
-        assert active.json()["session"]["execution_ready"] is False
+        assert len(active.json()["sessions"]) == 1
+        assert active.json()["sessions"][0]["id"] == session["id"]
+        assert active.json()["sessions"][0]["execution_ready"] is False
 
     with app.state.session_factory() as db:
         row = db.get(StoredExecutionSession, UUID(session["id"]))
@@ -319,7 +318,7 @@ def test_execution_session_only_allows_one_active_session_and_can_be_closed(
         )
         assert closed.status_code == 200, closed.text
         assert closed.json()["session"]["status"] == "closed"
-        assert client.get(f"{base}/active", headers={"x-test-user": "owner"}).json()["session"] is None
+        assert client.get(f"{base}/active", headers={"x-test-user": "owner"}).json()["sessions"] == []
 
 
 def test_execution_status_halt_resume_and_order_monitor_are_workspace_scoped(tmp_path):
