@@ -490,6 +490,41 @@ def _read_account_snapshot(
     }
 
 
+def _spot_symbol_universe_from_snapshot(
+    snapshot: dict[str, object],
+) -> dict[str, tuple[str, str]]:
+    """Validate the Spot symbol-registry rows captured with an account snapshot."""
+    if snapshot.get("spot_symbol_universe_status") != "available":
+        raise BinanceReadOnlyError("Spot symbol universe was not captured with this account snapshot")
+    rows = snapshot.get("spot_symbol_universe")
+    if not isinstance(rows, list) or not rows:
+        raise BinanceReadOnlyError("Spot symbol universe snapshot is empty or malformed")
+    result: dict[str, tuple[str, str]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise BinanceReadOnlyError("Spot symbol universe snapshot contains a malformed row")
+        symbol = row.get("symbol")
+        base_asset = row.get("base_asset")
+        quote_asset = row.get("quote_asset")
+        if (
+            not isinstance(symbol, str)
+            or not isinstance(base_asset, str)
+            or not isinstance(quote_asset, str)
+            or not symbol.isalnum()
+            or not base_asset.isalnum()
+            or not quote_asset.isalnum()
+            or symbol != symbol.upper()
+            or base_asset != base_asset.upper()
+            or quote_asset != quote_asset.upper()
+            or symbol != base_asset + quote_asset
+            or base_asset == quote_asset
+            or symbol in result
+        ):
+            raise BinanceReadOnlyError("Spot symbol universe snapshot contains an invalid asset pair")
+        result[symbol] = (base_asset, quote_asset)
+    return dict(sorted(result.items()))
+
+
 def _build_testnet_risk_valuation_evidence(
     account: dict[str, object],
     client: BinanceSpotClient,
@@ -839,6 +874,8 @@ def refresh_exchange_account(
         "assets": snapshot["assets"],
         "open_orders": snapshot["open_orders"],
         "activity_read_available": snapshot.get("activity_read_available", False),
+        "spot_symbol_universe": snapshot.get("spot_symbol_universe", []),
+        "spot_symbol_universe_status": snapshot.get("spot_symbol_universe_status", "unavailable"),
         "risk_valuation": risk_valuation,
     }
     canonical_snapshot = json.dumps(
