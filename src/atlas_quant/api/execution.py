@@ -1839,6 +1839,439 @@ def resume_execution(
     return {"halted": False, "reason": body.reason}
 
 
+@router.post("/orders/proposals", status_code=status.HTTP_201_CREATED)
+def create_execution_proposal(
+    workspace_id: UUID,
+    body: ExecutionProposalRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Create a BTC/USDT Spot Testnet proposal using host-derived risk evidence."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    selected_session = db.scalar(
+        select(StoredExecutionSession).where(
+            StoredExecutionSession.id == body.session_id,
+            StoredExecutionSession.workspace_id == workspace_id,
+        )
+    )
+    if selected_session is None or selected_session.status != "active":
+        raise HTTPException(status_code=409, detail={"code": "active_execution_session_required"})
+
+    checked_at = datetime.now(UTC)
+    risk_context, session_record, connection, snapshot = _load_trusted_execution_context(
+        db,
+        workspace_id=workspace_id,
+        connection_id=selected_session.connection_id,
+        checked_at=checked_at,
+    )
+    if session_record.id != selected_session.id:
+        raise HTTPException(status_code=409, detail={"code": "execution_session_changed"})
+    if body.side is Side.SELL and not (
+        body.ownership_confirmed and body.possession_confirmed
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "sell_ownership_and_possession_confirmation_required",
+                "message": "A sell requires explicit confirmation that the BTC is owned and in possession.",
+            },
+        )
+
+    try:
+        quantity = Decimal(body.quantity)
+        limit_price = Decimal(body.limit_price) if body.limit_price is not None else None
+    except (InvalidOperation, TypeError, ValueError):
+        raise HTTPException(status_code=422, detail={"code": "invalid_order_amount"}) from None
+    if not quantity.is_finite() or quantity <= 0:
+        raise HTTPException(status_code=422, detail={"code": "invalid_order_quantity"})
+    risk_payload = snapshot.payload.get("risk_valuation")
+    if not isinstance(risk_payload, dict):
+        raise HTTPException(status_code=409, detail={"code": "account_valuation_unavailable"})
+    market_price = _stored_decimal(risk_payload.get("anchor_price"), "anchor_price")
+    reference_price = limit_price if limit_price is not None else market_price
+
+    intent = OrderIntent(
+        intent_id=uuid4().hex,
+        proposal=TradeProposal(
+            instrument_id="BTC/USDT",
+            asset_class=AssetClass.CRYPTO,
+            side=body.side,
+            transaction_kind=TransactionKind.SPOT,
+            cash_funded=True,
+            borrowed_funds=False,
+            leverage=False,
+            interest_or_swap_charge=False,
+            short_selling=False,
+            ownership_confirmed=body.ownership_confirmed,
+            possession_confirmed=body.possession_confirmed,
+            same_session_settlement=True,
+            fx_sarf_review_confirmed=False,
+        ),
+        quantity=quantity,
+        quote_currency="USDT",
+        strategy_id="manual-user",
+        strategy_version="0.1.0",
+        proposed_at=risk_context.now,
+        reference_price=reference_price,
+    )
+    try:
+        execution_request = ExecutionRequest(
+            intent=intent,
+            order_type=body.order_type,
+            limit_price=limit_price,
+            time_in_force=body.time_in_force,
+        )
+        decision = evaluate_pretrade(
+            intent,
+            None,
+            RiskEngine(),
+            risk_context,
+            decision_id=f"pretrade-{uuid4().hex}",
+            account_evidence_snapshot_id=str(snapshot.id),
+            account_evidence_snapshot_hash=snapshot.content_hash,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "execution_proposal_invalid", "message": str(exc)},
+        ) from exc
+
+    service = _execution_service(request)
+    try:
+        record = service.propose(
+            execution_request,
+            decision,
+            workspace_id=str(workspace_id),
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            now=checked_at,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_proposal_rejected", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {
+        "order": _record_payload(record),
+        "pretrade": decision.to_payload(),
+        "account_connection_id": str(connection.id),
+        "account_evidence_snapshot_id": str(snapshot.id),
+        "account_evidence_snapshot_hash": snapshot.content_hash,
+        "requires_human_approval": True,
+        "order_submitted": False,
+    }
+
+
+def _load_persisted_order_and_revalidate(
+    db: Session,
+    *,
+    request: Request,
+    workspace_id: UUID,
+    order_id: str,
+) -> tuple[
+    ExecutionService,
+    object,
+    ExecutionRequest,
+    PreTradeDecision,
+    RiskContext,
+    StoredExchangeConnection,
+    StoredExchangeAccountSnapshot,
+]:
+    """Load server-persisted order terms and recompute gates against current evidence."""
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    if not record.account_connection_id or not record.account_credential_fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_account_binding_missing"},
+        )
+    try:
+        stored_request = json.loads(record.request_json)
+        stored_pretrade = json.loads(record.pretrade_json)
+        execution_request = ExecutionRequest.from_payload(stored_request)
+        decision = PreTradeDecision.from_payload(stored_pretrade)
+        connection_id = UUID(record.account_connection_id)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "persisted_execution_order_invalid", "message": str(exc)},
+        ) from exc
+    risk_context, session_record, connection, snapshot = _load_trusted_execution_context(
+        db,
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+        checked_at=datetime.now(UTC),
+    )
+    if (
+        session_record.connection_id != connection_id
+        or connection.credential_fingerprint != record.account_credential_fingerprint
+        or decision.account_evidence_snapshot_id != str(snapshot.id)
+        or decision.account_evidence_snapshot_hash != snapshot.content_hash
+        or record.account_connection_id != str(connection.id)
+        or record.account_credential_fingerprint != connection.credential_fingerprint
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "execution_evidence_changed",
+                "message": "The account, credentials or evidence snapshot changed after the proposal. Create a new proposal.",
+            },
+        )
+    if not decision.allowed:
+        raise HTTPException(status_code=409, detail={"code": "pretrade_gate_rejected"})
+    refreshed_decision = evaluate_pretrade(
+        execution_request.intent,
+        decision.review,
+        RiskEngine(),
+        risk_context,
+        decision_id=decision.decision_id,
+        account_evidence_snapshot_id=str(snapshot.id),
+        account_evidence_snapshot_hash=snapshot.content_hash,
+    )
+    if refreshed_decision.to_payload() != decision.to_payload():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "pretrade_decision_changed",
+                "message": "The server-side risk or policy result changed. Create and review a new proposal.",
+            },
+        )
+    return service, record, execution_request, decision, risk_context, connection, snapshot
+
+
+@router.post("/orders/{order_id}/approve")
+def approve_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    body: ExecutionApprovalRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Record a human approval bound to the exact order, evidence and exchange credentials."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service, record, _execution_request, _decision, _context, connection, snapshot = (
+        _load_persisted_order_and_revalidate(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            order_id=order_id,
+        )
+    )
+    try:
+        approved = service.approve(
+            order_id,
+            workspace_id=str(workspace_id),
+            fingerprint=record.fingerprint,
+            actor_id=str(principal.user_id),
+            actor_type="human",
+            account_connection_id=str(connection.id),
+            account_credential_fingerprint=connection.credential_fingerprint,
+            now=datetime.now(UTC),
+        )
+    except ExecutionApprovalError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_approval_rejected", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {
+        "order": _record_payload(approved),
+        "approval_confirmation": body.approval_confirmation,
+        "account_evidence_snapshot_id": str(snapshot.id),
+        "order_submitted": False,
+    }
+
+
+@router.post("/orders/{order_id}/submit")
+def submit_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Submit a human-approved proposal once through an account-bound Testnet adapter."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service, record, execution_request, decision, _context, connection, snapshot = (
+        _load_persisted_order_and_revalidate(
+            db,
+            request=request,
+            workspace_id=workspace_id,
+            order_id=order_id,
+        )
+    )
+    if record.state.value != "approved":
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_order_not_approved"},
+        )
+    try:
+        adapter = build_binance_testnet_adapter(
+            db,
+            settings=request.app.state.settings,
+            workspace_id=workspace_id,
+            connection_id=connection.id,
+        )
+        submitted = service.submit(
+            order_id,
+            execution_request,
+            decision,
+            adapter,
+            workspace_id=str(workspace_id),
+            now=datetime.now(UTC),
+        )
+    except ExecutionSubmissionUnknown as exc:
+        current = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            "order": _record_payload(current),
+            "outcome": "unknown",
+            "message": "Submission outcome is uncertain. Reconcile this same order; do not create a replacement.",
+            "account_evidence_snapshot_id": str(snapshot.id),
+        }
+    except ExecutionFillReconciliationIncomplete as exc:
+        current = service.repository.get(order_id, workspace_id=str(workspace_id))
+        return {
+            "order": _record_payload(current),
+            "outcome": "fill_reconciliation_incomplete",
+            "message": str(exc),
+            "account_evidence_snapshot_id": str(snapshot.id),
+        }
+    except ExecutionHalted as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "workspace_execution_halted", "message": str(exc)},
+        ) from exc
+    except (ExecutionApprovalError, HTTPException) as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_submission_rejected", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {
+        "order": _record_payload(submitted),
+        "outcome": "submitted",
+        "account_evidence_snapshot_id": str(snapshot.id),
+    }
+
+
+@router.post("/orders/{order_id}/reconcile")
+def reconcile_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Refresh a submitted/unknown order by its stable client ID; never resubmits."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    if not record.account_connection_id or not record.account_credential_fingerprint:
+        raise HTTPException(status_code=409, detail={"code": "execution_order_account_binding_missing"})
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == UUID(record.account_connection_id),
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or connection.credential_fingerprint != record.account_credential_fingerprint
+    ):
+        raise HTTPException(status_code=409, detail={"code": "execution_account_inactive_or_changed"})
+    adapter = build_binance_testnet_adapter(
+        db,
+        settings=request.app.state.settings,
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+    )
+    try:
+        updated = service.reconcile(order_id, adapter, workspace_id=str(workspace_id))
+    except ExecutionFillReconciliationIncomplete as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "fill_reconciliation_incomplete", "message": str(exc)},
+        ) from exc
+    except ExecutionSubmissionUnknown as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "execution_reconciliation_unknown", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {"order": _record_payload(updated)}
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_execution_order(
+    workspace_id: UUID,
+    order_id: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_authenticated_principal)],
+) -> dict[str, object]:
+    """Cancel the unfilled remainder of one human-approved Testnet order."""
+    _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
+    service = _execution_service(request)
+    try:
+        record = service.repository.get(order_id, workspace_id=str(workspace_id))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Execution order not found") from None
+    if not record.account_connection_id or not record.account_credential_fingerprint:
+        raise HTTPException(status_code=409, detail={"code": "execution_order_account_binding_missing"})
+    connection = db.scalar(
+        select(StoredExchangeConnection).where(
+            StoredExchangeConnection.id == UUID(record.account_connection_id),
+            StoredExchangeConnection.workspace_id == workspace_id,
+        )
+    )
+    if (
+        connection is None
+        or connection.status != "connected"
+        or connection.revoked_at is not None
+        or connection.credential_fingerprint != record.account_credential_fingerprint
+    ):
+        raise HTTPException(status_code=409, detail={"code": "execution_account_inactive_or_changed"})
+    adapter = build_binance_testnet_adapter(
+        db,
+        settings=request.app.state.settings,
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+    )
+    try:
+        updated = service.cancel(
+            order_id,
+            adapter,
+            workspace_id=str(workspace_id),
+            actor_id=str(principal.user_id),
+            actor_type="human",
+        )
+    except ExecutionApprovalError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "execution_cancel_rejected", "message": str(exc)},
+        ) from exc
+    except ExecutionFillReconciliationIncomplete as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "fill_reconciliation_incomplete", "message": str(exc)},
+        ) from exc
+    db.commit()
+    return {"order": _record_payload(updated)}
+
+
 @router.get("/orders")
 def list_execution_orders(
     workspace_id: UUID,
