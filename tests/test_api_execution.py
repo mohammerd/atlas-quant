@@ -316,6 +316,11 @@ def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="
             ],
             "open_orders": open_orders or [],
             "activity_read_available": True,
+            "spot_symbol_universe": [
+                {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+                {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+            ],
+            "spot_symbol_universe_status": "available",
             "_raw_account": raw_account,
             "_account_observed_at": observed_at,
         },
