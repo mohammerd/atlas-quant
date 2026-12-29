@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
 from atlas_quant.api.execution_risk import (
+    SpotValuationError,
     build_binance_spot_account_valuation,
     required_binance_spot_symbols,
 )
@@ -465,6 +466,7 @@ def _build_testnet_risk_valuation_evidence(
     *,
     connection_id: UUID,
     credential_fingerprint_value: str,
+    account_observed_at: datetime,
     captured_at: datetime,
 ) -> dict[str, object]:
     """Persist one point-in-time Testnet equity mark with its exact source evidence."""
@@ -476,6 +478,15 @@ def _build_testnet_risk_valuation_evidence(
         quote_currency=quote_currency,
     )
     price_snapshot = client.fetch_spot_price_snapshot(symbols)
+    if (
+        account_observed_at.tzinfo is None
+        or account_observed_at.utcoffset() is None
+    ):
+        raise SpotValuationError("account observation time must be timezone-aware")
+    account_time = account_observed_at.astimezone(UTC)
+    mark_time = price_snapshot.retrieved_at.astimezone(UTC)
+    if abs((account_time - mark_time).total_seconds()) > 60:
+        raise SpotValuationError("account balances and price marks are not contemporaneous")
     valuation = build_binance_spot_account_valuation(
         account,
         price_snapshot,
@@ -495,6 +506,7 @@ def _build_testnet_risk_valuation_evidence(
         "quote_currency": valuation.quote_currency,
         "anchor_instrument_id": valuation.instrument_id,
         "captured_at": valuation.captured_at.isoformat(),
+        "account_observed_at": account_time.isoformat(),
         "market_data_at": valuation.market_data_at.isoformat(),
         "anchor_price": format(valuation.current_price, "f"),
         "total_equity": format(valuation.total_equity, "f"),
@@ -751,6 +763,7 @@ def refresh_exchange_account(
                 client,
                 connection_id=record.id,
                 credential_fingerprint_value=record.credential_fingerprint,
+                account_observed_at=snapshot["last_synced_at"],
                 captured_at=captured_at,
             )
         except BinanceReadOnlyError:
@@ -798,9 +811,14 @@ def refresh_exchange_account(
     record.last_error_code = None
     db.flush()
     db.commit()
+    response_snapshot = dict(snapshot)
+    if isinstance(response_snapshot.get("risk_valuation"), dict):
+        public_valuation = dict(response_snapshot["risk_valuation"])
+        public_valuation.pop("account_credential_fingerprint", None)
+        response_snapshot["risk_valuation"] = public_valuation
     return {
         "connection": _connection_response(record).model_dump(mode="json"),
-        "account": snapshot,
+        "account": response_snapshot,
         "snapshot_id": str(persisted_snapshot.id),
         "snapshot_captured_at": captured_at.isoformat(),
         "snapshot_hash": persisted_snapshot.content_hash,
