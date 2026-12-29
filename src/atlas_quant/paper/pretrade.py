@@ -184,6 +184,7 @@ class PreTradeDecision:
             },
             "risk": {
                 "decision_id": self.risk_decision.decision_id,
+                "intent_id": self.risk_decision.intent_id,
                 "outcome": self.risk_decision.outcome.value,
                 "evaluated_at": self.risk_decision.evaluated_at.isoformat(),
                 "policy_version": self.risk_decision.policy_version,
