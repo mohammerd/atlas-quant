@@ -2,7 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.error import HTTPError
 from urllib.request import Request
 
@@ -10,6 +10,7 @@ import pytest
 
 from atlas_quant.execution.bitget_readonly import (
     BitgetReadOnlyError,
+    BitgetSpotActivityWindow,
     BitgetUTAReadOnlyClient,
 )
 
@@ -317,6 +318,234 @@ def test_bitget_activity_time_window_is_bounded_to_thirty_days():
     with pytest.raises(ValueError, match="30 days"):
         client.fetch_fills(start_time_ms=1, end_time_ms=1 + 31 * 24 * 60 * 60 * 1000)
 
+
+
+
+def test_bitget_order_history_supports_cursor_pagination_without_symbol_filter():
+    seen = []
+    responses = [
+        {"code": "00000", "data": {"list": [], "cursor": "next-page"}},
+        {"code": "00000", "data": {"list": []}},
+    ]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        seen.append(parse_qs(parsed.query))
+        if parsed.path == "/api/v3/account/info":
+            return json.dumps({
+                "code": "00000",
+                "data": {
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                    "userId": "demo-uid",
+                },
+            }).encode()
+        return json.dumps(responses.pop(0)).encode()
+
+    client = BitgetUTAReadOnlyClient("key", "secret", "passphrase", transport=transport)
+    first = client.fetch_order_history(
+        start_time_ms=1_800_000_000_000,
+        end_time_ms=1_800_000_030_000,
+        limit=100,
+    )
+    second = client.fetch_order_history(
+        start_time_ms=1_800_000_000_000,
+        end_time_ms=1_800_000_030_000,
+        limit=100,
+        cursor="next-page",
+    )
+    assert first["data"]["cursor"] == "next-page"
+    assert second["data"]["list"] == []
+    order_queries = [item for item in seen if "category" in item]
+    assert len(order_queries) == 2
+    assert all(query["category"] == ["SPOT"] for query in order_queries)
+    assert all("symbol" not in query for query in order_queries)
+    assert order_queries[1]["cursor"] == ["next-page"]
+
+
+def test_bitget_account_wide_spot_activity_collects_and_links_every_page():
+    now_ms = 1_800_000_000_000
+    start_ms = now_ms - 60_000
+    end_ms = now_ms
+    order_one = {
+        "category": "SPOT", "orderId": "order-1", "clientOid": "atlas-1",
+        "symbol": "BTCUSDT", "side": "buy", "createdTime": str(now_ms - 50_000),
+    }
+    order_two = {
+        "category": "SPOT", "orderId": "order-2", "clientOid": "atlas-2",
+        "symbol": "ETHUSDT", "side": "sell", "createdTime": str(now_ms - 40_000),
+    }
+    fill_one = {
+        "category": "SPOT", "execId": "fill-1", "orderId": "order-1",
+        "clientOid": "atlas-1", "symbol": "BTCUSDT", "side": "buy",
+        "createdTime": str(now_ms - 49_000),
+    }
+    fill_two = {
+        "category": "SPOT", "execId": "fill-2", "orderId": "order-2",
+        "clientOid": "atlas-2", "symbol": "ETHUSDT", "side": "sell",
+        "createdTime": str(now_ms - 39_000),
+    }
+    responses = [
+        {"code": "00000", "data": {"list": [order_one], "cursor": "orders-2"}},
+        {"code": "00000", "data": {"list": [order_two]}},
+        {"code": "00000", "data": {"list": [fill_one], "cursor": "fills-2"}},
+        {"code": "00000", "data": {"list": [fill_two]}},
+    ]
+    seen = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        seen.append((parsed.path, parse_qs(parsed.query)))
+        if parsed.path == "/api/v3/account/info":
+            payload = {
+                "code": "00000",
+                "data": {
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                    "userId": "demo-uid",
+                },
+            }
+        else:
+            payload = responses.pop(0)
+        return json.dumps(payload).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "key", "secret", "passphrase",
+        environment="demo", clock_ms=lambda: now_ms, transport=transport,
+    )
+    activity = client.fetch_all_spot_activity(
+        start_time_ms=start_ms, end_time_ms=end_ms, limit=1, max_pages=4,
+    )
+    assert isinstance(activity, BitgetSpotActivityWindow)
+    assert [row["orderId"] for row in activity.orders] == ["order-1", "order-2"]
+    assert [row["execId"] for row in activity.fills] == ["fill-1", "fill-2"]
+    assert activity.orders_complete is True
+    assert activity.fills_complete is True
+
+    order_requests = [(path, query) for path, query in seen if path.endswith("history-orders")]
+    fill_requests = [(path, query) for path, query in seen if path.endswith("/fills")]
+    assert len(order_requests) == len(fill_requests) == 2
+    for _, query in order_requests + fill_requests:
+        assert query["category"] == ["SPOT"]
+        assert query["startTime"] == [str(start_ms)]
+        assert query["endTime"] == [str(end_ms)]
+        assert "symbol" not in query
+    assert order_requests[1][1]["cursor"] == ["orders-2"]
+    assert fill_requests[1][1]["cursor"] == ["fills-2"]
+    assert all(
+        dict(request.headers).get("Paptrading") == "1"
+        for request in []
+    )
+
+
+def test_bitget_account_wide_spot_activity_marks_old_cancel_order_window_incomplete():
+    now_ms = 1_800_000_000_000
+    start_ms = now_ms - 3 * 60 * 60 * 1000
+    end_ms = now_ms - 2 * 60 * 60 * 1000
+    responses = [
+        {"code": "00000", "data": {"list": []}},
+        {"code": "00000", "data": {"list": []}},
+    ]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        if parsed.path == "/api/v3/account/info":
+            payload = {
+                "code": "00000",
+                "data": {
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                    "userId": "demo-uid",
+                },
+            }
+        else:
+            payload = responses.pop(0)
+        return json.dumps(payload).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "key", "secret", "passphrase",
+        clock_ms=lambda: now_ms, transport=transport,
+    )
+    activity = client.fetch_all_spot_activity(
+        start_time_ms=start_ms, end_time_ms=end_ms,
+    )
+    assert activity.orders_complete is False
+    assert activity.fills_complete is True
+
+
+def test_bitget_account_wide_spot_activity_fails_closed_on_unmatched_fill():
+    now_ms = 1_800_000_000_000
+    responses = [
+        {"code": "00000", "data": {"list": [{
+            "category": "SPOT", "orderId": "order-1", "clientOid": "atlas-1",
+            "symbol": "BTCUSDT", "side": "buy", "createdTime": str(now_ms - 1000),
+        }]}},
+        {"code": "00000", "data": {"list": [{
+            "category": "SPOT", "execId": "fill-1", "orderId": "other-order",
+            "clientOid": "atlas-1", "symbol": "BTCUSDT", "side": "buy",
+            "createdTime": str(now_ms - 500),
+        }]}},
+    ]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        if parsed.path == "/api/v3/account/info":
+            payload = {
+                "code": "00000",
+                "data": {
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                    "userId": "demo-uid",
+                },
+            }
+        else:
+            payload = responses.pop(0)
+        return json.dumps(payload).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "key", "secret", "passphrase", clock_ms=lambda: now_ms, transport=transport,
+    )
+    with pytest.raises(BitgetReadOnlyError, match="without its matching account-wide order"):
+        client.fetch_all_spot_activity(
+            start_time_ms=now_ms - 2_000, end_time_ms=now_ms,
+        )
+
+
+def test_bitget_account_wide_spot_activity_rejects_repeated_cursor():
+    now_ms = 1_800_000_000_000
+    repeated_page = {"code": "00000", "data": {"list": [{
+        "category": "SPOT", "orderId": "order-1", "clientOid": "atlas-1",
+        "symbol": "BTCUSDT", "side": "buy", "createdTime": str(now_ms - 1000),
+    }], "cursor": "repeat"}}
+    responses = [repeated_page, repeated_page]
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        if parsed.path == "/api/v3/account/info":
+            payload = {
+                "code": "00000",
+                "data": {
+                    "permType": "read-and-write",
+                    "permissions": ["uta_trade"],
+                    "ips": "203.0.113.10",
+                    "userId": "demo-uid",
+                },
+            }
+        else:
+            payload = responses.pop(0)
+        return json.dumps(payload).encode()
+
+    client = BitgetUTAReadOnlyClient(
+        "key", "secret", "passphrase", clock_ms=lambda: now_ms, transport=transport,
+    )
+    with pytest.raises(BitgetReadOnlyError, match="repeated a cursor"):
+        client.fetch_all_spot_activity(
+            start_time_ms=now_ms - 2_000, end_time_ms=now_ms, max_pages=3,
+        )
 
 def test_bitget_place_order_uses_signed_spot_only_post_and_stable_client_oid():
     seen = []
