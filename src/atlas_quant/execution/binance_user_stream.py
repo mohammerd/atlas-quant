@@ -24,8 +24,7 @@ _EVENT_TYPES = {
     "externalLockUpdate",
     "listStatus",
     "outboundAccountPosition",
-    "listenKeyExpired",
-}
+    }
 
 
 class BinanceUserDataStreamError(ValueError):
@@ -97,7 +96,7 @@ class BinanceSpotUserDataEvent:
     @property
     def is_termination(self) -> bool:
         """Whether this message explicitly terminates the event subscription."""
-        return self.event_type in {"eventStreamTerminated", "listenKeyExpired"}
+        return self.event_type in {"eventStreamTerminated"}
 
     def to_payload(self) -> dict[str, object]:
         """Return a JSON-safe normalized event for an append-only event journal."""
