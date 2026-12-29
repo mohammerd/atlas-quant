@@ -201,13 +201,6 @@ def _required_symbols(
                 raise ActivityReconciliationError(
                     f"Spot symbol universe entry {symbol} has an invalid asset pair"
                 )
-    if spot_symbol_universe is not None:
-        for index, symbol in enumerate(spot_symbol_universe):
-            if not isinstance(symbol, str) or not _SYMBOL.fullmatch(symbol):
-                raise ActivityReconciliationError(
-                    f"Spot symbol universe entry {index} is invalid"
-                )
-            symbols.add(symbol)
     for index, instrument_id in enumerate(allowed_instrument_ids):
         if not isinstance(instrument_id, str):
             raise ActivityReconciliationError(f"allowed instruments[{index}] is invalid")
@@ -347,10 +340,14 @@ def reconcile_daily_account_activity(
     for item in activity:
         if not isinstance(item, SymbolActivityEvidence):
             raise ActivityReconciliationError("activity entries must be SymbolActivityEvidence")
+        if not isinstance(item.symbol, str) or not _SYMBOL.fullmatch(item.symbol):
+            raise ActivityReconciliationError("activity evidence contains an invalid symbol")
         if item.symbol in activity_by_symbol:
             raise ActivityReconciliationError("activity contains duplicate symbol evidence")
         activity_by_symbol[item.symbol] = item
 
+    if spot_symbol_universe is not None and set(activity_by_symbol).difference(required):
+        raise ActivityReconciliationError("activity evidence contains symbols outside the trusted Spot universe")
     missing = tuple(symbol for symbol in required if symbol not in activity_by_symbol)
     incomplete = tuple(
         symbol
