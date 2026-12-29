@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -129,15 +129,13 @@ class TestnetOrderSubmitRequest(BaseModel):
             raise ValueError("order quantities and prices must be finite positive decimals")
         return value
 
-    @field_validator("limit_price")
-    @classmethod
-    def require_limit_price_for_limit_order(cls, value: Decimal | None, info):
-        order_type = info.data.get("order_type", "market")
-        if order_type == "limit" and value is None:
+    @model_validator(mode="after")
+    def validate_order_type_price(self):
+        if self.order_type == "limit" and self.limit_price is None:
             raise ValueError("limit orders require limit_price")
-        if order_type == "market" and value is not None:
+        if self.order_type == "market" and self.limit_price is not None:
             raise ValueError("market orders cannot include limit_price")
-        return value
+        return self
 
 
 class HumanOrderConfirmation(BaseModel):
