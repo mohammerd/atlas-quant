@@ -464,6 +464,198 @@ def test_binance_fetch_spot_symbol_universe_rejects_incomplete_or_conflicting_me
         client.fetch_spot_symbol_universe()
 
 
+def test_binance_verify_spot_symbol_trading_requires_current_trading_status():
+    requests = []
+
+    def transport(request: Request, timeout: float) -> bytes:
+        requests.append(request)
+        parsed = urlparse(request.full_url)
+        assert request.method == "GET"
+        assert parsed.netloc == "testnet.binance.vision"
+        assert parsed.path == "/api/v3/exchangeInfo"
+        assert parse_qs(parsed.query)["symbol"] == ["BTCUSDT"]
+        return json.dumps({
+            "symbols": [{
+                "symbol": "BTCUSDT",
+                "baseAsset": "BTC",
+                "quoteAsset": "USDT",
+                "status": "TRADING",
+                "isSpotTradingAllowed": True,
+            }]
+        }).encode()
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+    )
+    assert client.verify_spot_symbol_trading("btcusdt") == ("BTC", "USDT")
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "status,spot_allowed",
+    [
+        ("BREAK", True),
+        ("TRADING", False),
+    ],
+)
+def test_binance_verify_spot_symbol_trading_rejects_halted_or_disabled_pair(
+    status, spot_allowed
+):
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: json.dumps({
+            "symbols": [{
+                "symbol": "BTCUSDT",
+                "baseAsset": "BTC",
+                "quoteAsset": "USDT",
+                "status": status,
+                "isSpotTradingAllowed": spot_allowed,
+            }]
+        }).encode(),
+    )
+    with pytest.raises(BinanceReadOnlyError, match="not currently eligible"):
+        client.verify_spot_symbol_trading("BTCUSDT")
+
+
+def test_binance_testnet_exact_market_order_test_is_signed_and_non_executing():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        params = parse_qs(parsed.query)
+        signature = params.pop("signature")[0]
+        unsigned_query = request.full_url.split("?", 1)[1].rsplit("&signature=", 1)[0]
+        expected = hmac.new(
+            b"testnet-secret",
+            unsigned_query.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        headers = {key.casefold(): value for key, value in request.header_items()}
+        seen.update({
+            "method": request.method,
+            "host": parsed.netloc,
+            "path": parsed.path,
+            "symbol": params["symbol"][0],
+            "side": params["side"][0],
+            "type": params["type"][0],
+            "quantity": params["quantity"][0],
+            "signature_valid": hmac.compare_digest(signature, expected),
+            "api_key": headers["x-mbx-apikey"],
+            "timeout": timeout,
+        })
+        return b"{}"
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    result = client.test_spot_order(
+        symbol="btcusdt",
+        side="BUY",
+        order_type="MARKET",
+        quantity="0.002",
+    )
+    assert result == {
+        "validated": True,
+        "matching_engine_submission": False,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "quantity": "0.002",
+        "price": None,
+    }
+    assert seen == {
+        "method": "POST",
+        "host": "testnet.binance.vision",
+        "path": "/api/v3/order/test",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "type": "MARKET",
+        "quantity": "0.002",
+        "signature_valid": True,
+        "api_key": "testnet-key",
+        "timeout": 15.0,
+    }
+
+
+def test_binance_testnet_exact_limit_order_test_includes_price_and_time_in_force():
+    seen = {}
+
+    def transport(request: Request, timeout: float) -> bytes:
+        parsed = urlparse(request.full_url)
+        params = parse_qs(parsed.query)
+        seen.update(params)
+        return b"{}"
+
+    client = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=transport,
+        clock_ms=lambda: 1_777_000_000_000,
+    )
+    result = client.test_spot_order(
+        symbol="BTCUSDT",
+        side="SELL",
+        order_type="LIMIT",
+        quantity="0.001",
+        price="72000",
+        time_in_force="IOC",
+    )
+    assert result["matching_engine_submission"] is False
+    assert seen["type"] == ["LIMIT"]
+    assert seen["side"] == ["SELL"]
+    assert seen["quantity"] == ["0.001"]
+    assert seen["price"] == ["72000"]
+    assert seen["timeInForce"] == ["IOC"]
+
+
+def test_binance_exact_order_test_is_restricted_to_testnet_and_rejects_bad_terms():
+    production = BinanceSpotReadOnlyClient(
+        "production-key",
+        "production-secret",
+        transport=lambda request, timeout: b"{}",
+    )
+    with pytest.raises(ValueError, match="Testnet"):
+        production.test_spot_order(
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="MARKET",
+            quantity="0.001",
+        )
+
+    testnet = BinanceSpotReadOnlyClient(
+        "testnet-key",
+        "testnet-secret",
+        environment="testnet",
+        transport=lambda request, timeout: b"{}",
+    )
+    with pytest.raises(ValueError, match="quantity"):
+        testnet.test_spot_order(
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="MARKET",
+            quantity="NaN",
+        )
+    with pytest.raises(ValueError, match="limit orders require"):
+        testnet.test_spot_order(
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="LIMIT",
+            quantity="0.001",
+            price="0",
+        )
+
+
+
 def test_binance_fetch_spot_symbol_universe_rejects_empty_tradable_market_set():
     client = BinanceSpotReadOnlyClient(
         "testnet-key",
