@@ -6,11 +6,25 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from atlas_quant.api import execution as execution_api
+from atlas_quant.api.exchange_connections import ExchangeClients
+
+
 from atlas_quant.api.auth import AuthenticatedPrincipal
 from atlas_quant.api.main import create_app
-from atlas_quant.api.models import Base, StoredExecutionHalt, User, WorkspaceMembership, WorkspaceRole
+from atlas_quant.api.models import (
+    Base,
+    StoredExchangeAccountSnapshot,
+    StoredExchangeConnection,
+    StoredExecutionHalt,
+    StoredExecutionSession,
+    User,
+    WorkspaceMembership,
+    WorkspaceRole,
+)
 from atlas_quant.api.settings import Settings
 from atlas_quant.compliance.policy import Side
+from atlas_quant.execution.binance_readonly import BinanceSpotClient
 from atlas_quant.execution.contracts import (
     BrokerFee,
     BrokerFill,
@@ -61,6 +75,250 @@ def build_app(tmp_path, *, members=()):
         return await call_next(request)
 
     return app, workspace_id
+
+
+
+class FakeSessionBinanceClient(BinanceSpotClient):
+    def __init__(self):
+        self._environment = "testnet"
+        self.calls = []
+
+    @property
+    def environment(self):
+        return self._environment
+
+    def fetch_spot_symbol_universe(self):
+        self.calls.append("symbol_universe")
+        return {"BTCUSDT": ("BTC", "USDT"), "ETHUSDT": ("ETH", "USDT")}
+
+
+def seed_session_connection(app, workspace_id, *, exchange="binance_spot", environment="testnet"):
+    with app.state.session_factory() as db:
+        owner = db.query(User).filter(User.email == "owner@example.test").one()
+        connection = StoredExchangeConnection(
+            id=uuid4(),
+            workspace_id=workspace_id,
+            created_by_user_id=owner.id,
+            exchange=exchange,
+            label=f"{exchange} {environment}",
+            api_key_hint="1234",
+            credential_fingerprint="a" * 64,
+            credential_ciphertext="encrypted-placeholder",
+            credential_key_version=1,
+            permission_summary={"environment": environment},
+            status="connected",
+        )
+        db.add(connection)
+        db.commit()
+        return connection.id
+
+
+def patch_session_providers(monkeypatch, *, open_orders=None, valuation_status="available"):
+    fake_client = FakeSessionBinanceClient()
+    clients = ExchangeClients(account=fake_client, trading=fake_client)
+    observed_at = datetime.now(UTC)
+    raw_account = {
+        "accountType": "SPOT",
+        "canTrade": True,
+        "permissions": ["SPOT"],
+        "balances": [
+            {"asset": "BTC", "free": "0.1", "locked": "0"},
+            {"asset": "USDT", "free": "1000", "locked": "0"},
+        ],
+    }
+    monkeypatch.setattr(execution_api, "_encryption_key", lambda settings: b"k" * 32)
+    monkeypatch.setattr(
+        execution_api,
+        "_decrypt_connection",
+        lambda record, key: {"api_environment": "testnet", "api_key": "test", "api_secret": "test"},
+    )
+    monkeypatch.setattr(execution_api, "_clients_for", lambda exchange, credentials: clients)
+    monkeypatch.setattr(
+        execution_api,
+        "_verify_exchange_permissions",
+        lambda exchange, clients: {"environment": "testnet", "spot_trading_verified": True},
+    )
+    monkeypatch.setattr(
+        execution_api,
+        "_read_account_snapshot",
+        lambda exchange, clients, include_raw_binance_account: {
+            "environment": "testnet",
+            "account_scope": "Binance Spot Testnet",
+            "assets": [
+                {"asset": "BTC", "available_quantity": "0.1", "locked_quantity": "0"},
+                {"asset": "USDT", "available_quantity": "1000", "locked_quantity": "0"},
+            ],
+            "open_orders": open_orders or [],
+            "activity_read_available": True,
+            "_raw_account": raw_account,
+            "_account_observed_at": observed_at,
+        },
+    )
+    def build_valuation(*args, **kwargs):
+        if valuation_status != "available":
+            return {"status": valuation_status, "reason_code": "test"}
+        return {
+            "status": "available",
+            "quote_currency": "USDT",
+            "total_equity": "7000",
+            "gross_exposure": "6000",
+        }
+    monkeypatch.setattr(execution_api, "_build_testnet_risk_valuation_evidence", build_valuation)
+    return fake_client, observed_at
+
+
+
+
+def test_execution_session_requires_admin_and_explicit_exclusive_control(tmp_path, monkeypatch):
+    app, workspace_id = build_app(
+        tmp_path,
+        members=(("viewer", WorkspaceRole.VIEWER),),
+    )
+    connection_id = seed_session_connection(app, workspace_id)
+    fake, _ = patch_session_providers(monkeypatch)
+    base = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        assert client.post(base, json={"connection_id": str(connection_id)}).status_code == 401
+        denied = client.post(
+            base,
+            headers={"x-test-user": "viewer"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert denied.status_code == 403
+        missing_ack = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id)},
+        )
+        assert missing_ack.status_code == 422
+        assert fake.calls == []
+
+
+def test_execution_session_captures_immutable_testnet_baseline_but_remains_blocked(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    fake, observed_at = patch_session_providers(monkeypatch)
+    base = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        response = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert response.status_code == 201, response.text
+        result = response.json()
+        session = result["session"]
+        assert session["connection_id"] == str(connection_id)
+        assert session["exchange"] == "binance_spot"
+        assert session["environment"] == "testnet"
+        assert session["baseline_equity"] == "7000"
+        assert session["peak_equity"] == "7000"
+        assert session["status"] == "active"
+        assert session["execution_ready"] is False
+        assert "account_wide_activity_evidence_not_yet_bound_to_pretrade_risk" in result["readiness_blockers"]
+        assert result["baseline_snapshot_hash"]
+        assert "credential" not in str(result).lower()
+        assert fake.calls == ["symbol_universe"]
+
+        active = client.get(
+            f"{base}/active",
+            headers={"x-test-user": "owner"},
+        )
+        assert active.status_code == 200
+        assert active.json()["session"]["id"] == session["id"]
+        assert active.json()["session"]["execution_ready"] is False
+
+    with app.state.session_factory() as db:
+        row = db.get(StoredExecutionSession, UUID(session["id"]))
+        assert row is not None
+        assert row.credential_fingerprint == "a" * 64
+        assert row.baseline_equity == "7000"
+        assert row.started_at.tzinfo is not None
+        snapshot = db.get(StoredExchangeAccountSnapshot, row.baseline_snapshot_id)
+        assert snapshot is not None
+        assert snapshot.captured_at == observed_at
+        assert snapshot.payload["capture_kind"] == "execution_session_baseline"
+        assert snapshot.payload["spot_symbol_universe"] == [
+            {"symbol": "BTCUSDT", "base_asset": "BTC", "quote_asset": "USDT"},
+            {"symbol": "ETHUSDT", "base_asset": "ETH", "quote_asset": "USDT"},
+        ]
+
+
+def test_execution_session_rejects_open_orders_unpriced_snapshot_and_production(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    fake, _ = patch_session_providers(monkeypatch, open_orders=[{"symbol": "BTCUSDT", "orderId": "1"}])
+    base = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+    with TestClient(app) as client:
+        open_orders = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert open_orders.status_code == 409
+        assert open_orders.json()["detail"]["code"] == "open_orders_must_be_cleared"
+
+        patch_session_providers(monkeypatch, valuation_status="unavailable")
+        unpriced = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert unpriced.status_code == 409
+        assert unpriced.json()["detail"]["code"] == "testnet_account_valuation_unavailable"
+
+    production_app, production_workspace = build_app(tmp_path / "production")
+    production_id = seed_session_connection(
+        production_app, production_workspace, environment="production"
+    )
+    patch_session_providers(monkeypatch)
+    with TestClient(production_app) as client:
+        production = client.post(
+            f"/api/v1/workspaces/{production_workspace}/execution/sessions",
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(production_id), "exclusive_atlas_control": True},
+        )
+        assert production.status_code == 409
+        assert "Binance Spot Testnet" in production.json()["detail"]
+
+
+def test_execution_session_only_allows_one_active_session_and_can_be_closed(
+    tmp_path, monkeypatch
+):
+    app, workspace_id = build_app(tmp_path)
+    connection_id = seed_session_connection(app, workspace_id)
+    patch_session_providers(monkeypatch)
+    base = f"/api/v1/workspaces/{workspace_id}/execution/sessions"
+
+    with TestClient(app) as client:
+        first = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert first.status_code == 201, first.text
+        second = client.post(
+            base,
+            headers={"x-test-user": "owner"},
+            json={"connection_id": str(connection_id), "exclusive_atlas_control": True},
+        )
+        assert second.status_code == 409
+        assert second.json()["detail"]["code"] == "execution_session_already_active"
+
+        closed = client.post(
+            f"{base}/{first.json()['session']['id']}/close",
+            headers={"x-test-user": "owner"},
+            json={"reason": "End of sandbox test"},
+        )
+        assert closed.status_code == 200, closed.text
+        assert closed.json()["session"]["status"] == "closed"
+        assert client.get(f"{base}/active", headers={"x-test-user": "owner"}).json()["session"] is None
 
 
 def test_execution_status_halt_resume_and_order_monitor_are_workspace_scoped(tmp_path):
