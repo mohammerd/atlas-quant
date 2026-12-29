@@ -22,6 +22,11 @@ from sqlalchemy.orm import Session
 
 from atlas_quant.api.auth import AuthenticatedPrincipal, require_authenticated_principal
 from atlas_quant.api.database import get_session
+from atlas_quant.api.execution_risk import (
+    SpotValuationError,
+    build_binance_spot_account_valuation,
+    required_binance_spot_symbols,
+)
 from atlas_quant.api.exchange_credential_vault import (
     ExchangeCredentialEncryptionError,
     credential_fingerprint,
@@ -404,6 +409,8 @@ def _verify_exchange_permissions(
 def _read_account_snapshot(
     exchange: str,
     clients: ExchangeClients,
+    *,
+    include_raw_binance_account: bool = False,
 ) -> dict[str, object]:
     """Fetch live account balances and open orders using least-privilege clients."""
     if exchange == "binance_spot":
@@ -411,7 +418,7 @@ def _read_account_snapshot(
         assert isinstance(client, BinanceSpotClient)
         account = client.fetch_account()
         open_orders = client.fetch_open_orders()
-        return {
+        result: dict[str, object] = {
             "exchange": exchange,
             "environment": client.environment,
             "account_scope": "Binance Spot Testnet" if client.environment == "testnet" else "Binance Spot",
@@ -422,6 +429,11 @@ def _read_account_snapshot(
             "activity_read_available": True,
             "last_synced_at": datetime.now(UTC),
         }
+        if include_raw_binance_account:
+            # This private value is consumed only by the host-side valuation step.
+            # The route removes it before constructing any HTTP response or DB payload.
+            result["_raw_account"] = account
+        return result
 
     account_client = clients.account
     trading_client = clients.trading
@@ -445,6 +457,70 @@ def _read_account_snapshot(
         "open_orders": _normalise_bitget_orders(open_orders),
         "activity_read_available": True,
         "last_synced_at": datetime.now(UTC),
+    }
+
+
+def _build_testnet_risk_valuation_evidence(
+    account: dict[str, object],
+    client: BinanceSpotClient,
+    *,
+    connection_id: UUID,
+    credential_fingerprint_value: str,
+    captured_at: datetime,
+) -> dict[str, object]:
+    """Persist one point-in-time Testnet equity mark with its exact source evidence."""
+    quote_currency = "USDT"
+    anchor_instrument = "BTC/USDT"
+    symbols = required_binance_spot_symbols(
+        account,
+        instrument_id=anchor_instrument,
+        quote_currency=quote_currency,
+    )
+    price_snapshot = client.fetch_spot_price_snapshot(symbols)
+    valuation = build_binance_spot_account_valuation(
+        account,
+        price_snapshot,
+        instrument_id=anchor_instrument,
+        quote_currency=quote_currency,
+        account_connection_id=str(connection_id),
+        account_credential_fingerprint=credential_fingerprint_value,
+        now=captured_at,
+        max_market_data_age_seconds=60,
+    )
+    return {
+        "status": "available",
+        "scope": "binance_spot_testnet_account_mark_to_market",
+        "environment": "testnet",
+        "account_connection_id": str(connection_id),
+        "account_credential_fingerprint": credential_fingerprint_value,
+        "quote_currency": valuation.quote_currency,
+        "anchor_instrument_id": valuation.instrument_id,
+        "captured_at": valuation.captured_at.isoformat(),
+        "market_data_at": valuation.market_data_at.isoformat(),
+        "anchor_price": format(valuation.current_price, "f"),
+        "total_equity": format(valuation.total_equity, "f"),
+        "available_quote_balance": format(valuation.available_quote_balance, "f"),
+        "gross_exposure": format(valuation.current_gross_exposure, "f"),
+        "prices": {
+            symbol: format(price, "f")
+            for symbol, price in price_snapshot.prices
+        },
+        "assets": [
+            {
+                "asset": item.asset,
+                "available_quantity": format(item.available_quantity, "f"),
+                "locked_quantity": format(item.locked_quantity, "f"),
+                "unit_price": format(item.unit_price, "f"),
+                "available_value": format(item.available_value, "f"),
+                "total_value": format(item.total_value, "f"),
+            }
+            for item in valuation.assets
+        ],
+        # This record is a valuation point, not a completed daily PnL statement.
+        "daily_history": {
+            "status": "not_established",
+            "reason_code": "utc_baseline_and_complete_activity_history_required",
+        },
     }
 
 
@@ -628,7 +704,15 @@ def refresh_exchange_account(
     clients = _clients_for(record.exchange, credentials)
     try:
         permission_report = _verify_exchange_permissions(record.exchange, clients)
-        snapshot = _read_account_snapshot(record.exchange, clients)
+        is_testnet_binance = (
+            record.exchange == "binance_spot"
+            and credentials.get("api_environment", "production") == "testnet"
+        )
+        snapshot = _read_account_snapshot(
+            record.exchange,
+            clients,
+            include_raw_binance_account=is_testnet_binance,
+        )
     except (BinanceReadOnlyError, BitgetReadOnlyError) as exc:
         if (
             "permission" in str(exc).lower()
@@ -643,12 +727,51 @@ def refresh_exchange_account(
             db.commit()
         raise _translate_provider_error(exc) from exc
     captured_at = datetime.now(UTC)
+    raw_account = snapshot.pop("_raw_account", None)
+    if record.exchange != "binance_spot":
+        risk_valuation: dict[str, object] = {
+            "status": "unavailable",
+            "reason_code": "provider_not_qualified_for_spot_risk_valuation",
+        }
+    elif not is_testnet_binance:
+        risk_valuation = {
+            "status": "unavailable",
+            "reason_code": "testnet_valuation_only",
+        }
+    elif not isinstance(raw_account, dict):
+        risk_valuation = {
+            "status": "unavailable",
+            "reason_code": "signed_account_evidence_unavailable",
+        }
+    else:
+        client = clients.account
+        assert isinstance(client, BinanceSpotClient)
+        try:
+            risk_valuation = _build_testnet_risk_valuation_evidence(
+                raw_account,
+                client,
+                connection_id=record.id,
+                credential_fingerprint_value=record.credential_fingerprint,
+                captured_at=captured_at,
+            )
+        except BinanceReadOnlyError:
+            risk_valuation = {
+                "status": "unavailable",
+                "reason_code": "spot_mark_data_unavailable",
+            }
+        except (SpotValuationError, ValueError):
+            risk_valuation = {
+                "status": "unavailable",
+                "reason_code": "account_valuation_rejected",
+            }
+    snapshot["risk_valuation"] = risk_valuation
     snapshot_payload = {
         "environment": snapshot.get("environment", "production"),
         "account_scope": snapshot["account_scope"],
         "assets": snapshot["assets"],
         "open_orders": snapshot["open_orders"],
         "activity_read_available": snapshot.get("activity_read_available", False),
+        "risk_valuation": risk_valuation,
     }
     canonical_snapshot = json.dumps(
         {
