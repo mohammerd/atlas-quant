@@ -32,6 +32,26 @@ class AgentProviderError(RuntimeError):
     """A provider request or structured response failed safely."""
 
 
+def _extract_message_text(content: object) -> str:
+    """Normalize string or text-block content from OpenAI-compatible providers."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for block in content:
+            if not isinstance(block, dict):
+                raise ValueError("message content blocks must be objects")
+            if block.get("type") == "text":
+                text = block.get("text")
+                if not isinstance(text, str):
+                    raise ValueError("text content blocks require a string text field")
+                text_parts.append(text)
+        if not text_parts:
+            raise ValueError("message content blocks contain no text")
+        return "\n".join(text_parts)
+    raise ValueError("message content must be a string or an array of text blocks")
+
+
 @dataclass(frozen=True, slots=True)
 class OpenAICompatibleConfig:
     """Static endpoint and model configuration; the API key is never repr'd."""
@@ -205,9 +225,7 @@ class OpenAICompatibleProvider:
 
         try:
             envelope = json.loads(raw)
-            content = envelope["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise ValueError("message content must be a JSON string")
+            content = _extract_message_text(envelope["choices"][0]["message"]["content"])
             plan_data = json.loads(content)
             if not isinstance(plan_data, dict):
                 raise ValueError("agent plan must be a JSON object")
