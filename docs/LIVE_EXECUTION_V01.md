@@ -37,7 +37,7 @@ The explicit **Verify Testnet key** action calls signed `POST /api/v3/order/test
 
 The API host now has an internal factory for constructing a `BinanceSpotBrokerAdapter` from one exact workspace-owned connection. Before returning an adapter, it requires the connection to be active and unrevoked, checks the stored Testnet verification evidence, decrypts the credentials server-side, verifies the stored credential fingerprint, pins the client to Testnet, synchronizes server time, rechecks account-level Spot capability, and repeats the non-executing order-permission test.
 
-The resulting adapter is bound to the connection ID and credential fingerprint. The factory refuses Production credentials and Bitget. It is not a public order endpoint and does not itself submit, cancel or reconcile an exchange order. Tests use a mocked Binance client; a real Testnet order lifecycle has not yet been qualified.
+The Binance Testnet adapter is bound to the connection ID and credential fingerprint. A separate `build_bitget_demo_adapter` factory now binds a Bitget UTA Demo adapter to its own connection and environment-scoped credential fingerprint. It re-verifies both separate keys, their Spot-only permissions, IP allowlists, same-UID ownership and active UTA mode immediately before returning the adapter. Both factories are host-only; neither is a public order endpoint nor submits an order by itself. Tests use mocked exchange clients; a real Testnet/Demo order lifecycle has not yet been qualified.
 
 Create Testnet API keys on [Binance Spot Testnet](https://testnet.binance.vision/), not in Production API Management. Testnet funds are virtual and cannot be transferred to or from Production. Testnet data and order state can be reset. Its account snapshots must never be represented as real portfolio capital.
 
@@ -53,7 +53,7 @@ These valuation points are not daily PnL. Atlas has a protected baseline-capture
 
 The valuation can be converted into the existing account-bound mandate snapshot, but daily loss and orders-today are deliberately separate inputs from a trusted history service. Both fields can remain unknown; mandate authorization then blocks the order with explicit evidence-unavailable rejection codes instead of treating missing history as zero. Daily loss and the order-count cap apply to both buys and sells. Current balances and a ticker snapshot do not establish a daily-loss baseline or a complete order count.
 
-The current exchange activity endpoint is diagnostic only: it retrieves recent fills for one requested symbol and is not a complete account-wide history feed. Binance Spot REST trade-history queries are symbol-scoped, so a single-symbol response cannot prove full-account order-count or PnL coverage. The history pipeline must establish explicit coverage before it supplies numeric daily risk values.
+The current exchange activity endpoint is diagnostic only. Binance Spot REST trade-history queries are symbol-scoped, so a single-symbol response cannot prove full-account order-count or PnL coverage. Bitget UTA now has an account-wide Spot history collector that reads order and fill pages without a symbol filter, cross-links every fill to its order and fails closed on malformed records, repeated cursors or page-limit exhaustion. Bitget documents a 90-day history horizon and a 30-day maximum query window for these endpoints; cancelled order records are retained for only two hours. The collector therefore reports fill coverage separately from order coverage and marks order history incomplete when the requested window falls outside that two-hour cancelled-order retention window. This collector is not yet wired into an independent account ledger or mandate authorization, and it does not by itself establish daily risk values.
 
 ## Not yet production-enabled
 
@@ -61,7 +61,7 @@ The repository contains encrypted Binance Spot and Bitget UTA account onboarding
 
 The execution service lifecycle is not yet exposed through authenticated proposal, approval, submit, reconcile and cancel HTTP routes. The critical remaining risk blocker is a trusted account snapshot-to-risk pipeline: current account balances, open orders, positions, market-data freshness, session loss and daily order limits must be derived from verified account and ledger data. The API must never accept a browser- or agent-supplied `PreTradeDecision` or account snapshot as trusted evidence.
 
-The hosted account snapshot is not yet a complete independently reconciled live portfolio ledger. Live exchange fills must remain separate from the paper ledger. Bitget's broker adapter can target UTA Demo with the required Demo header, but there is not yet a trusted Bitget Demo execution factory or authenticated order API bridge. The agent worker is not qualified or deployed for live execution.
+The hosted account snapshot is not yet a complete independently reconciled live portfolio ledger. Live exchange fills must remain separate from the paper ledger. Trusted Binance Testnet and Bitget UTA Demo broker factories now exist, but authenticated order API routes and the full account-snapshot-to-risk pipeline are still missing. The agent worker is not qualified or deployed for live execution.
 
 Before using real funds, the next steps are:
 
@@ -69,7 +69,7 @@ Before using real funds, the next steps are:
 2. Add authenticated proposal, standing-mandate authorization, submit, reconcile and human-cancel routes. Construct the adapter inside the trusted API host for each operation, and keep the route Testnet-only.
 3. Qualify the complete Binance Spot Testnet lifecycle, including duplicate requests, timeouts, partial fills, cancellation races, pagination and fee reconciliation against the real Testnet.
 4. Build a separately reconciled live-account ledger for executions, fees, partial fills, balances and realized/unrealized PnL. Do not write broker fills into the paper ledger.
-5. Add a trusted, account-bound Bitget UTA Demo adapter factory and qualify order submit, timeout recovery, partial-fill reconciliation, cancellation and fill pagination against the same provider-neutral contract.
+5. Qualify the trusted Bitget UTA Demo adapter and account-wide order/fill collection against the same provider-neutral contract, including order submit, timeout recovery, partial-fill reconciliation, cancellation and fill pagination.
 6. Deploy the agent worker only after its live authority is restricted to verified standing mandates; add least-privilege keys, disabled withdrawals/transfers, IP restrictions where supported, and an operational halt drill.
 7. Run failure injection for timeouts, duplicate requests, out-of-order updates, venue outages, partial fills, clock skew and stale market data.
 
