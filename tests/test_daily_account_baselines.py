@@ -298,6 +298,7 @@ def test_daily_baseline_is_unavailable_when_symbol_universe_cannot_be_captured(
         assert snapshot.payload["risk_valuation"]["status"] == "unavailable"
         assert snapshot.payload["risk_valuation"]["reason_code"] == "spot_symbol_universe_unavailable"
         assert snapshot.payload["spot_symbol_universe"] == []
+    FakeBinanceBaselineClient.symbol_universe_unavailable = False
 
 
 def test_baseline_window_miss_never_uses_a_midday_snapshot(tmp_path, monkeypatch):
