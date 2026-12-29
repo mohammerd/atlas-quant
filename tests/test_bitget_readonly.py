@@ -434,10 +434,6 @@ def test_bitget_account_wide_spot_activity_collects_and_links_every_page():
         assert "symbol" not in query
     assert order_requests[1][1]["cursor"] == ["orders-2"]
     assert fill_requests[1][1]["cursor"] == ["fills-2"]
-    assert all(
-        dict(request.headers).get("Paptrading") == "1"
-        for request in []
-    )
 
 
 def test_bitget_account_wide_spot_activity_marks_old_cancel_order_window_incomplete():
