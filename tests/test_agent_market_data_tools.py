@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from atlas_quant.agents.contracts import AgentRole, ToolCall
-from atlas_quant.agents.permissions import capabilities_for
 from atlas_quant.agents.profiles import get_agent_profile
 from atlas_quant.agents.registry import ToolRegistry
 from atlas_quant.agents.market_data_tools import register_market_data_tools
@@ -40,24 +39,12 @@ def build_registry(reader):
     return registry
 
 
-def test_shared_live_market_data_tools_are_read_only_and_role_scoped():
-    reader = FakeMarketDataReader()
-    registry = build_registry(reader)
+def test_shared_live_market_data_tools_are_available_to_every_specialist():
+    registry = build_registry(FakeMarketDataReader())
 
     for role in AgentRole:
-        assert "market.data.live_snapshot" in {
-            item["name"] for item in registry.available_tools(get_agent_profile(role))
-        }
-        assert "market.data.recent_events" in {
-            item["name"] for item in registry.available_tools(get_agent_profile(role))
-        }
-
-    assert all(
-        item.value == "market_data.read"
-        for role in AgentRole
-        for item in capabilities_for(role)
-        if item.value == "market_data.read"
-    )
+        visible = {item["name"] for item in registry.available_tools(get_agent_profile(role))}
+        assert {"market.data.live_snapshot", "market.data.recent_events"} <= visible
 
 
 def test_live_snapshot_tool_returns_fresh_source_timestamped_event():
@@ -129,8 +116,3 @@ def test_market_data_tools_do_not_grant_execution_or_mutation_capabilities():
         "market.data.recent_events",
     }
     assert all(item["effect"] == "read_only" for item in trader_tools)
-    assert "market.data.live_snapshot" not in {
-        item["name"] for item in registry.available_tools(get_agent_profile(AgentRole.QUANT))
-    } or "market.data.live_snapshot" in {
-        item["name"] for item in registry.available_tools(get_agent_profile(AgentRole.QUANT))
-    }
