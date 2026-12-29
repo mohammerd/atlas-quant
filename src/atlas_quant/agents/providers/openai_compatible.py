@@ -81,11 +81,17 @@ class OpenAICompatibleConfig:
     @classmethod
     def from_environment(cls) -> OpenAICompatibleConfig:
         """Load fixed operator configuration; never read endpoint data from an agent."""
-        base_url = os.environ.get("ATLAS_AGENT_BASE_URL", "").strip()
+        # Prefer an explicit Atlas endpoint. Otherwise, use the branch-scoped
+        # Neon AI Gateway endpoint/token when that service is provisioned.
+        base_url = (
+            os.environ.get("ATLAS_AGENT_BASE_URL", "").strip()
+            or os.environ.get("NEON_AI_GATEWAY_BASE_URL", "").strip()
+        )
         model = os.environ.get("ATLAS_AGENT_MODEL", "").strip()
         if not base_url or not model:
             raise ValueError(
-                "set ATLAS_AGENT_BASE_URL and ATLAS_AGENT_MODEL to configure an agent provider"
+                "set ATLAS_AGENT_MODEL and either ATLAS_AGENT_BASE_URL or "
+                "NEON_AI_GATEWAY_BASE_URL to configure an agent provider"
             )
         raw_timeout = os.environ.get("ATLAS_AGENT_TIMEOUT_SECONDS", "30")
         try:
@@ -100,7 +106,11 @@ class OpenAICompatibleConfig:
         return cls(
             base_url=base_url,
             model=model,
-            api_key=os.environ.get("ATLAS_AGENT_API_KEY") or None,
+            api_key=(
+                os.environ.get("ATLAS_AGENT_API_KEY")
+                or os.environ.get("NEON_AI_GATEWAY_TOKEN")
+                or None
+            ),
             timeout_seconds=timeout,
             max_tokens=max_tokens,
         )
