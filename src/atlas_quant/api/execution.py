@@ -32,13 +32,13 @@ from atlas_quant.api.models import (
     StoredExecutionSession,
 )
 from atlas_quant.api.settings import Settings
-from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 from atlas_quant.api.workspaces import (
     ADMIN_ROLES,
     WorkspaceNotFound,
     WorkspacePermissionDenied,
     require_workspace_role,
 )
+from atlas_quant.execution.binance_readonly import BinanceReadOnlyError, BinanceSpotClient
 from atlas_quant.execution.postgres_repository import PostgreSQLExecutionRepository
 from atlas_quant.execution.service import ExecutionService
 
@@ -305,7 +305,8 @@ def start_execution_session(
             detail={"code": "testnet_account_valuation_invalid"},
         )
 
-    started_at = datetime.now(UTC)
+    captured_at = account_observed_at.astimezone(UTC)
+    started_at = captured_at
     payload: dict[str, object] = {
         "environment": "testnet",
         "account_scope": "Binance Spot Testnet",
@@ -321,7 +322,6 @@ def start_execution_session(
         "exclusive_atlas_control_acknowledged_by": str(principal.user_id),
         "exclusive_atlas_control_acknowledged_at": started_at.isoformat(),
     }
-    captured_at = account_observed_at.astimezone(UTC)
     snapshot_row = StoredExchangeAccountSnapshot(
         workspace_id=workspace_id,
         connection_id=record.id,
@@ -381,15 +381,15 @@ def read_active_execution_session(
 ) -> dict[str, object]:
     """Return the workspace active sandbox session without credential material."""
     _require_admin(db, user_id=principal.user_id, workspace_id=workspace_id)
-    record = db.scalar(
+    records = db.scalars(
         select(StoredExecutionSession)
         .where(
             StoredExecutionSession.workspace_id == workspace_id,
             StoredExecutionSession.status == "active",
         )
         .order_by(StoredExecutionSession.started_at.desc())
-    )
-    return {"session": _session_payload(record) if record is not None else None}
+    ).all()
+    return {"sessions": [_session_payload(record) for record in records]}
 
 
 @router.post("/sessions/{session_id}/close")
