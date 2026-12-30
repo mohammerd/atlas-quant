@@ -157,6 +157,13 @@ class TinkerSamplingProvider:
                         display_name="atlas-agent-worker",
                         api_key=config.api_key,
                     )
+                except Exception as exc:
+                    raise AgentProviderError(
+                        f"Tinker service client initialization failed ({type(exc).__name__})"
+                    ) from None
+
+            if sampling_client is None:
+                try:
                     sampling_client = service_client.create_sampling_client(
                         base_model=config.model
                     ).result()
@@ -164,7 +171,6 @@ class TinkerSamplingProvider:
                     raise AgentProviderError(
                         f"Tinker sampling client initialization failed ({type(exc).__name__})"
                     ) from None
-
             if renderer is None:
                 try:
                     renderer = renderers.KimiK31Pro(
