@@ -19,10 +19,7 @@ from uuid import UUID
 
 from atlas_quant.agents.runtime import AgentRuntime
 from atlas_quant.agents.services import AgentToolServices, build_agent_tool_registry
-from atlas_quant.agents.providers.openai_compatible import (
-    OpenAICompatibleConfig,
-    OpenAICompatibleProvider,
-)
+from atlas_quant.agents.providers import build_agent_provider_from_environment
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
 from atlas_quant.paper.ledger import PaperLedger
 from atlas_quant.market_data.client import MarketDataSnapshotClient
@@ -277,7 +274,7 @@ def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
     if not workspace_root.is_dir():
         raise ValueError("ATLAS_AGENT_WORKSPACE_ROOT must be an existing directory")
 
-    provider = OpenAICompatibleProvider(OpenAICompatibleConfig.from_environment())
+    provider = build_agent_provider_from_environment()
     # Live market data is optional until the shared Redis feed is provisioned.
     # The same public feed client is read-only and shared across workspace runtimes.
     market_data_url = os.environ.get("ATLAS_MARKET_DATA_REDIS_URL", "").strip()
