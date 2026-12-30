@@ -261,7 +261,7 @@ def _invoke_payload(payload: object):
 
 
 def test_provider_accepts_complete_json_fence_and_normalizes_evidence():
-    content = " \`\`\`json\\n" + json.dumps(_valid_plan_data()) + "\\n\`\`\` "
+    content = " ```json\n" + json.dumps(_valid_plan_data()) + "\n``` "
     plan = _invoke_payload(envelope(content))
 
     assert plan.summary == "Inspect the requested market data."
@@ -298,7 +298,7 @@ def test_provider_rejects_invalid_or_ambiguous_agent_plan_json(content: str):
 
 
 def test_provider_rejects_prose_around_json_instead_of_extracting_a_plan():
-    content = "Here is the plan:\\n" + json.dumps(_valid_plan_data())
+    content = "Here is the plan:\n" + json.dumps(_valid_plan_data())
     with pytest.raises(AgentProviderError, match="invalid structured plan"):
         _invoke_payload(envelope(content))
 
