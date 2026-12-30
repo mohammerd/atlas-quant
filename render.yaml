@@ -1,0 +1,45 @@
+services:
+  - type: worker
+    name: atlas-agent-worker
+    runtime: python
+    region: frankfurt
+    plan: 1c-2g
+    branch: main
+    buildCommand: python -m pip install -e ".[api,data,tinker]"
+    startCommand: atlas-agent-worker
+    autoDeployTrigger: checksPass
+    disk:
+      name: atlas-agent-workspaces
+      mountPath: /var/lib/atlas/agent-workspaces
+      sizeGB: 1
+    envVars:
+      - key: ATLAS_ENV
+        value: production
+      - key: ATLAS_DATABASE_URL
+        sync: false
+      - key: NEON_AUTH_BASE_URL
+        sync: false
+      - key: NEON_AUTH_JWKS_URL
+        sync: false
+      - key: ATLAS_EXCHANGE_ENCRYPTION_KEY
+        sync: false
+      - key: ATLAS_ALLOWED_USER_EMAILS
+        sync: false
+      - key: ATLAS_AGENT_PROVIDER
+        value: tinker
+      - key: ATLAS_AGENT_MODEL
+        value: moonshotai/Kimi-K3.1-Pro:peft:262144
+      - key: TINKER_API_KEY
+        sync: false
+      - key: ATLAS_AGENT_RUNTIME_FACTORY
+        value: atlas_quant.agents.workspace_runtime:build_runtime_factory
+      - key: ATLAS_AGENT_WORKSPACE_ROOT
+        value: /var/lib/atlas/agent-workspaces
+      - key: ATLAS_AGENT_REASONING_EFFORT
+        value: max
+      - key: ATLAS_AGENT_MAX_TOKENS
+        value: "8192"
+      - key: ATLAS_TINKER_MAX_PROMPT_TOKENS
+        value: "32768"
+      - key: ATLAS_AGENT_MAX_REQUEST_COST_USD
+        value: "0.25"
