@@ -43,6 +43,11 @@ class TinkerSamplingConfig:
             raise ValueError("TINKER_API_KEY must not be empty")
         if not isinstance(self.model, str) or not self.model.strip():
             raise ValueError("TINKER model must not be empty")
+        if self.model != _DEFAULT_MODEL:
+            raise ValueError(
+                "TinkerSamplingProvider currently supports only "
+                f"{_DEFAULT_MODEL!r}; model-specific renderer and pricing are fixed"
+            )
         if self.reasoning_effort not in {"low", "high", "max"}:
             raise ValueError("reasoning_effort must be low, high, or max")
         if (
