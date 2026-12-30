@@ -221,3 +221,168 @@ def test_provider_rejects_content_blocks_without_text():
             request=AgentRequest(request_id="request-no-text", task="Read BTC market data."),
             available_tools=(),
         )
+
+
+
+def _valid_plan_data() -> dict[str, object]:
+    return {
+        "summary": "Inspect the requested market data.",
+        "tool_calls": [
+            {"name": "market.data.summary", "arguments": {"dataset_id": "btc"}}
+        ],
+        "evidence": [
+            {
+                "kind": "dataset",
+                "identifier": "btc-daily",
+                "source": "workspace dataset registry",
+                "observed_at": "2026-12-30T12:00:00Z",
+                "sha256": "a" * 64,
+            }
+        ],
+        "continue_after_tools": True,
+    }
+
+
+def _provider_for_payload(payload: object) -> OpenAICompatibleProvider:
+    return OpenAICompatibleProvider(
+        OpenAICompatibleConfig(base_url="https://llm.example.test/v1", model="test-model"),
+        opener=lambda request, *, timeout: FakeResponse(payload),
+    )
+
+
+def _invoke_payload(payload: object):
+    return _provider_for_payload(payload).plan(
+        profile=get_agent_profile(AgentRole.SCOUT),
+        request=AgentRequest(request_id="strict-json-test", task="Inspect BTC data."),
+        available_tools=(
+            {"name": "market.data.summary", "description": "Read one validated dataset."},
+        ),
+    )
+
+
+def test_provider_accepts_complete_json_fence_and_normalizes_evidence():
+    content = " \`\`\`json\\n" + json.dumps(_valid_plan_data()) + "\\n\`\`\` "
+    plan = _invoke_payload(envelope(content))
+
+    assert plan.summary == "Inspect the requested market data."
+    assert plan.tool_calls[0].name == "market.data.summary"
+    assert plan.evidence[0].observed_at is not None
+    assert plan.evidence[0].observed_at.utcoffset().total_seconds() == 0
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # Duplicate keys are ambiguous and must not be resolved last-key-wins.
+        '{"summary":"first","summary":"second","tool_calls":[],"evidence":[],"continue_after_tools":false}',
+        # Every top-level key is mandatory; unknown top-level keys are forbidden.
+        '{"summary":"done","tool_calls":[],"evidence":[]}',
+        '{"summary":"done","tool_calls":[],"evidence":[],"continue_after_tools":false,"extra":true}',
+        # A string such as "false" must never be coerced into a boolean.
+        '{"summary":"done","tool_calls":[],"evidence":[],"continue_after_tools":"false"}',
+        # Tool calls have an exact contract and arguments must be an object.
+        '{"summary":"done","tool_calls":[{"name":"market.data.summary","arguments":{},"extra":1}],"evidence":[],"continue_after_tools":false}',
+        '{"summary":"done","tool_calls":[{"name":"market.data.summary","arguments":[] }],"evidence":[],"continue_after_tools":false}',
+        '{"summary":"done","tool_calls":[{"name":"Shell.exec","arguments":{}}],"evidence":[],"continue_after_tools":false}',
+        # Evidence kinds, timestamps and checksums are validated.
+        '{"summary":"done","tool_calls":[],"evidence":[{"kind":"unknown","identifier":"x","source":"y"}],"continue_after_tools":false}',
+        '{"summary":"done","tool_calls":[],"evidence":[{"kind":"dataset","identifier":"x","source":"y","observed_at":"2026-12-30T12:00:00"}],"continue_after_tools":false}',
+        '{"summary":"done","tool_calls":[],"evidence":[{"kind":"dataset","identifier":"x","source":"y","sha256":"not-a-digest"}],"continue_after_tools":false}',
+        # Non-finite numbers are not valid JSON values for tool arguments.
+        '{"summary":"done","tool_calls":[{"name":"market.data.summary","arguments":{"limit":NaN}}],"evidence":[],"continue_after_tools":false}',
+    ],
+)
+def test_provider_rejects_invalid_or_ambiguous_agent_plan_json(content: str):
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(content))
+
+
+def test_provider_rejects_prose_around_json_instead_of_extracting_a_plan():
+    content = "Here is the plan:\\n" + json.dumps(_valid_plan_data())
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(content))
+
+
+def test_provider_rejects_truncated_provider_responses():
+    payload = envelope(json.dumps(_valid_plan_data()))
+    payload["choices"][0]["finish_reason"] = "length"
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(payload)
+
+
+def test_provider_rejects_mixed_text_and_non_text_content_blocks():
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": [
+                        {"type": "text", "text": json.dumps(_valid_plan_data())},
+                        {"type": "tool_use", "id": "untrusted-provider-tool"},
+                    ]
+                }
+            }
+        ]
+    }
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(payload)
+
+
+def test_provider_rejects_oversized_model_plan_before_json_parsing():
+    content = json.dumps(
+        {
+            "summary": "x" * 260_000,
+            "tool_calls": [],
+            "evidence": [],
+            "continue_after_tools": False,
+        }
+    )
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(content))
+
+
+def test_provider_rejects_tool_arguments_that_are_too_deep_or_too_large():
+    nested: object = "leaf"
+    for _ in range(14):
+        nested = {"next": nested}
+    too_deep = _valid_plan_data()
+    too_deep["tool_calls"] = [
+        {"name": "market.data.summary", "arguments": {"nested": nested}}
+    ]
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(json.dumps(too_deep)))
+
+    too_large = _valid_plan_data()
+    too_large["tool_calls"] = [
+        {"name": "market.data.summary", "arguments": {"payload": "x" * 17_000}}
+    ]
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(json.dumps(too_large)))
+
+
+def test_provider_rejects_continue_after_tools_without_a_tool_call():
+    data = _valid_plan_data()
+    data["tool_calls"] = []
+    data["continue_after_tools"] = True
+    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+        _invoke_payload(envelope(json.dumps(data)))
+
+
+def test_provider_does_not_retry_malformed_json_or_repeat_provider_cost():
+    calls = 0
+
+    def opener(request, *, timeout):
+        nonlocal calls
+        calls += 1
+        return FakeResponse(envelope("not-json"))
+
+    provider = OpenAICompatibleProvider(
+        OpenAICompatibleConfig(base_url="https://llm.example.test/v1", model="test-model"),
+        opener=opener,
+    )
+    with pytest.raises(AgentProviderError):
+        provider.plan(
+            profile=get_agent_profile(AgentRole.SCOUT),
+            request=AgentRequest(request_id="no-retry", task="Inspect data."),
+            available_tools=(),
+        )
+    assert calls == 1
