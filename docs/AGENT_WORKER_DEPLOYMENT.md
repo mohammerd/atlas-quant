@@ -32,7 +32,7 @@ ATLAS_AGENT_API_KEY=<provider-key>
 ATLAS_MARKET_DATA_REDIS_URL=rediss://<private-redis-endpoint>
 ```
 
-The model endpoint and credentials are process configuration. Do not put them in a workspace manifest, user message, agent context, source file, or Git repository. The provider adapter accepts HTTPS endpoints (HTTP is allowed only for localhost development). Optional provider controls are `ATLAS_AGENT_TIMEOUT_SECONDS` and `ATLAS_AGENT_MAX_TOKENS`.
+The model endpoint and credentials are process configuration. Do not put them in a workspace manifest, user message, agent context, source file, or Git repository. The provider adapter accepts HTTPS endpoints (HTTP is allowed only for localhost development). Optional provider controls are `ATLAS_AGENT_TIMEOUT_SECONDS` and `ATLAS_AGENT_MAX_TOKENS`. The adapter rejects malformed, ambiguous, oversized, or truncated model plans before tool execution; it requires the exact Atlas JSON plan contract and does not issue automatic repair retries.
 
 For the existing Neon project, the built-in provider can use Neon AI Gateway without an additional adapter. Configure its branch-scoped `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` plus `ATLAS_AGENT_MODEL`; omit `ATLAS_AGENT_BASE_URL` and `ATLAS_AGENT_API_KEY` in this mode. Explicit Atlas provider variables override the Neon gateway values. Use the model ID returned by the gateway's `/v1/models` endpoint. The gateway supports OpenAI-compatible chat completions, so the existing structured-output provider continues to validate every plan and tool call. Enabling the gateway and buying prepaid credits are separate operator actions; the worker will not provision them.
 
