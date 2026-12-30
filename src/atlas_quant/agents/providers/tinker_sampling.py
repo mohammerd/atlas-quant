@@ -145,7 +145,7 @@ class TinkerSamplingProvider:
                 import tinker
                 from tml_renderers import chat, renderers
                 from tml_renderers.tinker import token_spans_to_tinker_model_input
-            except ImportError as exc:
+            except ImportError:
                 raise RuntimeError(
                     'Tinker sampling requires the optional dependencies: '
                     'install atlas-quant with the "tinker" extra'
