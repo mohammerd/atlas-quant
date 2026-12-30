@@ -258,8 +258,11 @@ def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
     Required environment:
       ATLAS_AGENT_WORKSPACE_ROOT: persistent directory containing one UUID folder
           per workspace, each with an operator-managed workspace.json.
-      ATLAS_AGENT_BASE_URL and ATLAS_AGENT_MODEL: fixed OpenAI-compatible endpoint
-          and model. ATLAS_AGENT_API_KEY is optional and remains process-only.
+      ATLAS_AGENT_PROVIDER: "tinker" for native Tinker Sampling, or
+          "openai_compatible" for the generic Chat Completions provider.
+      TINKER_API_KEY: server-side Tinker secret when the Tinker provider is selected.
+      ATLAS_AGENT_MODEL: fixed model identifier; defaults to Kimi K3.1-Pro for Tinker.
+      Provider credentials remain process-only and never enter a workspace manifest.
 
     Set ATLAS_AGENT_RUNTIME_FACTORY to
     atlas_quant.agents.workspace_runtime:build_runtime_factory.
