@@ -7,7 +7,7 @@ This guide configures the built-in runtime for the existing durable agent-job qu
 Run the worker as a separate, long-lived process alongside the authenticated Atlas API. Use Python 3.12 and install the API and data extras:
 
 ```bash
-python -m pip install -e ".[api,data]"
+python -m pip install -e ".[api,data,tinker]"
 ```
 
 Configure the same production database and Neon Auth values used by the API. The worker currently instantiates the shared `Settings` contract, so production validation also requires an encrypted exchange-key setting and an explicit email allowlist (even though agent tools do not receive exchange credentials).
@@ -24,15 +24,24 @@ ATLAS_ALLOWED_USER_EMAILS=<owner-email>
 
 ATLAS_AGENT_RUNTIME_FACTORY=atlas_quant.agents.workspace_runtime:build_runtime_factory
 ATLAS_AGENT_WORKSPACE_ROOT=/var/lib/atlas/agent-workspaces
-ATLAS_AGENT_BASE_URL=https://<approved-llm-provider>/v1
-ATLAS_AGENT_MODEL=<operator-selected-model>
-ATLAS_AGENT_API_KEY=<provider-key>
+
+ATLAS_AGENT_PROVIDER=tinker
+ATLAS_AGENT_MODEL=moonshotai/Kimi-K3.1-Pro:peft:262144
+TINKER_API_KEY=<Tinker-key-from-secret-manager>
+ATLAS_AGENT_REASONING_EFFORT=max
+ATLAS_AGENT_MAX_TOKENS=8192
+ATLAS_TINKER_MAX_PROMPT_TOKENS=32768
+ATLAS_AGENT_MAX_REQUEST_COST_USD=0.25
 
 # Optional shared public spot feed (same private Redis URL used by the API/feed worker)
 ATLAS_MARKET_DATA_REDIS_URL=rediss://<private-redis-endpoint>
 ```
 
-The model endpoint and credentials are process configuration. Do not put them in a workspace manifest, user message, agent context, source file, or Git repository. The provider adapter accepts HTTPS endpoints (HTTP is allowed only for localhost development). Optional provider controls are `ATLAS_AGENT_TIMEOUT_SECONDS` and `ATLAS_AGENT_MAX_TOKENS`. The adapter rejects malformed, ambiguous, oversized, or truncated model plans before tool execution; it requires the exact Atlas JSON plan contract and does not issue automatic repair retries.
+The model endpoint and credentials are process configuration. Do not put them in a workspace manifest, user message, agent context, source file, or Git repository. The provider adapter accepts HTTPS endpoints (HTTP is allowed only for localhost development). Optional provider controls are `ATLAS_AGENT_TIMEOUT_SECONDS` and `ATLAS_AGENT_MAX_TOKENS`. The adapter rejects malformed, ambiguous, oversized, or truncated model plans before tool execution; it requires the exact Atlas JSON plan contract and does not issue automatic repair retries. The Tinker provider uses the native `SamplingClient` SDK and the `tml-renderers` Kimi K3.1-Pro renderer; it does not route Kimi through the Tinker Serving OpenAI-compatible beta. Install the optional `tinker` extra only on the private worker image. The provider uses the model's maximum reasoning effort by default and parses the renderer's final assistant content before applying the same strict Atlas JSON-plan validator.
+
+The default Kimi preflight spend ceiling is USD 0.25 per provider request. Before sampling, Atlas estimates input at the uncached prefill rate and output at the configured maximum sample-token rate, then rejects a request that exceeds the configured ceiling. Defaults are 32,768 prompt tokens and 8,192 generated tokens. Set `ATLAS_AGENT_MAX_REQUEST_COST_USD` only to a value explicitly approved by the operator; it is not a substitute for monitoring account-level usage. Invalid model JSON is rejected without an application-level repair call. The Tinker SDK may perform its own transport-level handling for transient API failures.
+
+For the previous OpenAI-compatible path, set `ATLAS_AGENT_PROVIDER=openai_compatible`, then configure `ATLAS_AGENT_BASE_URL`, `ATLAS_AGENT_MODEL`, and optionally `ATLAS_AGENT_API_KEY`. The provider defaults to `openai_compatible` if the selector is omitted.
 
 For the existing Neon project, the built-in provider can use Neon AI Gateway without an additional adapter. Configure its branch-scoped `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` plus `ATLAS_AGENT_MODEL`; omit `ATLAS_AGENT_BASE_URL` and `ATLAS_AGENT_API_KEY` in this mode. Explicit Atlas provider variables override the Neon gateway values. Use the model ID returned by the gateway's `/v1/models` endpoint. The gateway supports OpenAI-compatible chat completions, so the existing structured-output provider continues to validate every plan and tool call. Enabling the gateway and buying prepaid credits are separate operator actions; the worker will not provision them.
 
