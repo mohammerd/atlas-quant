@@ -421,10 +421,7 @@ def _read_shariah_reviews(path: str | None) -> dict[str, ShariahReview]:
 def _run_agent(args: argparse.Namespace) -> int:
     """Run a local agent using only the operator-registered dataset catalogue."""
     from atlas_quant.agents.contracts import AgentRequest
-    from atlas_quant.agents.providers import (
-        OpenAICompatibleConfig,
-        OpenAICompatibleProvider,
-    )
+    from atlas_quant.agents.providers import build_agent_provider_from_environment
     from atlas_quant.agents.runtime import AgentRuntime
     from atlas_quant.agents.services import AgentToolServices, build_agent_tool_registry
 
@@ -447,7 +444,7 @@ def _run_agent(args: argparse.Namespace) -> int:
     if not datasets:
         raise ValueError("no host-registered CSV or Parquet datasets found in --datasets-dir")
 
-    provider = OpenAICompatibleProvider(OpenAICompatibleConfig.from_environment())
+    provider = build_agent_provider_from_environment()
     services = AgentToolServices(
         datasets=datasets,
         ledger=PaperLedger(args.ledger),
