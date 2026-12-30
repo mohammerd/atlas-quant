@@ -17,7 +17,7 @@ The system defines six specialist roles:
 
 ## Provider and iterative runtime
 
-OpenAICompatibleProvider calls an operator-configured OpenAI-compatible chat-completions endpoint. Configure ATLAS_AGENT_BASE_URL, ATLAS_AGENT_MODEL, and optionally ATLAS_AGENT_API_KEY, ATLAS_AGENT_TIMEOUT_SECONDS, and ATLAS_AGENT_MAX_TOKENS.
+Provider selection is fixed by the worker environment through ATLAS_AGENT_PROVIDER. The default is `openai_compatible`, using OpenAICompatibleProvider with ATLAS_AGENT_BASE_URL, ATLAS_AGENT_MODEL, and optionally ATLAS_AGENT_API_KEY. The native `tinker` option uses TinkerSamplingProvider and the Kimi K3.1-Pro renderer. It reads TINKER_API_KEY only from the server process environment, defaults to `moonshotai/Kimi-K3.1-Pro:peft:262144`, and applies a pre-inference request-cost ceiling. Install the optional `tinker` dependency extra only on the private worker.
 
 ### Strict provider response boundary
 
