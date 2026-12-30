@@ -172,6 +172,22 @@ def test_tinker_config_hides_api_key_from_repr():
     assert config.reasoning_effort == "max"
 
 
+def test_tinker_config_rejects_models_without_a_matching_renderer_and_price():
+    with pytest.raises(ValueError, match="currently supports only"):
+        TinkerSamplingConfig(
+            api_key="test-key",
+            model="some-other-provider/model-with-different-pricing",
+        )
+
+
+def test_tinker_environment_rejects_unsupported_model_override(monkeypatch):
+    monkeypatch.setenv("TINKER_API_KEY", "test-env-key")
+    monkeypatch.setenv("ATLAS_AGENT_MODEL", "another/tinker-model")
+
+    with pytest.raises(ValueError, match="currently supports only"):
+        TinkerSamplingConfig.from_environment()
+
+
 def test_tinker_environment_config_requires_secret_and_applies_limits(monkeypatch):
     monkeypatch.delenv("TINKER_API_KEY", raising=False)
     with pytest.raises(ValueError, match="TINKER_API_KEY"):
