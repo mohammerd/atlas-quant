@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import signal
 import socket
 from threading import Event
 
@@ -46,13 +47,32 @@ def main() -> None:
         runtime_factory=load_runtime_factory(factory_spec),
         worker_id=f"{socket.gethostname()}-{os.getpid()}",
     )
-    stop_event = Event()
+    raw_poll_interval = os.environ.get("ATLAS_AGENT_POLL_INTERVAL_SECONDS", "5")
     try:
-        logging.getLogger(__name__).info("Atlas agent worker %s started", worker.worker_id)
-        worker.run_forever(stop_event=stop_event)
-    except KeyboardInterrupt:
-        logging.getLogger(__name__).info("Atlas agent worker stopping")
+        poll_interval = float(raw_poll_interval)
+    except ValueError as exc:
+        raise ValueError("ATLAS_AGENT_POLL_INTERVAL_SECONDS must be numeric") from exc
+    if not 0.05 <= poll_interval <= 30:
+        raise ValueError("ATLAS_AGENT_POLL_INTERVAL_SECONDS must be between 0.05 and 30")
+
+    stop_event = Event()
+
+    def request_shutdown(_signum: int, _frame: object) -> None:
+        logging.getLogger(__name__).info("Atlas agent worker received shutdown signal")
         stop_event.set()
+
+    signal.signal(signal.SIGTERM, request_shutdown)
+    signal.signal(signal.SIGINT, request_shutdown)
+    try:
+        logging.getLogger(__name__).info(
+            "Atlas agent worker %s started (poll_interval=%ss)",
+            worker.worker_id,
+            poll_interval,
+        )
+        worker.run_forever(
+            stop_event=stop_event,
+            poll_interval_seconds=poll_interval,
+        )
     finally:
         engine.dispose()
 
