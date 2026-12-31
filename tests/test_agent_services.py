@@ -206,6 +206,7 @@ def test_saved_research_runs_are_read_by_opaque_id_not_arbitrary_path(tmp_path):
     with pytest.raises(ValueError, match="unsupported tool arguments"):
         services.read_research_run({"run_id": first["run_id"], "path": "/etc/passwd"})
 
+
 def test_paper_simulation_metadata_survives_a_fresh_agent_service(tmp_path):
     trader_services = make_services(tmp_path)
     simulation = trader_services.run_paper_simulation(
