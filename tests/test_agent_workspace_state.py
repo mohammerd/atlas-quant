@@ -140,3 +140,28 @@ def test_workspace_lease_prevents_concurrent_owner_and_releases(workspace_state_
     store._release_lease(workspace_id, first_token)
     assert store._try_acquire_lease(workspace_id, second_token) is True
     store._release_lease(workspace_id, second_token)
+
+def test_stale_workspace_lease_cannot_overwrite_newer_snapshot(workspace_state_store):
+    _, root, store = workspace_state_store
+    workspace_id = uuid4()
+    first_token = uuid4()
+    second_token = uuid4()
+    workspace_dir = root / str(workspace_id)
+    workspace_dir.mkdir()
+
+    assert store._try_acquire_lease(workspace_id, first_token) is True
+    (workspace_dir / "state.json").write_text('{"owner":"first"}', encoding="utf-8")
+    store._release_lease(workspace_id, first_token)
+
+    assert store._try_acquire_lease(workspace_id, second_token) is True
+    (workspace_dir / "state.json").write_text('{"owner":"second"}', encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="lease was lost"):
+        store._persist(workspace_id, first_token)
+
+    store._persist(workspace_id, second_token)
+    store._release_lease(workspace_id, second_token)
+    shutil.rmtree(workspace_dir)
+    store._restore(workspace_id)
+
+    assert (workspace_dir / "state.json").read_text(encoding="utf-8") == '{"owner":"second"}'
