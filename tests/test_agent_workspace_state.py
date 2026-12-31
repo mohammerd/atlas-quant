@@ -128,7 +128,7 @@ def test_workspace_snapshot_rejects_zip_path_traversal(workspace_state_store):
     assert not (root / "outside.txt").exists()
 
 def test_workspace_lease_prevents_concurrent_owner_and_releases(workspace_state_store):
-    engine, root, store = workspace_state_store
+    _, _, store = workspace_state_store
     workspace_id = uuid4()
     first_token = uuid4()
     second_token = uuid4()
