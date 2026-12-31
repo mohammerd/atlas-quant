@@ -452,5 +452,5 @@ def test_worker_restores_and_persists_workspace_state_across_jobs(database, tmp_
         assert saved_job is not None and saved_job.status == "succeeded"
 
     shutil.rmtree(workspace_dir)
-    with workspace_store.guard(workspace_id):
+    with workspace_store.guard(workspace_id, job_id):
         assert artifact.read_text(encoding="utf-8") == '{"durable":true}'
