@@ -52,10 +52,12 @@ def test_workspace_snapshot_restores_manifest_runs_and_sqlite_ledger(workspace_s
 
     with engine.connect() as connection:
         stored = connection.execute(
-            select(AgentWorkspaceState).where(
-                AgentWorkspaceState.workspace_id == workspace_id
-            )
-        ).scalar_one()
+            select(
+                AgentWorkspaceState.archive_size,
+                AgentWorkspaceState.archive_data,
+                AgentWorkspaceState.archive_sha256,
+            ).where(AgentWorkspaceState.workspace_id == workspace_id)
+        ).one()
         assert stored.archive_size == len(stored.archive_data)
         assert stored.archive_sha256 == sha256(stored.archive_data).hexdigest()
 
