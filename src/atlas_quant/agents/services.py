@@ -462,6 +462,7 @@ class AgentToolServices:
             "accepted_orders": result.accepted_order_count,
             "rejected_orders": result.rejected_order_count,
             "fills": len(result.fills),
+            "decision_count": len(result.pretrade_decisions),
             "pretrade_rejections": [
                 decision.rejection_code
                 for decision in result.pretrade_decisions
@@ -627,7 +628,7 @@ class AgentToolServices:
             "snapshot",
             "order_count",
             "fill_count",
-            "decisions",
+            "decision_count",
         }
         if (
             not isinstance(payload, dict)
@@ -685,32 +686,6 @@ class AgentToolServices:
             raise ValueError("saved paper simulation timestamp is invalid") from exc
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("saved paper simulation timestamp must include a timezone")
-        if any(
-            not isinstance(item, dict)
-            or set(item) != {
-                "decision_id",
-                "intent_id",
-                "evaluated_at",
-                "allowed",
-                "compliance_code",
-                "risk_outcome",
-                "risk_rejections",
-                "applied_risk_rules",
-            }
-            or not isinstance(item.get("decision_id"), str)
-            or not isinstance(item.get("intent_id"), str)
-            or not isinstance(item.get("evaluated_at"), str)
-            or not isinstance(item.get("allowed"), bool)
-            or not isinstance(item.get("compliance_code"), str)
-            or not isinstance(item.get("risk_outcome"), str)
-            or not isinstance(item.get("risk_rejections"), list)
-            or any(not isinstance(value, str) for value in item["risk_rejections"])
-            or not isinstance(item.get("applied_risk_rules"), list)
-            or any(not isinstance(value, str) for value in item["applied_risk_rules"])
-            for item in decisions
-        ):
-            raise ValueError("saved paper simulation audit decisions have an invalid shape")
-
         return _SimulationRecord(
             simulation_id=simulation_id,
             dataset_id=dataset_id,
