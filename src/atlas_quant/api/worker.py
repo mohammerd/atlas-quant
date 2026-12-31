@@ -9,6 +9,7 @@ from enum import Enum
 import json
 import logging
 from threading import Event, Lock, Thread
+from typing import ContextManager
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -25,7 +26,7 @@ from atlas_quant.api.agent_job_store import (
 
 logger = logging.getLogger(__name__)
 RuntimeFactory = Callable[[UUID], AgentRuntime]
-WorkspaceContextFactory = Callable[[UUID], object]
+WorkspaceContextFactory = Callable[[UUID], ContextManager[None]]
 
 
 def _json_value(value: object) -> object:
