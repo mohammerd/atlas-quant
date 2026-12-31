@@ -1,8 +1,8 @@
 """Built-in, fail-closed runtime factory for durable workspace agent jobs.
 
-Workspace manifests are operator-managed files on the worker's persistent volume.
-Agent prompts and job context never supply dataset paths, provider configuration,
-credentials, ledgers, or tool implementations.
+New workspaces receive a small, read-only BTC/ETH market-data starter dataset when
+no operator manifest exists. Existing operator manifests remain authoritative.
+Agent prompts and job context never supply paths, credentials, ledgers, or handlers.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -25,6 +26,8 @@ from atlas_quant.agents.providers.openai_compatible import (
     OpenAICompatibleProvider,
 )
 from atlas_quant.compliance.policy import ReviewStatus, ShariahReview
+from atlas_quant.data.binance_public import fetch_binance_spot_bars
+from atlas_quant.data.csv_provider import write_bars
 from atlas_quant.paper.ledger import PaperLedger
 from atlas_quant.market_data.client import MarketDataSnapshotClient
 from atlas_quant.agents.market_data_tools import register_market_data_tools
@@ -256,17 +259,73 @@ def _load_workspace_manifest(workspace_root: Path, workspace_id: UUID) -> dict[s
     }
 
 
-def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
-    """Return the built-in UUID-to-AgentRuntime factory for atlas-agent-worker.
+def _ensure_default_workspace(workspace_root: Path, workspace_id: UUID) -> None:
+    """Create a safe starter workspace from public Binance candles when none exists.
 
-    Required environment:
-      ATLAS_AGENT_WORKSPACE_ROOT: persistent directory containing one UUID folder
-          per workspace, each with an operator-managed workspace.json.
-      ATLAS_AGENT_PROVIDER: "tinker" for native Tinker Sampling, or
-          "openai_compatible" for the generic Chat Completions provider.
-      TINKER_API_KEY: server-side Tinker secret when the Tinker provider is selected.
-      ATLAS_AGENT_MODEL: fixed model identifier; defaults to Kimi K3.1-Pro for Tinker.
-      Provider credentials remain process-only and never enter a workspace manifest.
+    The daemon filesystem is ephemeral, so this data is reproducibly re-created
+    after a daemon replacement. User-supplied operator manifests are never changed.
+    """
+    if not isinstance(workspace_id, UUID):
+        raise TypeError("workspace_id must be a UUID")
+
+    workspace_dir = workspace_root / str(workspace_id)
+    if workspace_dir.is_symlink():
+        raise FileNotFoundError("agent workspace directory must not be a symlink")
+    try:
+        workspace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        resolved_workspace = workspace_dir.resolve(strict=True)
+        resolved_workspace.relative_to(workspace_root)
+    except (OSError, RuntimeError, ValueError):
+        raise FileNotFoundError("agent workspace directory is missing or outside the configured root") from None
+    if resolved_workspace != workspace_dir or not resolved_workspace.is_dir():
+        raise FileNotFoundError("agent workspace directory must be a canonical directory")
+
+    manifest_path = resolved_workspace / _MANIFEST_NAME
+    if manifest_path.exists() or manifest_path.is_symlink():
+        return
+
+    data_dir = resolved_workspace / "default-market-data"
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    datasets: dict[str, str] = {}
+    for dataset_id, symbol in (("btc", "BTCUSDT"), ("eth", "ETHUSDT")):
+        bars = fetch_binance_spot_bars(symbol, interval="1d", limit=365, timeout=20.0)
+        if len(bars) < 3:
+            raise RuntimeError(f"Binance returned too little historical data for {symbol}")
+        filename = f"{symbol}-1d.csv"
+        write_bars(data_dir / filename, bars)
+        datasets[dataset_id] = f"default-market-data/{filename}"
+
+    manifest = {
+        "datasets": datasets,
+        "paper_ledger": "state/paper-ledger.sqlite3",
+        "run_dir": "state/runs",
+        "max_dataset_observations": _DEFAULT_MAX_OBSERVATIONS,
+        "shariah_reviews": {},
+    }
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=resolved_workspace,
+            prefix=".workspace-",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            json.dump(manifest, temporary, ensure_ascii=False, separators=(",", ":"))
+        os.replace(temporary_path, manifest_path)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
+
+
+def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
+    """Build one runtime per workspace using host-configured data and credentials.
+
+    New workspaces get BTC and ETH daily starter datasets from Binance public market
+    data. Existing operator-managed workspace.json files take precedence. The worker
+    filesystem is treated as ephemeral; job results remain in the Neon job store.
 
     Set ATLAS_AGENT_RUNTIME_FACTORY to
     atlas_quant.agents.workspace_runtime:build_runtime_factory.
@@ -295,6 +354,7 @@ def build_runtime_factory() -> Callable[[UUID], AgentRuntime]:
         atexit.register(market_data_client.close)
 
     def runtime_factory(workspace_id: UUID) -> AgentRuntime:
+        _ensure_default_workspace(workspace_root, workspace_id)
         config = _load_workspace_manifest(workspace_root, workspace_id)
         services = AgentToolServices(
             datasets=config["datasets"],
