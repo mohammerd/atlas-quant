@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -12,7 +12,6 @@ import sqlite3
 import stat
 from tempfile import mkdtemp
 from threading import Lock
-from typing import ContextManager
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -270,7 +269,7 @@ class WorkspaceStateStore:
             connection.execute(statement)
 
 
-def build_workspace_state_context_factory(engine: Engine) -> Callable[[UUID], ContextManager[None]]:
+def build_workspace_state_context_factory(engine: Engine) -> Callable[[UUID], AbstractContextManager[None]]:
     """Create a per-workspace guard factory from the worker's configured root."""
     raw_root = os.environ.get("ATLAS_AGENT_WORKSPACE_ROOT", "").strip()
     if not raw_root:
