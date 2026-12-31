@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1/health", tags=["health"])
 
 # Keep this in sync with the Alembic head. The matching test compares it with
 # the migration graph so a new migration cannot silently leave readiness stale.
-EXPECTED_SCHEMA_REVISION = "20261229_0013"
+EXPECTED_SCHEMA_REVISION = "20261231_0014"
 
 
 class LivenessResponse(BaseModel):
