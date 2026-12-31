@@ -15,6 +15,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -747,3 +748,57 @@ class TradingMandateEvent(Base):
     payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+class AgentWorkspaceLock(Base):
+    """Short-lived workspace lease shared by workers using pooled database connections."""
+
+    __tablename__ = "agent_workspace_locks"
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    lease_token: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AgentWorkspaceState(Base):
+    """Compressed workspace files persisted across daemon instances and deployments."""
+
+    __tablename__ = "agent_workspace_states"
+    __table_args__ = (
+        CheckConstraint(
+            "archive_size BETWEEN 1 AND 25000000",
+            name="ck_agent_workspace_states_archive_size",
+        ),
+        CheckConstraint(
+            "length(archive_sha256) = 64",
+            name="ck_agent_workspace_states_archive_sha256",
+        ),
+        CheckConstraint(
+            "length(archive_data) = archive_size",
+            name="ck_agent_workspace_states_archive_length",
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    archive_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    archive_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    archive_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
@@ -24,6 +25,7 @@ from atlas_quant.api.agent_job_store import (
 
 logger = logging.getLogger(__name__)
 RuntimeFactory = Callable[[UUID], AgentRuntime]
+WorkspaceContextFactory = Callable[[UUID, UUID], AbstractContextManager[None]]
 
 
 def _json_value(value: object) -> object:
@@ -89,6 +91,7 @@ class AgentJobWorker:
         worker_id: str | None = None,
         lease_seconds: int = 300,
         heartbeat_interval_seconds: float | None = None,
+        workspace_context_factory: WorkspaceContextFactory | None = None,
     ) -> None:
         if not callable(runtime_factory):
             raise TypeError("runtime_factory must be callable")
@@ -108,8 +111,11 @@ class AgentJobWorker:
             or not 0.01 <= interval <= 30
         ):
             raise ValueError("heartbeat_interval_seconds must be between 0.01 and 30")
+        if workspace_context_factory is not None and not callable(workspace_context_factory):
+            raise TypeError("workspace_context_factory must be callable")
         self._session_factory = session_factory
         self._runtime_factory = runtime_factory
+        self._workspace_context_factory = workspace_context_factory
         self._worker_id = selected_worker_id
         self._lease_seconds = lease_seconds
         self._heartbeat_interval_seconds = float(interval)
@@ -182,17 +188,23 @@ class AgentJobWorker:
         heartbeat_thread.start()
         try:
             try:
-                runtime = self._runtime_factory(workspace_id)
-                if not isinstance(runtime, AgentRuntime):
-                    raise TypeError("runtime factory did not return an AgentRuntime")
-                execution = runtime.execute(
-                    role,
-                    AgentRequest(request_id=request_id, task=task, context=context),
-                    should_cancel=should_cancel,
+                workspace_context = (
+                    self._workspace_context_factory(workspace_id, job_id)
+                    if self._workspace_context_factory is not None
+                    else nullcontext()
                 )
-                if heartbeat_lost.is_set():
-                    raise AgentExecutionCancelled("agent job lease or workspace access was lost")
-                payload = execution_payload(execution)
+                with workspace_context:
+                    runtime = self._runtime_factory(workspace_id)
+                    if not isinstance(runtime, AgentRuntime):
+                        raise TypeError("runtime factory did not return an AgentRuntime")
+                    execution = runtime.execute(
+                        role,
+                        AgentRequest(request_id=request_id, task=task, context=context),
+                        should_cancel=should_cancel,
+                    )
+                    if heartbeat_lost.is_set():
+                        raise AgentExecutionCancelled("agent job lease or workspace access was lost")
+                    payload = execution_payload(execution)
             finally:
                 heartbeat_stop.set()
                 heartbeat_thread.join(timeout=self._heartbeat_interval_seconds + 1)

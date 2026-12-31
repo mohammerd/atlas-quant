@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import shutil
 import time
 from uuid import UUID
 
@@ -22,9 +23,10 @@ from atlas_quant.api.agent_session_store import create_agent_session
 from atlas_quant.api.auth import AuthenticatedPrincipal
 from atlas_quant.api.database import create_session_factory
 from atlas_quant.api.main import create_app
-from atlas_quant.api.models import AgentJob, AgentMessage, Base, User
+from atlas_quant.api.models import AgentJob, AgentMessage, AgentWorkspaceState, Base, User
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.worker import AgentJobWorker
+from atlas_quant.api.workspace_state import WorkspaceStateStore
 from atlas_quant.api.workspaces import WorkspaceNotFound, create_workspace
 
 
@@ -405,3 +407,50 @@ def test_expired_worker_lease_fails_job_without_automatic_replay(database):
         assert expired.status == "failed"
         assert expired.error_code == "worker_lease_expired"
         assert expired.attempts == 1
+
+def test_worker_restores_and_persists_workspace_state_across_jobs(database, tmp_path):
+    engine, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    workspace_root = tmp_path / "worker-workspaces"
+    workspace_root.mkdir()
+    workspace_store = WorkspaceStateStore(engine, workspace_root)
+
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Write a durable workspace artifact.",
+        )
+        job_id = job.id
+        db.commit()
+
+    def runtime_factory(selected_workspace_id):
+        assert selected_workspace_id == workspace_id
+        workspace_dir = workspace_root / str(selected_workspace_id)
+        artifact = workspace_dir / "state" / "runs" / "completed.json"
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text('{"durable":true}', encoding="utf-8")
+        return build_runtime(selected_workspace_id)
+
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=runtime_factory,
+        workspace_context_factory=workspace_store.guard,
+        worker_id="workspace-state-test-worker",
+    )
+    assert worker.run_once() is True
+
+    workspace_dir = workspace_root / str(workspace_id)
+    artifact = workspace_dir / "state" / "runs" / "completed.json"
+    assert artifact.read_text(encoding="utf-8") == '{"durable":true}'
+    with factory() as db:
+        saved_state = db.get(AgentWorkspaceState, workspace_id)
+        saved_job = db.get(AgentJob, job_id)
+        assert saved_state is not None
+        assert saved_job is not None and saved_job.status == "succeeded"
+
+    shutil.rmtree(workspace_dir)
+    with workspace_store.guard(workspace_id, job_id):
+        assert artifact.read_text(encoding="utf-8") == '{"durable":true}'

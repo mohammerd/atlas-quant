@@ -12,7 +12,9 @@ from pathlib import Path
 from datetime import UTC, datetime
 from enum import Enum
 import json
+import os
 import re
+import tempfile
 from threading import RLock
 from typing import Any
 from uuid import uuid4
@@ -27,7 +29,6 @@ from atlas_quant.models import AssetClass, MarketBar
 from atlas_quant.paper.ledger import PaperLedger
 from atlas_quant.paper.strategy_runner import (
     PaperSimulationConfig,
-    PaperSimulationResult,
     run_paper_strategy,
 )
 from atlas_quant.research.backtest import BacktestConfig, run_backtest
@@ -37,6 +38,8 @@ from atlas_quant.research.strategies import BuyAndHold, LongOnlyStrategy, Moving
 _DATASET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _ALLOWED_STRATEGIES = frozenset({"buy_and_hold", "moving_average"})
 _RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{12}$")
+_SIMULATION_ID = re.compile(r"^agent-paper-[0-9a-f]{32}$")
+_MAX_SIMULATION_RECORD_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,11 +61,24 @@ class DatasetSource:
 
 
 @dataclass(frozen=True, slots=True)
+class _SimulationSnapshot:
+    base_currency: str
+    captured_at: datetime
+    equity: str
+    gross_exposure: str
+    realized_pnl: str
+    unrealized_pnl: str
+
+
+@dataclass(frozen=True, slots=True)
 class _SimulationRecord:
     simulation_id: str
     dataset_id: str
     dataset_sha256: str
-    result: PaperSimulationResult
+    final_snapshot: _SimulationSnapshot
+    order_count: int
+    fill_count: int
+    decision_count: int
 
 
 def _json_safe(value: object) -> object:
@@ -189,6 +205,7 @@ class AgentToolServices:
         self._datasets = catalogue
         self._ledger = ledger
         self._run_dir = Path(run_dir).expanduser().resolve()
+        self._simulation_dir = self._run_dir / "paper-simulations"
         self._backtest_config = backtest_config or BacktestConfig()
         self._paper_config = selected_paper_config
         self._reviews = review_map
@@ -410,16 +427,26 @@ class AgentToolServices:
         if not result.audit_chain_verified:
             raise RuntimeError("paper simulation completed without a valid audit chain")
 
+        final_snapshot = result.snapshots[-1]
         record = _SimulationRecord(
             simulation_id=simulation_id,
             dataset_id=dataset_id,
             dataset_sha256=digest,
-            result=result,
+            final_snapshot=_SimulationSnapshot(
+                base_currency=final_snapshot.base_currency,
+                captured_at=final_snapshot.captured_at,
+                equity=str(final_snapshot.equity),
+                gross_exposure=str(final_snapshot.gross_exposure),
+                realized_pnl=str(final_snapshot.realized_pnl),
+                unrealized_pnl=str(final_snapshot.unrealized_pnl),
+            ),
+            order_count=len(result.orders),
+            fill_count=len(result.fills),
+            decision_count=len(result.pretrade_decisions),
         )
+        self._persist_simulation(record)
         with self._lock:
             self._simulations[simulation_id] = record
-
-        final_snapshot = result.snapshots[-1]
         return {
             "simulation_id": simulation_id,
             "dataset_id": dataset_id,
@@ -435,6 +462,7 @@ class AgentToolServices:
             "accepted_orders": result.accepted_order_count,
             "rejected_orders": result.rejected_order_count,
             "fills": len(result.fills),
+            "decision_count": len(result.pretrade_decisions),
             "pretrade_rejections": [
                 decision.rejection_code
                 for decision in result.pretrade_decisions
@@ -450,8 +478,7 @@ class AgentToolServices:
         _exact_keys(arguments, required={"simulation_id"})
         simulation_id = _required_text(arguments, "simulation_id")
         record = self._get_simulation(simulation_id)
-        result = record.result
-        final_snapshot = result.snapshots[-1]
+        final_snapshot = record.final_snapshot
         cash = self._ledger.get_cash_balances(simulation_id)
         positions = self._ledger.get_positions(simulation_id)
         return {
@@ -460,10 +487,10 @@ class AgentToolServices:
             "dataset_sha256": record.dataset_sha256,
             "base_currency": final_snapshot.base_currency,
             "captured_at": final_snapshot.captured_at.isoformat(),
-            "equity": str(final_snapshot.equity),
-            "gross_exposure": str(final_snapshot.gross_exposure),
-            "realized_pnl": str(final_snapshot.realized_pnl),
-            "unrealized_pnl": str(final_snapshot.unrealized_pnl),
+            "equity": final_snapshot.equity,
+            "gross_exposure": final_snapshot.gross_exposure,
+            "realized_pnl": final_snapshot.realized_pnl,
+            "unrealized_pnl": final_snapshot.unrealized_pnl,
             "cash_balances": [
                 {
                     "currency": item.currency,
@@ -493,36 +520,197 @@ class AgentToolServices:
         _exact_keys(arguments, required={"simulation_id"})
         simulation_id = _required_text(arguments, "simulation_id")
         record = self._get_simulation(simulation_id)
-        result = record.result
         verified = self._ledger.verify_audit_chain(simulation_id)
+        decision_payloads = self._ledger.list_pretrade_decision_payloads(
+            simulation_id,
+            limit=100,
+        )
+        decisions = [
+            {
+                "decision_id": payload["decision_id"],
+                "intent_id": payload["intent_id"],
+                "evaluated_at": payload["evaluated_at"],
+                "allowed": payload["allowed"],
+                "compliance_code": payload["compliance"]["code"],
+                "risk_outcome": payload["risk"]["outcome"],
+                "risk_rejections": payload["risk"]["rejection_codes"],
+                "applied_risk_rules": payload["risk"]["applied_rules"],
+            }
+            for payload in decision_payloads
+        ]
         return {
             "simulation_id": simulation_id,
             "audit_chain_verified": verified,
             "dataset_sha256": record.dataset_sha256,
-            "order_count": len(result.orders),
-            "fill_count": len(result.fills),
-            "decisions": [
-                {
-                    "decision_id": decision.decision_id,
-                    "intent_id": decision.intent_id,
-                    "evaluated_at": decision.evaluated_at.isoformat(),
-                    "allowed": decision.allowed,
-                    "compliance_code": decision.compliance_decision.code,
-                    "risk_outcome": decision.risk_decision.outcome.value,
-                    "risk_rejections": list(decision.risk_decision.rejection_codes),
-                    "applied_risk_rules": list(decision.risk_decision.applied_rules),
-                }
-                for decision in result.pretrade_decisions
-            ],
+            "order_count": record.order_count,
+            "fill_count": record.fill_count,
+            "decision_count": record.decision_count,
+            "decisions": decisions,
+            "decisions_truncated": record.decision_count > len(decisions),
             "execution": "paper_simulation_audit_only",
         }
+
+    def _persist_simulation(self, record: _SimulationRecord) -> None:
+        """Atomically persist paper metadata so later agent jobs can read it."""
+        if not _SIMULATION_ID.fullmatch(record.simulation_id):
+            raise ValueError("simulation ID is not a valid Atlas paper identifier")
+        self._simulation_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self._simulation_dir.is_symlink():
+            raise ValueError("paper simulation metadata directory must not be a symlink")
+        target = self._simulation_dir / f"{record.simulation_id}.json"
+        if target.is_symlink():
+            raise ValueError("paper simulation metadata file must not be a symlink")
+
+        snapshot = record.final_snapshot
+        payload = {
+            "schema_version": 1,
+            "simulation_id": record.simulation_id,
+            "dataset_id": record.dataset_id,
+            "dataset_sha256": record.dataset_sha256,
+            "snapshot": {
+                "base_currency": snapshot.base_currency,
+                "captured_at": snapshot.captured_at.isoformat(),
+                "equity": snapshot.equity,
+                "gross_exposure": snapshot.gross_exposure,
+                "realized_pnl": snapshot.realized_pnl,
+                "unrealized_pnl": snapshot.unrealized_pnl,
+            },
+            "order_count": record.order_count,
+            "fill_count": record.fill_count,
+            "decision_count": record.decision_count,
+        }
+        encoded = json.dumps(
+            payload,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        if len(encoded.encode("utf-8")) > _MAX_SIMULATION_RECORD_BYTES:
+            raise ValueError("paper simulation metadata exceeded its persistence limit")
+
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._simulation_dir,
+                prefix=".paper-simulation-",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                temporary.write(encoded)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary_path, target)
+        finally:
+            if temporary_path is not None and temporary_path.exists():
+                temporary_path.unlink()
+
+    def _load_persisted_simulation(self, simulation_id: str) -> _SimulationRecord:
+        if not _SIMULATION_ID.fullmatch(simulation_id):
+            raise LookupError("simulation is not available in this workspace")
+        path = self._simulation_dir / f"{simulation_id}.json"
+        if path.is_symlink() or not path.is_file():
+            raise LookupError("simulation is not available in this workspace")
+        try:
+            if path.stat().st_size > _MAX_SIMULATION_RECORD_BYTES:
+                raise ValueError("paper simulation metadata exceeded its persistence limit")
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("saved paper simulation metadata is unreadable") from exc
+
+        expected_keys = {
+            "schema_version",
+            "simulation_id",
+            "dataset_id",
+            "dataset_sha256",
+            "snapshot",
+            "order_count",
+            "fill_count",
+            "decision_count",
+        }
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != expected_keys
+            or payload.get("schema_version") != 1
+            or payload.get("simulation_id") != simulation_id
+        ):
+            raise ValueError("saved paper simulation metadata failed its identity check")
+
+        dataset_id = payload.get("dataset_id")
+        digest = payload.get("dataset_sha256")
+        snapshot = payload.get("snapshot")
+        order_count = payload.get("order_count")
+        fill_count = payload.get("fill_count")
+        decision_count = payload.get("decision_count")
+        if (
+            not isinstance(dataset_id, str)
+            or not _DATASET_ID.fullmatch(dataset_id)
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not isinstance(snapshot, dict)
+            or set(snapshot) != {
+                "base_currency",
+                "captured_at",
+                "equity",
+                "gross_exposure",
+                "realized_pnl",
+                "unrealized_pnl",
+            }
+            or not isinstance(order_count, int)
+            or isinstance(order_count, bool)
+            or order_count < 0
+            or not isinstance(fill_count, int)
+            or isinstance(fill_count, bool)
+            or fill_count < 0
+            or not isinstance(decision_count, int)
+            or isinstance(decision_count, bool)
+            or decision_count < 0
+        ):
+            raise ValueError("saved paper simulation metadata has an invalid shape")
+
+        string_fields = (
+            "base_currency",
+            "captured_at",
+            "equity",
+            "gross_exposure",
+            "realized_pnl",
+            "unrealized_pnl",
+        )
+        if any(not isinstance(snapshot.get(key), str) for key in string_fields):
+            raise ValueError("saved paper simulation snapshot has an invalid shape")
+        try:
+            captured_at = datetime.fromisoformat(snapshot["captured_at"])
+        except ValueError as exc:
+            raise ValueError("saved paper simulation timestamp is invalid") from exc
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("saved paper simulation timestamp must include a timezone")
+        return _SimulationRecord(
+            simulation_id=simulation_id,
+            dataset_id=dataset_id,
+            dataset_sha256=digest,
+            final_snapshot=_SimulationSnapshot(
+                base_currency=snapshot["base_currency"],
+                captured_at=captured_at,
+                equity=snapshot["equity"],
+                gross_exposure=snapshot["gross_exposure"],
+                realized_pnl=snapshot["realized_pnl"],
+                unrealized_pnl=snapshot["unrealized_pnl"],
+            ),
+            order_count=order_count,
+            fill_count=fill_count,
+            decision_count=decision_count,
+        )
 
     def _get_simulation(self, simulation_id: str) -> _SimulationRecord:
         with self._lock:
             record = self._simulations.get(simulation_id)
-        if record is None:
-            raise LookupError("simulation is not available in this workspace agent session")
-        return record
+            if record is not None:
+                return record
+            record = self._load_persisted_simulation(simulation_id)
+            self._simulations[simulation_id] = record
+            return record
 
     def register_tools(self, registry: ToolRegistry) -> None:
         """Register only the host-owned tools supported by this workspace."""
