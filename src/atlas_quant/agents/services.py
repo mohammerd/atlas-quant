@@ -78,7 +78,7 @@ class _SimulationRecord:
     final_snapshot: _SimulationSnapshot
     order_count: int
     fill_count: int
-    decisions: tuple[dict[str, object], ...]
+    decision_count: int
 
 
 def _json_safe(value: object) -> object:
@@ -442,19 +442,7 @@ class AgentToolServices:
             ),
             order_count=len(result.orders),
             fill_count=len(result.fills),
-            decisions=tuple(
-                {
-                    "decision_id": decision.decision_id,
-                    "intent_id": decision.intent_id,
-                    "evaluated_at": decision.evaluated_at.isoformat(),
-                    "allowed": decision.allowed,
-                    "compliance_code": decision.compliance_decision.code,
-                    "risk_outcome": decision.risk_decision.outcome.value,
-                    "risk_rejections": list(decision.risk_decision.rejection_codes),
-                    "applied_risk_rules": list(decision.risk_decision.applied_rules),
-                }
-                for decision in result.pretrade_decisions
-            ),
+            decision_count=len(result.pretrade_decisions),
         )
         self._persist_simulation(record)
         with self._lock:
@@ -532,13 +520,32 @@ class AgentToolServices:
         simulation_id = _required_text(arguments, "simulation_id")
         record = self._get_simulation(simulation_id)
         verified = self._ledger.verify_audit_chain(simulation_id)
+        decision_payloads = self._ledger.list_pretrade_decision_payloads(
+            simulation_id,
+            limit=100,
+        )
+        decisions = [
+            {
+                "decision_id": payload["decision_id"],
+                "intent_id": payload["intent_id"],
+                "evaluated_at": payload["evaluated_at"],
+                "allowed": payload["allowed"],
+                "compliance_code": payload["compliance"]["code"],
+                "risk_outcome": payload["risk"]["outcome"],
+                "risk_rejections": payload["risk"]["rejection_codes"],
+                "applied_risk_rules": payload["risk"]["applied_rules"],
+            }
+            for payload in decision_payloads
+        ]
         return {
             "simulation_id": simulation_id,
             "audit_chain_verified": verified,
             "dataset_sha256": record.dataset_sha256,
             "order_count": record.order_count,
             "fill_count": record.fill_count,
-            "decisions": list(record.decisions),
+            "decision_count": record.decision_count,
+            "decisions": decisions,
+            "decisions_truncated": record.decision_count > len(decisions),
             "execution": "paper_simulation_audit_only",
         }
 
@@ -569,7 +576,7 @@ class AgentToolServices:
             },
             "order_count": record.order_count,
             "fill_count": record.fill_count,
-            "decisions": list(record.decisions),
+            "decision_count": record.decision_count,
         }
         encoded = json.dumps(
             payload,
@@ -635,7 +642,7 @@ class AgentToolServices:
         snapshot = payload.get("snapshot")
         order_count = payload.get("order_count")
         fill_count = payload.get("fill_count")
-        decisions = payload.get("decisions")
+        decision_count = payload.get("decision_count")
         if (
             not isinstance(dataset_id, str)
             or not _DATASET_ID.fullmatch(dataset_id)
@@ -656,8 +663,9 @@ class AgentToolServices:
             or not isinstance(fill_count, int)
             or isinstance(fill_count, bool)
             or fill_count < 0
-            or not isinstance(decisions, list)
-            or len(decisions) > 100_000
+            or not isinstance(decision_count, int)
+            or isinstance(decision_count, bool)
+            or decision_count < 0
         ):
             raise ValueError("saved paper simulation metadata has an invalid shape")
 
@@ -717,7 +725,7 @@ class AgentToolServices:
             ),
             order_count=order_count,
             fill_count=fill_count,
-            decisions=tuple(decisions),
+            decision_count=decision_count,
         )
 
     def _get_simulation(self, simulation_id: str) -> _SimulationRecord:
