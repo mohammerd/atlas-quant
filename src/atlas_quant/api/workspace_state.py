@@ -95,11 +95,14 @@ class WorkspaceStateStore:
         heartbeat.start()
         try:
             self._restore(workspace_id)
+            if lease_lost.is_set() or not self._renew_lease(workspace_id, lease_token):
+                lease_lost.set()
+                raise RuntimeError("agent workspace lease was lost before agent execution")
             yield
             if lease_lost.is_set() or not self._renew_lease(workspace_id, lease_token):
                 lease_lost.set()
                 raise RuntimeError("agent workspace lease was lost before snapshot persistence")
-            self._persist(workspace_id)
+            self._persist(workspace_id, lease_token)
         finally:
             stop_heartbeat.set()
             heartbeat.join(timeout=self._heartbeat_interval_seconds + 1)
@@ -319,7 +322,7 @@ class WorkspaceStateStore:
             raise ValueError("agent workspace snapshot is empty or exceeds its storage limit")
         return data
 
-    def _persist(self, workspace_id: UUID) -> None:
+    def _persist(self, workspace_id: UUID, lease_token: UUID) -> None:
         workspace_dir = self._workspace_dir(workspace_id)
         archive_data = self._build_archive(workspace_dir)
         values = {
@@ -342,7 +345,22 @@ class WorkspaceStateStore:
                 "updated_at": text("CURRENT_TIMESTAMP"),
             },
         )
+        lock_table = AgentWorkspaceLock.__table__
         with self._engine.begin() as connection:
+            current_lease = connection.execute(
+                select(
+                    lock_table.c.lease_token,
+                    lock_table.c.lease_expires_at,
+                )
+                .where(
+                    lock_table.c.workspace_id == workspace_id,
+                    lock_table.c.lease_token == lease_token,
+                    lock_table.c.lease_expires_at > datetime.now(UTC),
+                )
+                .with_for_update()
+            ).one_or_none()
+            if current_lease is None:
+                raise RuntimeError("workspace lease was lost before committing its snapshot")
             connection.execute(statement)
 
 
