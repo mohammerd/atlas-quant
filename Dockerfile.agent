@@ -1,0 +1,31 @@
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    ATLAS_ENV=production \
+    ATLAS_AGENT_PROVIDER=tinker \
+    ATLAS_AGENT_MODEL=moonshotai/Kimi-K3.1-Pro:peft:262144 \
+    ATLAS_AGENT_RUNTIME_FACTORY=atlas_quant.agents.workspace_runtime:build_runtime_factory \
+    ATLAS_AGENT_WORKSPACE_ROOT=/tmp/atlas-agent-workspaces \
+    ATLAS_AGENT_REASONING_EFFORT=high \
+    ATLAS_AGENT_MAX_TOKENS=4096 \
+    ATLAS_TINKER_MAX_PROMPT_TOKENS=16384 \
+    ATLAS_AGENT_MAX_REQUEST_COST_USD=0.25 \
+    ATLAS_AGENT_POLL_INTERVAL_SECONDS=5
+
+WORKDIR /app
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+COPY benchmarks ./benchmarks
+
+# Install the CPU-only PyTorch wheel required by tml-renderers.
+RUN python -m pip install --no-cache-dir \
+    --index-url https://download.pytorch.org/whl/cpu \
+    "torch>=2.11"
+
+RUN python -m pip install --no-cache-dir -e ".[api,data,tinker]" \
+    && mkdir -p /tmp/atlas-agent-workspaces \
+    && chmod 700 /tmp/atlas-agent-workspaces
+
+CMD ["atlas-agent-worker"]
