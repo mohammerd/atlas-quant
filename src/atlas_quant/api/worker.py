@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 import json
 import logging
 from threading import Event, Lock, Thread
-from typing import ContextManager
 from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -26,7 +25,7 @@ from atlas_quant.api.agent_job_store import (
 
 logger = logging.getLogger(__name__)
 RuntimeFactory = Callable[[UUID], AgentRuntime]
-WorkspaceContextFactory = Callable[[UUID], ContextManager[None]]
+WorkspaceContextFactory = Callable[[UUID], AbstractContextManager[None]]
 
 
 def _json_value(value: object) -> object:
