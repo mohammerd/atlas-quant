@@ -96,7 +96,8 @@ class WorkspaceStateStore:
         try:
             self._restore(workspace_id)
             yield
-            if lease_lost.is_set():
+            if lease_lost.is_set() or not self._renew_lease(workspace_id, lease_token):
+                lease_lost.set()
                 raise RuntimeError("agent workspace lease was lost before snapshot persistence")
             self._persist(workspace_id)
         finally:
