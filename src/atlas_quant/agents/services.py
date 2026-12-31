@@ -601,7 +601,7 @@ class AgentToolServices:
 
     def _load_persisted_simulation(self, simulation_id: str) -> _SimulationRecord:
         if not _SIMULATION_ID.fullmatch(simulation_id):
-            raise ValueError("simulation ID is not a valid Atlas paper identifier")
+            raise LookupError("simulation is not available in this workspace")
         path = self._simulation_dir / f"{simulation_id}.json"
         if path.is_symlink() or not path.is_file():
             raise LookupError("simulation is not available in this workspace")
