@@ -17,7 +17,15 @@ The system defines six specialist roles:
 
 ## Provider and iterative runtime
 
-OpenAICompatibleProvider calls an operator-configured OpenAI-compatible chat-completions endpoint. Configure ATLAS_AGENT_BASE_URL, ATLAS_AGENT_MODEL, and optionally ATLAS_AGENT_API_KEY, ATLAS_AGENT_TIMEOUT_SECONDS, and ATLAS_AGENT_MAX_TOKENS.
+Provider selection is fixed by the worker environment through ATLAS_AGENT_PROVIDER. The default is `openai_compatible`, using OpenAICompatibleProvider with ATLAS_AGENT_BASE_URL, ATLAS_AGENT_MODEL, and optionally ATLAS_AGENT_API_KEY. The native `tinker` option uses TinkerSamplingProvider and the Kimi K3.1-Pro renderer. It reads TINKER_API_KEY only from the server process environment, defaults to `moonshotai/Kimi-K3.1-Pro:peft:262144`, and applies a pre-inference request-cost ceiling. Install the optional `tinker` dependency extra only on the private worker.
+
+### Strict provider response boundary
+
+The provider accepts one JSON plan object only. It requires exactly four top-level keys: `summary`, `tool_calls`, `evidence`, and `continue_after_tools`. Duplicate JSON keys, non-finite numbers, missing or extra fields, prose surrounding JSON, unsupported content blocks, and truncated provider responses are rejected. A single complete JSON Markdown fence is accepted for provider compatibility, but the parser never extracts an object from surrounding commentary.
+
+Tool calls must use a lowercase registered-tool identifier and an arguments object. Arguments are limited to 16 KB per call, 12 nested levels, 2,048 JSON values, 128 keys per object, and 256 items per array. A plan may contain at most 16 calls, 64 evidence references, and a 4,000-character summary. Evidence kinds are restricted to dataset, experiment, simulation, or audit; timestamps must include a timezone and SHA-256 values must be lowercase 64-character digests. Provider response bodies are capped at 1 MB and plan content at 256 KB.
+
+Invalid output fails closed before any tool handler is invoked. Atlas does not automatically repair or retry malformed plans: doing so could consume additional paid inference and risks changing the model's intended action. The existing runtime then independently resolves every requested tool against the selected role's allowlist and preflights the complete step before invoking any handler.
 
 The endpoint is fixed by the host. Agent output cannot select an endpoint, model, credential, arbitrary URL or tool implementation. Provider responses must be structured JSON plans. Invalid responses are rejected; API keys are not included in error messages or provider-config repr output.
 

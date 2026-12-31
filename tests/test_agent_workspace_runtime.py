@@ -229,3 +229,36 @@ def test_workspace_factory_requires_existing_persistent_root(tmp_path, monkeypat
 
     with pytest.raises(ValueError, match="existing directory"):
         workspace_runtime.build_runtime_factory()
+
+def test_new_workspace_bootstraps_public_btc_and_eth_datasets(tmp_path, monkeypatch):
+    workspace_id = uuid4()
+    calls: list[str] = []
+
+    def fetch_public_bars(symbol: str, **kwargs):
+        calls.append(symbol)
+        assert kwargs["interval"] == "1d"
+        assert kwargs["limit"] == 365
+        return make_bars()
+
+    monkeypatch.setenv("ATLAS_AGENT_WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr(workspace_runtime, "fetch_binance_spot_bars", fetch_public_bars)
+    configure_provider(monkeypatch)
+
+    runtime = workspace_runtime.build_runtime_factory()(workspace_id)
+    execution = runtime.execute(
+        "scout",
+        AgentRequest(request_id="workspace-starter-task", task="Inspect the BTC dataset."),
+    )
+
+    workspace_dir = tmp_path / str(workspace_id)
+    manifest = json.loads((workspace_dir / "workspace.json").read_text(encoding="utf-8"))
+    assert calls == ["BTCUSDT", "ETHUSDT"]
+    assert manifest["datasets"] == {
+        "btc": "default-market-data/BTCUSDT-1d.csv",
+        "eth": "default-market-data/ETHUSDT-1d.csv",
+    }
+    assert (workspace_dir / manifest["datasets"]["btc"]).is_file()
+    assert (workspace_dir / manifest["datasets"]["eth"]).is_file()
+    assert execution.tool_results[0].tool_name == "dataset.inspect"
+    assert execution.tool_results[0].output["dataset_id"] == "btc"
+    assert execution.tool_results[0].output["observation_count"] == 65

@@ -6,12 +6,13 @@ endpoint, model, credential or outbound network destination.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import os
-from collections.abc import Callable, Sequence
+import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -26,30 +27,216 @@ from atlas_quant.agents.contracts import (
 from atlas_quant.agents.profiles import AgentProfile
 
 _MAX_RESPONSE_BYTES = 1_000_000
+_MAX_PLAN_BYTES = 256_000
+_MAX_SUMMARY_CHARS = 4_000
+_MAX_TOOL_CALLS_PER_STEP = 16
+_MAX_EVIDENCE_REFS = 64
+_MAX_TOOL_ARGUMENT_BYTES = 16_384
+_MAX_JSON_DEPTH = 12
+_MAX_JSON_NODES = 2_048
+_TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{1,99}$")
+_JSON_FENCE_PATTERN = re.compile(
+    r"\A```(?:json)?[ \t]*\r?\n(?P<payload>.*?)\r?\n```[ \t]*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
+_ROOT_PLAN_KEYS = {"summary", "tool_calls", "evidence", "continue_after_tools"}
+_EVIDENCE_REQUIRED_KEYS = {"kind", "identifier", "source"}
+_EVIDENCE_OPTIONAL_KEYS = {"observed_at", "sha256"}
+_EVIDENCE_KINDS = {"dataset", "experiment", "simulation", "audit"}
 
 
 class AgentProviderError(RuntimeError):
     """A provider request or structured response failed safely."""
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject ambiguous JSON objects rather than silently keeping the last value."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("JSON object contains a duplicate key")
+        result[key] = value
+    return result
+
+
+def _reject_non_finite_number(value: str) -> None:
+    raise ValueError("JSON contains a non-finite number")
+
+
+def _loads_strict_json(raw: str) -> object:
+    return json.loads(
+        raw,
+        object_pairs_hook=_reject_duplicate_keys,
+        parse_constant=_reject_non_finite_number,
+    )
+
+
 def _extract_message_text(content: object) -> str:
-    """Normalize string or text-block content from OpenAI-compatible providers."""
+    """Normalize supported OpenAI-compatible string or text-block responses."""
     if isinstance(content, str):
-        return content
-    if isinstance(content, list):
+        text = content
+    elif isinstance(content, list) and content:
         text_parts: list[str] = []
         for block in content:
-            if not isinstance(block, dict):
-                raise ValueError("message content blocks must be objects")
-            if block.get("type") == "text":
-                text = block.get("text")
-                if not isinstance(text, str):
-                    raise ValueError("text content blocks require a string text field")
-                text_parts.append(text)
-        if not text_parts:
-            raise ValueError("message content blocks contain no text")
-        return "\n".join(text_parts)
-    raise ValueError("message content must be a string or an array of text blocks")
+            if not isinstance(block, dict) or set(block) - {"type", "text"}:
+                raise ValueError("message content contains an unsupported block")
+            if block.get("type") != "text" or not isinstance(block.get("text"), str):
+                raise ValueError("message content must contain text blocks only")
+            text_parts.append(block["text"])
+        text = "\n".join(text_parts)
+    else:
+        raise ValueError("message content must be a non-empty string or text-block array")
+
+    if not text.strip():
+        raise ValueError("message content must not be empty")
+    if len(text.encode("utf-8")) > _MAX_PLAN_BYTES:
+        raise ValueError("structured plan exceeds the 256 KB limit")
+    return text
+
+
+def _unwrap_json_fence(content: str) -> str:
+    """Accept a single complete JSON Markdown fence, but never extract from prose."""
+    stripped = content.strip()
+    if stripped.startswith("```") or stripped.endswith("```"):
+        match = _JSON_FENCE_PATTERN.fullmatch(stripped)
+        if match is None:
+            raise ValueError("response must not contain prose or partial Markdown fences")
+        return match.group("payload").strip()
+    return stripped
+
+
+def _validate_bounded_json_value(value: object) -> None:
+    """Bound nested tool arguments before they enter the host tool registry."""
+    pending: list[tuple[object, int]] = [(value, 0)]
+    nodes = 0
+    while pending:
+        current, depth = pending.pop()
+        nodes += 1
+        if nodes > _MAX_JSON_NODES:
+            raise ValueError("tool arguments contain too many JSON values")
+        if depth > _MAX_JSON_DEPTH:
+            raise ValueError("tool arguments exceed the maximum JSON nesting depth")
+        if isinstance(current, dict):
+            if len(current) > 128:
+                raise ValueError("tool argument objects may contain at most 128 keys")
+            for key, nested in current.items():
+                if not isinstance(key, str) or len(key) > 128:
+                    raise ValueError("tool argument keys must be strings of at most 128 characters")
+                pending.append((nested, depth + 1))
+        elif isinstance(current, list):
+            if len(current) > 256:
+                raise ValueError("tool argument arrays may contain at most 256 items")
+            pending.extend((nested, depth + 1) for nested in current)
+        elif isinstance(current, str) and len(current) > 8_192:
+            raise ValueError("tool argument strings may not exceed 8,192 characters")
+        elif current is None or isinstance(current, (str, bool, int, float)):
+            continue
+        else:
+            raise ValueError("tool arguments must contain only JSON values")
+
+
+def _encode_json_object(value: Mapping[str, object]) -> bytes:
+    encoded = json.dumps(
+        dict(value),
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return encoded
+
+
+def _parse_timestamp(value: object) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("evidence observed_at must be a non-empty ISO-8601 string")
+    candidate = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(candidate)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("evidence observed_at must include a timezone")
+    return parsed
+
+
+def _parse_plan(content: str) -> AgentPlan:
+    """Validate a provider response against Atlas's exact, bounded plan contract."""
+    unwrapped = _unwrap_json_fence(content)
+    if len(unwrapped.encode("utf-8")) > _MAX_PLAN_BYTES:
+        raise ValueError("structured plan exceeds the 256 KB limit")
+    data = _loads_strict_json(unwrapped)
+    if not isinstance(data, dict) or set(data) != _ROOT_PLAN_KEYS:
+        raise ValueError("plan must contain exactly the four required top-level fields")
+
+    summary = data["summary"]
+    calls_data = data["tool_calls"]
+    evidence_data = data["evidence"]
+    continue_after_tools = data["continue_after_tools"]
+
+    if not isinstance(summary, str) or not summary.strip():
+        raise ValueError("summary must be a non-empty string")
+    if len(summary) > _MAX_SUMMARY_CHARS:
+        raise ValueError("summary exceeds the 4,000 character limit")
+    if not isinstance(calls_data, list) or len(calls_data) > _MAX_TOOL_CALLS_PER_STEP:
+        raise ValueError("tool_calls must be an array of at most 16 items")
+    if not isinstance(evidence_data, list) or len(evidence_data) > _MAX_EVIDENCE_REFS:
+        raise ValueError("evidence must be an array of at most 64 items")
+    if not isinstance(continue_after_tools, bool):
+        raise ValueError("continue_after_tools must be a boolean")
+
+    tool_calls: list[ToolCall] = []
+    for item in calls_data:
+        if not isinstance(item, dict) or set(item) != {"name", "arguments"}:
+            raise ValueError("each tool call must contain exactly name and arguments")
+        name = item["name"]
+        arguments = item["arguments"]
+        if not isinstance(name, str) or not _TOOL_NAME_PATTERN.fullmatch(name):
+            raise ValueError("tool name must be a valid lowercase registered-tool identifier")
+        if not isinstance(arguments, dict):
+            raise ValueError("tool-call arguments must be a JSON object")
+        _validate_bounded_json_value(arguments)
+        if len(_encode_json_object(arguments)) > _MAX_TOOL_ARGUMENT_BYTES:
+            raise ValueError("tool-call arguments exceed the 16 KB limit")
+        tool_calls.append(ToolCall(name=name, arguments=arguments))
+
+    evidence: list[EvidenceRef] = []
+    for item in evidence_data:
+        if not isinstance(item, dict):
+            raise ValueError("each evidence reference must be an object")
+        keys = set(item)
+        if not _EVIDENCE_REQUIRED_KEYS.issubset(keys) or keys - (
+            _EVIDENCE_REQUIRED_KEYS | _EVIDENCE_OPTIONAL_KEYS
+        ):
+            raise ValueError("evidence reference contains missing or unsupported fields")
+        kind = item["kind"]
+        identifier = item["identifier"]
+        source = item["source"]
+        if not isinstance(kind, str) or kind not in _EVIDENCE_KINDS:
+            raise ValueError("evidence kind must be dataset, experiment, simulation or audit")
+        if not isinstance(identifier, str) or not identifier.strip() or len(identifier) > 256:
+            raise ValueError("evidence identifier must be a non-empty string of at most 256 characters")
+        if not isinstance(source, str) or not source.strip() or len(source) > 512:
+            raise ValueError("evidence source must be a non-empty string of at most 512 characters")
+        observed_at = (
+            _parse_timestamp(item["observed_at"])
+            if "observed_at" in item and item["observed_at"] is not None
+            else None
+        )
+        sha256 = item.get("sha256")
+        if sha256 is not None and not isinstance(sha256, str):
+            raise ValueError("evidence sha256 must be a string")
+        evidence.append(
+            EvidenceRef(
+                kind=kind,
+                identifier=identifier,
+                source=source,
+                observed_at=observed_at,
+                sha256=sha256,
+            )
+        )
+
+    return AgentPlan(
+        summary=summary,
+        tool_calls=tuple(tool_calls),
+        evidence=tuple(evidence),
+        continue_after_tools=continue_after_tools,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,12 +288,8 @@ class OpenAICompatibleConfig:
     @classmethod
     def from_environment(cls) -> OpenAICompatibleConfig:
         """Load fixed operator configuration; never read endpoint data from an agent."""
-        # Prefer an explicit Atlas endpoint. Otherwise, use the branch-scoped
-        # Neon AI Gateway endpoint/token when that service is provisioned.
         explicit_base_url = os.environ.get("ATLAS_AGENT_BASE_URL", "").strip()
         neon_gateway_base_url = os.environ.get("NEON_AI_GATEWAY_BASE_URL", "").strip()
-        # Neon injects a bare branch host (no /v1 path). This adapter uses
-        # OpenAI Chat Completions, which is served beneath the /v1 dialect.
         base_url = explicit_base_url or (
             neon_gateway_base_url.rstrip("/") + "/v1" if neon_gateway_base_url else ""
         )
@@ -171,12 +354,15 @@ class OpenAICompatibleProvider:
             "If you need a tool, return it in tool_calls and set continue_after_tools=true "
             "when you need to reason over its result. After the required evidence is available, "
             "return an empty tool_calls array and a concise final summary. "
-            "Return a single JSON object with this exact shape: "
-            '{"summary":"...","tool_calls":[{"name":"registered.tool","arguments":{}}],'
-            '"evidence":[{"kind":"dataset|experiment|simulation|audit","identifier":"...",'
-            '"source":"...","observed_at":"optional ISO-8601 timestamp",'
-            '"sha256":"optional lowercase SHA-256"}],'
-            '"continue_after_tools":false}.'
+            "Return ONLY one valid JSON object with exactly these four top-level keys: "
+            '"summary", "tool_calls", "evidence", "continue_after_tools". '
+            "Do not add Markdown fences, commentary, explanations or additional keys. "
+            "Every tool call must contain exactly a lowercase registered tool name and an "
+            "arguments object. Every evidence item must contain kind, identifier and source; "
+            "optional fields are observed_at (timezone-aware ISO-8601) and sha256 "
+            "(64 lowercase hexadecimal characters). Use an empty array when there are no "
+            "tool calls or evidence. continue_after_tools must be a JSON boolean and may be "
+            "true only when at least one tool call is present. "
             "\nRegistered tools: "
             + json.dumps(list(available_tools), separators=(",", ":"), ensure_ascii=False)
         )
@@ -224,53 +410,31 @@ class OpenAICompatibleProvider:
             raise AgentProviderError("agent provider response exceeded the 1 MB limit")
 
         try:
-            envelope = json.loads(raw)
-            content = _extract_message_text(envelope["choices"][0]["message"]["content"])
-            plan_data = json.loads(content)
-            if not isinstance(plan_data, dict):
-                raise ValueError("agent plan must be a JSON object")
-            summary = plan_data.get("summary")
-            calls_data = plan_data.get("tool_calls", [])
-            evidence_data = plan_data.get("evidence", [])
-            continue_after_tools = plan_data.get("continue_after_tools", False)
-            if not isinstance(summary, str) or not summary.strip():
-                raise ValueError("summary must be a non-empty string")
-            if not isinstance(calls_data, list) or not isinstance(evidence_data, list):
-                raise ValueError("tool_calls and evidence must be arrays")
-            tool_calls: list[ToolCall] = []
-            for item in calls_data:
-                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                    raise ValueError("each tool call requires a name")
-                arguments = item.get("arguments", {})
-                if not isinstance(arguments, dict):
-                    raise ValueError("tool-call arguments must be a JSON object")
-                tool_calls.append(ToolCall(name=item["name"], arguments=arguments))
-            evidence: list[EvidenceRef] = []
-            for item in evidence_data:
-                if not isinstance(item, dict):
-                    raise ValueError("each evidence reference must be an object")
-                observed_at = item.get("observed_at")
-                if observed_at is not None:
-                    if not isinstance(observed_at, str):
-                        raise ValueError("evidence observed_at must be an ISO-8601 string")
-                    candidate = observed_at[:-1] + "+00:00" if observed_at.endswith("Z") else observed_at
-                    observed_at = datetime.fromisoformat(candidate)
-                evidence.append(
-                    EvidenceRef(
-                        kind=item.get("kind", ""),
-                        identifier=item.get("identifier", ""),
-                        source=item.get("source", ""),
-                        observed_at=observed_at,
-                        sha256=item.get("sha256"),
-                    )
-                )
-            return AgentPlan(
-                summary=summary,
-                tool_calls=tuple(tool_calls),
-                evidence=tuple(evidence),
-                continue_after_tools=continue_after_tools,
-            )
-        except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            envelope = _loads_strict_json(raw.decode("utf-8"))
+            if not isinstance(envelope, dict):
+                raise ValueError("provider response envelope must be an object")
+            choices = envelope.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise ValueError("provider response must contain a first choice")
+            choice = choices[0]
+            if choice.get("finish_reason") in {"length", "content_filter"}:
+                raise ValueError("provider response was truncated or filtered")
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                raise ValueError("provider response choice must contain a message object")
+            refusal = message.get("refusal")
+            if refusal:
+                raise ValueError("provider refused to produce an agent plan")
+            content = _extract_message_text(message.get("content"))
+            return _parse_plan(content)
+        except (
+            KeyError,
+            IndexError,
+            TypeError,
+            ValueError,
+            UnicodeDecodeError,
+            RecursionError,
+        ) as exc:
             raise AgentProviderError(
                 f"agent provider returned an invalid structured plan ({type(exc).__name__})"
             ) from None

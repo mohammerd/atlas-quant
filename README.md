@@ -252,20 +252,36 @@ There is no blockchain dependency or wallet integration in the current product. 
 
 ### Run a local agent
 
-The first runtime uses an operator-configured OpenAI-compatible chat-completions endpoint. It does not require a vendor-specific SDK.
+The agent runtime supports an operator-configured OpenAI-compatible endpoint and native Tinker Sampling. Select the provider explicitly; credentials must remain in server-side environment secrets and must never be committed.
+
+OpenAI-compatible example:
 
 ~~~bash
+export ATLAS_AGENT_PROVIDER="openai_compatible"
 export ATLAS_AGENT_BASE_URL="https://your-provider.example/v1"
 export ATLAS_AGENT_MODEL="your-model-name"
 export ATLAS_AGENT_API_KEY="your-secret"
+~~~
 
+Tinker / Kimi K3.1-Pro example (install `.[tinker]` first):
+
+~~~bash
+export ATLAS_AGENT_PROVIDER="tinker"
+export ATLAS_AGENT_MODEL="moonshotai/Kimi-K3.1-Pro:peft:262144"
+export TINKER_API_KEY="your-secret"
+export ATLAS_AGENT_MAX_REQUEST_COST_USD="0.25"
+~~~
+
+Then run the local agent:
+
+~~~bash
 atlas agent run \
   --role scout \
   --task "Inspect the available BTC spot dataset and summarise its latest validated bar." \
   --datasets-dir datasets
 ~~~
 
-The CLI registers direct CSV/Parquet files in the selected host-managed directory by filename stem. Agent tool calls receive dataset IDs, never filesystem paths. ATLAS_AGENT_BASE_URL must use HTTPS; HTTP is allowed only for a local development endpoint such as localhost. Keep credentials in environment secrets, never in source control.
+The Tinker provider uses the native Sampling SDK and Kimi renderer, not the Tinker Serving OpenAI-compatible endpoint. It estimates the maximum input/output cost before sampling and rejects requests above the configured per-request ceiling. The CLI registers direct CSV/Parquet files in the selected host-managed directory by filename stem. Agent tool calls receive dataset IDs, never filesystem paths. Keep credentials in environment secrets, never in source control.
 
 The Trader role currently supports historical crypto spot paper simulations only. It uses host-defined cash, fee, slippage and risk settings, and requires trusted, operator-managed exact-instrument eligibility review evidence by default. Supply that evidence through the operator-managed --shariah-reviews file; the agent cannot create or modify approvals. Equities remain on their existing readiness-gated paper workflow until the dedicated agent adapter supports those evidence requirements.
 
