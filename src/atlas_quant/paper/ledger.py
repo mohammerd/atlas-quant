@@ -1250,6 +1250,29 @@ class PaperLedger:
             ).fetchone()
         return json.loads(row["payload_json"]) if row is not None else None
 
+    def list_pretrade_decision_payloads(
+        self,
+        account_id: str,
+        *,
+        limit: int = 100,
+    ) -> tuple[dict[str, Any], ...]:
+        """Read bounded, ordered gate evidence for an audited paper account."""
+        _require_text(account_id, "account_id")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1_000:
+            raise ValueError("limit must be an integer between 1 and 1,000")
+        with self._reader() as connection:
+            self._require_account(connection, account_id)
+            rows = connection.execute(
+                """
+                SELECT payload_json FROM pretrade_decisions
+                WHERE account_id = ?
+                ORDER BY evaluated_at, decision_id
+                LIMIT ?
+                """,
+                (account_id, limit),
+            ).fetchall()
+        return tuple(json.loads(row["payload_json"]) for row in rows)
+
     def apply_fill(self, account_id: str, fill: PaperFill) -> bool:
         """Apply one simulated fill exactly once in a single SQLite transaction."""
         if not isinstance(fill, PaperFill):
