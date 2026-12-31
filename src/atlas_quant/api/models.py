@@ -749,6 +749,26 @@ class TradingMandateEvent(Base):
     previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
+class AgentWorkspaceLock(Base):
+    """Short-lived workspace lease shared by workers using pooled database connections."""
+
+    __tablename__ = "agent_workspace_locks"
+
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    lease_token: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class AgentWorkspaceState(Base):
     """Compressed workspace files persisted across daemon instances and deployments."""
 
