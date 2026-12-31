@@ -205,3 +205,27 @@ def test_saved_research_runs_are_read_by_opaque_id_not_arbitrary_path(tmp_path):
         services.read_research_run({"run_id": "../secrets"})
     with pytest.raises(ValueError, match="unsupported tool arguments"):
         services.read_research_run({"run_id": first["run_id"], "path": "/etc/passwd"})
+
+def test_paper_simulation_metadata_survives_a_fresh_agent_service(tmp_path):
+    trader_services = make_services(tmp_path)
+    simulation = trader_services.run_paper_simulation(
+        {"dataset_id": "btc", "strategy": "buy_and_hold"}
+    )
+
+    # The durable worker constructs a new runtime and AgentToolServices per job.
+    portfolio_services = make_services(tmp_path)
+    portfolio = portfolio_services.read_portfolio(
+        {"simulation_id": simulation["simulation_id"]}
+    )
+    audit = portfolio_services.verify_simulation_audit(
+        {"simulation_id": simulation["simulation_id"]}
+    )
+
+    assert portfolio["simulation_id"] == simulation["simulation_id"]
+    assert portfolio["simulation_only"] is True
+    assert portfolio["equity"] == simulation["ending_equity"]
+    assert portfolio["positions"]
+    assert audit["audit_chain_verified"] is True
+    assert audit["order_count"] == simulation["orders"]
+    assert audit["fill_count"] == simulation["fills"]
+    assert audit["decisions"]
