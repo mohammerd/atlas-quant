@@ -33,7 +33,7 @@ def test_workspace_snapshot_restores_manifest_runs_and_sqlite_ledger(workspace_s
     workspace_dir = root / str(workspace_id)
     ledger_path = workspace_dir / "state" / "paper-ledger.sqlite3"
 
-    with store.guard(workspace_id):
+    with store.guard(workspace_id, uuid4()):
         (workspace_dir / "workspace.json").write_text(
             '{"datasets":{"btc":"datasets/btc.csv"}}',
             encoding="utf-8",
@@ -62,7 +62,7 @@ def test_workspace_snapshot_restores_manifest_runs_and_sqlite_ledger(workspace_s
         assert stored.archive_sha256 == sha256(stored.archive_data).hexdigest()
 
     shutil.rmtree(workspace_dir)
-    with store.guard(workspace_id):
+    with store.guard(workspace_id, uuid4()):
         assert (workspace_dir / "workspace.json").is_file()
         assert (workspace_dir / "datasets" / "btc.csv").read_text(encoding="utf-8").startswith(
             "timestamp,close"
@@ -80,7 +80,7 @@ def test_workspace_snapshot_rejects_corrupted_archive_before_restore(workspace_s
     workspace_id = uuid4()
     workspace_dir = root / str(workspace_id)
 
-    with store.guard(workspace_id):
+    with store.guard(workspace_id, uuid4()):
         (workspace_dir / "workspace.json").write_text(
             '{"datasets":{"btc":"datasets/btc.csv"}}',
             encoding="utf-8",
@@ -98,7 +98,7 @@ def test_workspace_snapshot_rejects_corrupted_archive_before_restore(workspace_s
 
     shutil.rmtree(workspace_dir)
     with pytest.raises(ValueError, match="integrity check"):
-        with store.guard(workspace_id):
+        with store.guard(workspace_id, uuid4()):
             pytest.fail("corrupt snapshot must not be exposed to the runtime")
     assert not workspace_dir.exists()
 
@@ -123,6 +123,20 @@ def test_workspace_snapshot_rejects_zip_path_traversal(workspace_state_store):
         )
 
     with pytest.raises(ValueError, match="unsafe path"):
-        with store.guard(workspace_id):
+        with store.guard(workspace_id, uuid4()):
             pytest.fail("unsafe archive must not be extracted")
     assert not (root / "outside.txt").exists()
+
+def test_workspace_lease_prevents_concurrent_owner_and_releases(workspace_state_store):
+    engine, root, store = workspace_state_store
+    workspace_id = uuid4()
+    first_token = uuid4()
+    second_token = uuid4()
+
+    assert store._try_acquire_lease(workspace_id, first_token) is True
+    assert store._try_acquire_lease(workspace_id, second_token) is False
+    assert store._renew_lease(workspace_id, first_token) is True
+
+    store._release_lease(workspace_id, first_token)
+    assert store._try_acquire_lease(workspace_id, second_token) is True
+    store._release_lease(workspace_id, second_token)
