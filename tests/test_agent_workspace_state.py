@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from pathlib import Path
 import shutil
 import sqlite3
 from uuid import uuid4
