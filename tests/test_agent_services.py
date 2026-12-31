@@ -229,4 +229,15 @@ def test_paper_simulation_metadata_survives_a_fresh_agent_service(tmp_path):
     assert audit["audit_chain_verified"] is True
     assert audit["order_count"] == simulation["orders"]
     assert audit["fill_count"] == simulation["fills"]
+    assert audit["decision_count"] == simulation["decision_count"]
     assert audit["decisions"]
+    assert audit["decisions_truncated"] is False
+    metadata_path = (
+        tmp_path
+        / "runs"
+        / "paper-simulations"
+        / f"{simulation['simulation_id']}.json"
+    )
+    metadata = metadata_path.read_text(encoding="utf-8")
+    assert '"decision_count":' in metadata
+    assert '"decisions":' not in metadata
