@@ -43,11 +43,23 @@ ATLAS_AGENT_POLL_INTERVAL_SECONDS=5
 
 These are worker defaults in the container image. Project Production variables can override them.
 
-## 3. Workspace data
+## 3. Durable workspace state and migration
 
-The daemon's local filesystem is ephemeral. To make the initial workbench usable without a dataset-upload flow, the runtime creates a starter workspace the first time it sees a workspace UUID without an operator manifest. It downloads 365 daily BTCUSDT and ETHUSDT candles from Binance's public market-data API and registers them as `btc` and `eth`. Existing operator-managed `workspace.json` manifests are not overwritten.
+Vercel daemon filesystems are ephemeral, so the worker does not treat `/tmp/atlas-agent-workspaces` as durable storage. Migration `20261231_0014` adds the Neon `agent_workspace_states` table. Apply the migration once to the target Neon branch **before deploying this worker version**:
 
-The worker uses the same workspace runtime and role allowlists as the local worker. Agent job status and results are stored in Neon. The starter CSV files and SQLite paper ledger live in the daemon's temporary filesystem and are regenerated after a daemon replacement. Long-lived user-uploaded datasets and durable paper-ledger history still need external object storage or database-backed persistence before being treated as permanent records.
+```bash
+ATLAS_DATABASE_URL='<Neon direct connection string>' python -m alembic upgrade head
+```
+
+Use the database connection string already configured for the backend; do not commit it, paste it into a ticket, or expose it in logs. The API readiness endpoint expects schema revision `20261231_0014`.
+
+To make the initial workbench usable without a dataset-upload flow, the runtime creates a starter workspace the first time it sees a workspace UUID without an operator manifest. It downloads 365 daily BTCUSDT and ETHUSDT candles from Binance's public market-data API and registers them as `btc` and `eth`. Existing operator-managed `workspace.json` manifests are not overwritten.
+
+Before each job, the worker restores that workspace's compressed snapshot from Neon while holding a PostgreSQL advisory lock for the workspace. After a successful job, it checkpoints SQLite write-ahead logs and writes the updated workspace back to Neon. This preserves registered CSV datasets, research-run artifacts, the paper ledger and its audit chain across jobs and daemon replacement. The snapshot is SHA-256 checked and bounded to 25 MB compressed, 100 MB expanded and 2,048 files. Symlinks, unsafe archive paths, oversized snapshots and integrity failures stop the job rather than being accepted.
+
+A snapshot is committed only after a job completes successfully. A daemon crash before that checkpoint can discard unfinished workspace writes; agent jobs are deliberately not auto-replayed. Job status, final output and visible conversation messages remain in their Neon queue/session tables.
+
+The built-in shared live-market snapshot tool is only registered when `ATLAS_MARKET_DATA_REDIS_URL` is configured. Without that Redis feed, agents can inspect the historical BTC/ETH starter datasets, but they do not receive the browser's live Binance/Bitget WebSocket stream.
 
 ## 4. Execution boundaries
 
