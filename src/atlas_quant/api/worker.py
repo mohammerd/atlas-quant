@@ -25,7 +25,7 @@ from atlas_quant.api.agent_job_store import (
 
 logger = logging.getLogger(__name__)
 RuntimeFactory = Callable[[UUID], AgentRuntime]
-WorkspaceContextFactory = Callable[[UUID], AbstractContextManager[None]]
+WorkspaceContextFactory = Callable[[UUID, UUID], AbstractContextManager[None]]
 
 
 def _json_value(value: object) -> object:
@@ -189,7 +189,7 @@ class AgentJobWorker:
         try:
             try:
                 workspace_context = (
-                    self._workspace_context_factory(workspace_id)
+                    self._workspace_context_factory(workspace_id, job_id)
                     if self._workspace_context_factory is not None
                     else nullcontext()
                 )
