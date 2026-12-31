@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -11,85 +12,160 @@ import shutil
 import sqlite3
 import stat
 from tempfile import mkdtemp
-from threading import Lock
+from threading import Event, Thread
+import time
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from atlas_quant.api.models import AgentWorkspaceState
+from atlas_quant.api.models import AgentWorkspaceLock, AgentWorkspaceState
 
 _MAX_ARCHIVE_BYTES = 25_000_000
 _MAX_EXPANDED_BYTES = 100_000_000
 _MAX_FILES = 2_048
 _CHUNK_BYTES = 1024 * 1024
 
-_local_locks: dict[str, Lock] = {}
-_local_locks_guard = Lock()
-
-
-def _workspace_lock_key(workspace_id: UUID) -> int:
-    """Map a workspace UUID to a signed 64-bit PostgreSQL advisory-lock key."""
-    return int.from_bytes(sha256(workspace_id.bytes).digest()[:8], "big", signed=True)
-
 
 class WorkspaceStateStore:
-    """Serialize one workspace's agent files into Neon while a job owns its lock.
+    """Serialize workspace state through short Neon transactions and renewable leases.
 
-    The daemon's local directory is only a working copy. A PostgreSQL session-level
-    advisory lock serializes jobs for the same workspace across overlapping daemon
-    deployments, while the compressed snapshot in Neon survives instance replacement.
-    SQLite is supported for isolated unit tests; its lock is process-local.
+    The daemon's local directory is only a working copy. A database-backed lease
+    coordinates overlapping daemons without session-level features, so the store
+    works with Neon's transaction-mode pooler as well as direct connections.
     """
 
-    def __init__(self, engine: Engine, workspace_root: str | Path) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        workspace_root: str | Path,
+        *,
+        lease_seconds: float = 90.0,
+        heartbeat_interval_seconds: float = 30.0,
+        lock_wait_timeout_seconds: float = 300.0,
+    ) -> None:
         root = Path(workspace_root).expanduser().resolve(strict=True)
         if not root.is_dir():
             raise ValueError("workspace_root must be an existing directory")
         if engine.dialect.name not in {"postgresql", "sqlite"}:
             raise ValueError("workspace snapshots require PostgreSQL or SQLite")
+        if not 30 <= lease_seconds <= 900:
+            raise ValueError("lease_seconds must be between 30 and 900")
+        if not 1 <= heartbeat_interval_seconds < lease_seconds / 2:
+            raise ValueError("heartbeat interval must be positive and less than half the lease")
+        if not 1 <= lock_wait_timeout_seconds <= 3600:
+            raise ValueError("lock wait timeout must be between 1 and 3600 seconds")
         self._engine = engine
         self._root = root
+        self._lease_seconds = lease_seconds
+        self._heartbeat_interval_seconds = heartbeat_interval_seconds
+        self._lock_wait_timeout_seconds = lock_wait_timeout_seconds
 
     @contextmanager
-    def guard(self, workspace_id: UUID) -> Iterator[None]:
-        if not isinstance(workspace_id, UUID):
-            raise TypeError("workspace_id must be a UUID")
+    def guard(self, workspace_id: UUID, lease_token: UUID) -> Iterator[None]:
+        if not isinstance(workspace_id, UUID) or not isinstance(lease_token, UUID):
+            raise TypeError("workspace_id and lease_token must be UUIDs")
 
-        local_lock: Lock | None = None
-        lock_key = _workspace_lock_key(workspace_id)
-        with self._engine.connect() as connection:
-            if self._engine.dialect.name == "postgresql":
-                connection.execute(
-                    text("SELECT pg_advisory_lock(:lock_key)"),
-                    {"lock_key": lock_key},
-                )
-                connection.commit()
-            else:
-                lock_name = str(workspace_id)
-                with _local_locks_guard:
-                    local_lock = _local_locks.setdefault(lock_name, Lock())
-                local_lock.acquire()
+        deadline = time.monotonic() + self._lock_wait_timeout_seconds
+        while not self._try_acquire_lease(workspace_id, lease_token):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("workspace is busy and its lease could not be acquired")
+            time.sleep(0.25)
 
-            try:
-                self._restore(connection, workspace_id)
-                yield
-                self._persist(connection, workspace_id)
-            finally:
-                if self._engine.dialect.name == "postgresql":
-                    try:
-                        connection.execute(
-                            text("SELECT pg_advisory_unlock(:lock_key)"),
-                            {"lock_key": lock_key},
-                        )
-                        connection.commit()
-                    except Exception:
-                        connection.invalidate()
-                        raise
-                elif local_lock is not None:
-                    local_lock.release()
+        stop_heartbeat = Event()
+        lease_lost = Event()
+
+        def renew_until_stopped() -> None:
+            while not stop_heartbeat.wait(self._heartbeat_interval_seconds):
+                try:
+                    if not self._renew_lease(workspace_id, lease_token):
+                        lease_lost.set()
+                        return
+                except Exception:
+                    lease_lost.set()
+                    return
+
+        heartbeat = Thread(
+            target=renew_until_stopped,
+            name=f"atlas-workspace-lease-{workspace_id.hex[:8]}",
+            daemon=True,
+        )
+        heartbeat.start()
+        try:
+            self._restore(workspace_id)
+            yield
+            if lease_lost.is_set():
+                raise RuntimeError("agent workspace lease was lost before snapshot persistence")
+            self._persist(workspace_id)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=self._heartbeat_interval_seconds + 1)
+            self._release_lease(workspace_id, lease_token)
+
+    def _try_acquire_lease(self, workspace_id: UUID, lease_token: UUID) -> bool:
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=self._lease_seconds)
+        table = AgentWorkspaceLock.__table__
+        if self._engine.dialect.name == "postgresql":
+            insert_statement = postgresql_insert(table).values(
+                workspace_id=workspace_id,
+                lease_token=lease_token,
+                lease_expires_at=expires_at,
+                updated_at=now,
+            )
+        else:
+            insert_statement = sqlite_insert(table).values(
+                workspace_id=workspace_id,
+                lease_token=lease_token,
+                lease_expires_at=expires_at,
+                updated_at=now,
+            )
+        statement = insert_statement.on_conflict_do_update(
+            index_elements=[table.c.workspace_id],
+            set_={
+                "lease_token": insert_statement.excluded.lease_token,
+                "lease_expires_at": insert_statement.excluded.lease_expires_at,
+                "updated_at": now,
+            },
+            where=or_(
+                table.c.lease_expires_at <= now,
+                table.c.lease_token == lease_token,
+            ),
+        ).returning(table.c.lease_token)
+        with self._engine.begin() as connection:
+            acquired = connection.execute(statement).scalar_one_or_none()
+        return acquired == lease_token
+
+    def _renew_lease(self, workspace_id: UUID, lease_token: UUID) -> bool:
+        now = datetime.now(UTC)
+        table = AgentWorkspaceLock.__table__
+        statement = (
+            update(table)
+            .where(
+                table.c.workspace_id == workspace_id,
+                table.c.lease_token == lease_token,
+                table.c.lease_expires_at > now,
+            )
+            .values(
+                lease_expires_at=now + timedelta(seconds=self._lease_seconds),
+                updated_at=now,
+            )
+            .returning(table.c.lease_token)
+        )
+        with self._engine.begin() as connection:
+            renewed = connection.execute(statement).scalar_one_or_none()
+        return renewed == lease_token
+
+    def _release_lease(self, workspace_id: UUID, lease_token: UUID) -> None:
+        table = AgentWorkspaceLock.__table__
+        statement = delete(table).where(
+            table.c.workspace_id == workspace_id,
+            table.c.lease_token == lease_token,
+        )
+        with self._engine.begin() as connection:
+            connection.execute(statement)
 
     def _workspace_dir(self, workspace_id: UUID) -> Path:
         candidate = self._root / str(workspace_id)
@@ -111,15 +187,15 @@ class WorkspaceStateStore:
             shutil.rmtree(workspace_dir)
         workspace_dir.mkdir(mode=0o700, parents=False, exist_ok=True)
 
-    def _restore(self, connection, workspace_id: UUID) -> None:
+    def _restore(self, workspace_id: UUID) -> None:
         workspace_dir = self._workspace_dir(workspace_id)
         query = select(
             AgentWorkspaceState.archive_data,
             AgentWorkspaceState.archive_sha256,
             AgentWorkspaceState.archive_size,
         ).where(AgentWorkspaceState.workspace_id == workspace_id)
-        row = connection.execute(query).one_or_none()
-        connection.commit()
+        with self._engine.connect() as connection:
+            row = connection.execute(query).one_or_none()
 
         if row is None:
             self._clear_workspace(workspace_dir)
@@ -242,7 +318,7 @@ class WorkspaceStateStore:
             raise ValueError("agent workspace snapshot is empty or exceeds its storage limit")
         return data
 
-    def _persist(self, connection, workspace_id: UUID) -> None:
+    def _persist(self, workspace_id: UUID) -> None:
         workspace_dir = self._workspace_dir(workspace_id)
         archive_data = self._build_archive(workspace_dir)
         values = {
@@ -265,11 +341,13 @@ class WorkspaceStateStore:
                 "updated_at": text("CURRENT_TIMESTAMP"),
             },
         )
-        with connection.begin():
+        with self._engine.begin() as connection:
             connection.execute(statement)
 
 
-def build_workspace_state_context_factory(engine: Engine) -> Callable[[UUID], AbstractContextManager[None]]:
+def build_workspace_state_context_factory(
+    engine: Engine,
+) -> Callable[[UUID, UUID], AbstractContextManager[None]]:
     """Create a per-workspace guard factory from the worker's configured root."""
     raw_root = os.environ.get("ATLAS_AGENT_WORKSPACE_ROOT", "").strip()
     if not raw_root:
