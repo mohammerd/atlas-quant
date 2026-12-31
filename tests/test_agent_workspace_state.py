@@ -127,6 +127,7 @@ def test_workspace_snapshot_rejects_zip_path_traversal(workspace_state_store):
             pytest.fail("unsafe archive must not be extracted")
     assert not (root / "outside.txt").exists()
 
+
 def test_workspace_lease_prevents_concurrent_owner_and_releases(workspace_state_store):
     _, _, store = workspace_state_store
     workspace_id = uuid4()
@@ -140,6 +141,7 @@ def test_workspace_lease_prevents_concurrent_owner_and_releases(workspace_state_
     store._release_lease(workspace_id, first_token)
     assert store._try_acquire_lease(workspace_id, second_token) is True
     store._release_lease(workspace_id, second_token)
+
 
 def test_stale_workspace_lease_cannot_overwrite_newer_snapshot(workspace_state_store):
     _, root, store = workspace_state_store
