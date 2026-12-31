@@ -46,7 +46,26 @@ def upgrade() -> None:
             name="ck_agent_workspace_states_archive_length",
         ),
     )
+    op.create_table(
+        "agent_workspace_locks",
+        sa.Column(
+            "workspace_id",
+            sa.Uuid(as_uuid=True),
+            sa.ForeignKey("workspaces.id", ondelete="CASCADE"),
+            primary_key=True,
+            nullable=False,
+        ),
+        sa.Column("lease_token", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("agent_workspace_locks")
     op.drop_table("agent_workspace_states")
