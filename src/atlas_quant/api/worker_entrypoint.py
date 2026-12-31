@@ -11,6 +11,7 @@ from threading import Event
 from atlas_quant.api.database import create_database_engine, create_session_factory
 from atlas_quant.api.settings import Settings
 from atlas_quant.api.worker import AgentJobWorker
+from atlas_quant.api.workspace_state import build_workspace_state_context_factory
 
 
 def load_runtime_factory(specification: str):
@@ -45,6 +46,7 @@ def main() -> None:
     worker = AgentJobWorker(
         session_factory=create_session_factory(engine),
         runtime_factory=load_runtime_factory(factory_spec),
+        workspace_context_factory=build_workspace_state_context_factory(engine),
         worker_id=f"{socket.gethostname()}-{os.getpid()}",
     )
     raw_poll_interval = os.environ.get("ATLAS_AGENT_POLL_INTERVAL_SECONDS", "5")
