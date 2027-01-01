@@ -314,9 +314,16 @@ class TinkerSamplingProvider:
 
         stage = "token parsing"
         try:
-            parsed_messages = parser.parse_tokens(tokens)
+            parsed_result = parser.parse_tokens(tokens)
 
             stage = "message conversion"
+            # tml-renderers >=0.4.0 returns ParseResult; the OpenAI message
+            # converter expects the parsed message sequence, not that wrapper.
+            parsed_messages = getattr(parsed_result, "messages", parsed_result)
+            if not isinstance(parsed_messages, Sequence) or isinstance(
+                parsed_messages, (str, bytes)
+            ):
+                raise TypeError("renderer parse result did not contain a message sequence")
             openai_messages = self._chat.OpenAIMessage.to_openai_chat_dicts(parsed_messages)
             if not isinstance(openai_messages, (list, tuple)):
                 raise ValueError("renderer returned an invalid parsed message collection")
