@@ -255,7 +255,10 @@ def test_tinker_rejects_malformed_model_json_without_retrying_or_tool_execution(
         plan_text='{"summary":"first","summary":"ambiguous"}'
     )
 
-    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during Atlas plan validation \(ValueError\)",
+    ):
         execute(provider)
 
     assert len(sample_client.calls) == 1
@@ -269,7 +272,10 @@ def test_tinker_rejects_response_without_final_assistant_text():
         {"role": "assistant", "reasoning_content": "private reasoning only"}
     ]
 
-    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during assistant text extraction \(ValueError\)",
+    ):
         execute(provider)
 
 
