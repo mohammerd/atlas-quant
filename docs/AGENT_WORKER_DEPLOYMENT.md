@@ -51,7 +51,9 @@ Vercel daemon filesystems are ephemeral, so the worker does not treat `/tmp/atla
 ATLAS_DATABASE_URL='<Neon direct connection string>' python -m alembic upgrade head
 ```
 
-Use the database connection string already configured for the backend; do not commit it, paste it into a ticket, or expose it in logs. The API readiness endpoint expects schema revision `20261231_0014`.
+Run migrations with a Neon migration/owner role that has the required DDL and grant privileges; do not use the runtime `atlas_api` connection for migrations. Keep connection strings out of commits, tickets and logs. The API readiness endpoint expects schema revision `20270101_0015`.
+
+Migration `20270101_0015` grants the runtime `atlas_api` role `USAGE` on the branch-local `neon_auth` schema and column-scoped `SELECT` on only `id`, `email`, `name`, `emailVerified` and `banned` in `neon_auth.user`. This is required for the API to validate the verified account before provisioning an Atlas identity and workspace.
 
 To make the initial workbench usable without a dataset-upload flow, the runtime creates a starter workspace the first time it sees a workspace UUID without an operator manifest. It downloads 365 daily BTCUSDT and ETHUSDT candles from Binance's public market-data API and registers them as `btc` and `eth`. Existing operator-managed `workspace.json` manifests are not overwritten.
 
