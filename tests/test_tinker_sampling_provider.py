@@ -12,6 +12,7 @@ from atlas_quant.agents.providers.openai_compatible import AgentProviderError
 from atlas_quant.agents.providers.tinker_sampling import (
     TinkerSamplingConfig,
     TinkerSamplingProvider,
+    _safe_error_category,
 )
 
 
@@ -299,3 +300,22 @@ def test_provider_factory_rejects_unknown_provider(monkeypatch):
 
     with pytest.raises(ValueError, match="ATLAS_AGENT_PROVIDER"):
         build_agent_provider_from_environment()
+
+
+def test_tinker_error_diagnostic_keeps_only_validated_http_status():
+    class RateLimitError(Exception):
+        status_code = 429
+
+        def __str__(self):
+            return "private response body and credential-like data"
+
+    assert _safe_error_category(RateLimitError()) == "HTTP 429"
+
+
+def test_tinker_error_diagnostic_falls_back_to_exception_type():
+    class ProviderConnectionFailure(Exception):
+        pass
+
+    assert _safe_error_category(ProviderConnectionFailure("private detail")) == (
+        "ProviderConnectionFailure"
+    )
