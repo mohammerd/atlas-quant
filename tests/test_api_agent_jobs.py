@@ -11,6 +11,7 @@ from sqlalchemy import create_engine
 
 from atlas_quant.agents.contracts import AgentPlan, AgentRequest
 from atlas_quant.agents.profiles import AgentProfile
+from atlas_quant.agents.providers.openai_compatible import AgentProviderError
 from atlas_quant.agents.registry import ToolRegistry
 from atlas_quant.agents.runtime import AgentRuntime
 from atlas_quant.api.agent_job_store import (
@@ -454,3 +455,40 @@ def test_worker_restores_and_persists_workspace_state_across_jobs(database, tmp_
     shutil.rmtree(workspace_dir)
     with workspace_store.guard(workspace_id, job_id):
         assert artifact.read_text(encoding="utf-8") == '{"durable":true}'
+
+
+def test_worker_logs_only_the_sanitized_provider_failure_reason(database, caplog):
+    _, factory = database
+    owner_id, workspace_id, session_id = create_owner_session(factory)
+    with factory() as db:
+        job = enqueue_agent_job(
+            db,
+            user_id=owner_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            task="Test a provider sampling failure.",
+        )
+        job_id = job.id
+        db.commit()
+
+    class BrokenProvider:
+        def plan(self, *, profile, request, available_tools):
+            raise AgentProviderError("Tinker sampling request failed (HTTP 429)")
+
+    worker = AgentJobWorker(
+        session_factory=factory,
+        runtime_factory=lambda workspace: AgentRuntime(
+            provider=BrokenProvider(), tools=ToolRegistry()
+        ),
+        worker_id="provider-failure-worker",
+    )
+
+    with caplog.at_level("WARNING", logger="atlas_quant.api.worker"):
+        assert worker.run_once() is True
+
+    assert "Tinker sampling request failed (HTTP 429)" in caplog.text
+    assert "private provider response" not in caplog.text
+    with factory() as db:
+        failed = db.get(AgentJob, job_id)
+        assert failed.status == "failed"
+        assert failed.error_code == "AgentProviderError"
