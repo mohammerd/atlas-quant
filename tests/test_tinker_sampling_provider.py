@@ -22,7 +22,8 @@ class FakeParser:
 
     def parse_tokens(self, tokens):
         assert tokens == [11, 22, 33]
-        return self.messages
+        # Current tml-renderers returns ParseResult(messages=...).
+        return SimpleNamespace(messages=self.messages)
 
 
 class FakeRenderer:
@@ -343,3 +344,13 @@ def test_tinker_response_error_reports_fixed_stage_without_private_exception_tex
         execute(provider)
 
     assert "private model response" not in str(failure.value)
+
+
+def test_tinker_provider_unwraps_parse_result_before_openai_message_conversion():
+    provider, _, sample_client, _ = make_provider()
+
+    plan = execute(provider)
+
+    assert plan.summary == "Read the validated BTC market dataset."
+    assert plan.tool_calls[0].name == "market.data.summary"
+    assert len(sample_client.calls) == 1
