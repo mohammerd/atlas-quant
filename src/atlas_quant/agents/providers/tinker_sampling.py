@@ -312,14 +312,23 @@ class TinkerSamplingProvider:
         if not isinstance(tokens, (list, tuple)) or not tokens:
             raise AgentProviderError("Tinker returned an empty sample")
 
+        stage = "token parsing"
         try:
             parsed_messages = parser.parse_tokens(tokens)
+
+            stage = "message conversion"
             openai_messages = self._chat.OpenAIMessage.to_openai_chat_dicts(parsed_messages)
             if not isinstance(openai_messages, (list, tuple)):
                 raise ValueError("renderer returned an invalid parsed message collection")
+
+            stage = "assistant text extraction"
             content = _extract_final_text(openai_messages)
+
+            stage = "Atlas plan validation"
             return _parse_plan(content)
         except (TypeError, ValueError, KeyError, IndexError, RecursionError) as exc:
+            # Record only the fixed processing stage and exception class. Do not log
+            # model output, reasoning, prompt content, SDK response objects or secrets.
             raise AgentProviderError(
-                f"Tinker returned an invalid structured plan ({type(exc).__name__})"
+                f"Tinker response failed during {stage} ({type(exc).__name__})"
             ) from None

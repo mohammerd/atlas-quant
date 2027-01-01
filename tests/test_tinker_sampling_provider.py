@@ -255,7 +255,10 @@ def test_tinker_rejects_malformed_model_json_without_retrying_or_tool_execution(
         plan_text='{"summary":"first","summary":"ambiguous"}'
     )
 
-    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during Atlas plan validation \(ValueError\)",
+    ):
         execute(provider)
 
     assert len(sample_client.calls) == 1
@@ -269,7 +272,10 @@ def test_tinker_rejects_response_without_final_assistant_text():
         {"role": "assistant", "reasoning_content": "private reasoning only"}
     ]
 
-    with pytest.raises(AgentProviderError, match="invalid structured plan"):
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during assistant text extraction \(ValueError\)",
+    ):
         execute(provider)
 
 
@@ -319,3 +325,21 @@ def test_tinker_error_diagnostic_falls_back_to_exception_type():
     assert _safe_error_category(ProviderConnectionFailure("private detail")) == (
         "ProviderConnectionFailure"
     )
+
+
+def test_tinker_response_error_reports_fixed_stage_without_private_exception_text():
+    provider, renderer, _, _ = make_provider()
+
+    class BrokenParser:
+        def parse_tokens(self, tokens):
+            raise TypeError("private model response must never be included")
+
+    renderer.render_for_completion = lambda messages: ("rendered-spans", BrokenParser())
+
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during token parsing \(TypeError\)",
+    ) as failure:
+        execute(provider)
+
+    assert "private model response" not in str(failure.value)
