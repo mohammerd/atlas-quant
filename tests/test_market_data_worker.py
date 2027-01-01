@@ -200,3 +200,28 @@ def test_new_market_updates_arriving_during_publish_remain_dirty_for_next_flush(
     second_batch = aggregator.build_batch("binance", now_ms=now + 30)
     assert len(second_batch) == 1
     assert second_batch[0].data["ticker"]["last_price"] == 42010.0
+
+
+
+def test_market_data_worker_config_supports_restricted_free_tier_profile():
+    config = MarketDataWorkerConfig(
+        redis_url="rediss://cache.example.test:6379",
+        symbols=("BTCUSDT",),
+        exchanges=("binance",),
+        max_stream_events=100,
+        flush_interval_seconds=14,
+        max_source_age_seconds=60,
+    )
+
+    assert config.symbols == ("BTCUSDT",)
+    assert config.exchanges == ("binance",)
+    assert config.max_stream_events == 100
+    assert config.flush_interval_seconds == 14
+
+    with pytest.raises(ValueError, match="flush_interval_seconds"):
+        MarketDataWorkerConfig(
+            redis_url="rediss://cache.example.test:6379",
+            symbols=("BTCUSDT",),
+            exchanges=("binance",),
+            flush_interval_seconds=60.1,
+        )

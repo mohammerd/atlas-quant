@@ -95,7 +95,7 @@ def _prepare_replay(root: Path) -> tuple[Path, Path, Path, str]:
                 "derived_analytics",
             ],
             "effective_at": "2026-12-01T00:00:00Z",
-            "expires_at": "2027-01-01T00:00:00Z",
+            "expires_at": "2028-01-01T00:00:00Z",
         },
         "corporate_actions": {
             "instrument_id": INSTRUMENT,

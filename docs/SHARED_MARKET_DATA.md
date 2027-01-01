@@ -72,6 +72,12 @@ atlas-market-data-worker
 
 The worker is not a Vercel serverless function. Run it as a continuously supervised background process with restart-on-failure, private Redis access and outbound access to the two public WebSocket endpoints. Start with one worker process.
 
+### Vercel free-tier pilot
+
+The backend includes a deliberately restricted Vercel Daemon profile in `Dockerfile.market-data`. It starts with **BTCUSDT on Binance Spot only**, retains at most 100 events, and flushes every 14 seconds. It does not need exchange API credentials. The longer flush interval is configurable up to 60 seconds so the worker can be tested against a low command allowance without changing the ingestion code.
+
+For one symbol and one venue, each successful flush uses two Redis write commands (one `XADD` and one `HSET`). At a 14-second cadence, that is approximately **370,286 write commands per 30 days**, before health checks, snapshot reads, SSE reads, or other consumers. The Upstash Free allowance is therefore suitable only for a controlled pilot. A continuously open SSE client can consume additional commands and exhaust the allowance; monitor Upstash usage and do not treat this free-tier profile as production capacity. The full seven-symbol/two-exchange profile remains disabled in the daemon image until a plan with sufficient command and bandwidth capacity is approved.
+
 ## Browser and agent contracts
 
 The SSE endpoint accepts:
