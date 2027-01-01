@@ -319,3 +319,21 @@ def test_tinker_error_diagnostic_falls_back_to_exception_type():
     assert _safe_error_category(ProviderConnectionFailure("private detail")) == (
         "ProviderConnectionFailure"
     )
+
+
+def test_tinker_response_error_reports_fixed_stage_without_private_exception_text():
+    provider, renderer, _, _ = make_provider()
+
+    class BrokenParser:
+        def parse_tokens(self, tokens):
+            raise TypeError("private model response must never be included")
+
+    renderer.render_for_completion = lambda messages: ("rendered-spans", BrokenParser())
+
+    with pytest.raises(
+        AgentProviderError,
+        match=r"response failed during token parsing \(TypeError\)",
+    ) as failure:
+        execute(provider)
+
+    assert "private model response" not in str(failure.value)
