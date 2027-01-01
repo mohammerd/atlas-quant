@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -220,7 +220,7 @@ def test_production_allows_open_registration_only_when_explicitly_enabled():
 
 def _signed_neon_token(*, audience: str) -> tuple[str, object]:
     issuer = "https://auth.example.com"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     private_key = Ed25519PrivateKey.generate()
     token = auth_module.jwt.encode(
         {
