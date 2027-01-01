@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from atlas_quant.api.models import User, UserIdentity
 
+
+logger = logging.getLogger(__name__)
 
 IDENTITY_PROVIDER = "neon_managed_better_auth"
 
@@ -58,12 +61,20 @@ class NeonAuthTokenVerifier:
                 signing_key,
                 algorithms=["EdDSA"],
                 issuer=self._issuer,
-                options={"require": ["exp", "iat", "iss", "sub"]},
+                audience=self._issuer,
+                options={"require": ["exp", "iat", "iss", "sub", "aud"]},
                 leeway=30,
             )
-        except InvalidAccessToken:
+        except InvalidAccessToken as exc:
+            logger.warning("Rejected Neon Auth access token: %s", str(exc))
             raise
         except PyJWTError as exc:
+            # Keep the raw token and claims out of logs; the exception class is enough
+            # to distinguish expiry, issuer, signature, and JWKS lookup failures.
+            logger.warning(
+                "Rejected Neon Auth access token during JWT verification: %s",
+                type(exc).__name__,
+            )
             raise InvalidAccessToken("invalid bearer token") from exc
         except (OSError, TimeoutError) as exc:
             raise AuthenticationProviderUnavailable from exc

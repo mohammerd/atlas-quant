@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import pytest
 from fastapi.testclient import TestClient
@@ -212,3 +216,62 @@ def test_production_allows_open_registration_only_when_explicitly_enabled():
 
     assert settings.open_registration is True
     assert settings.allowed_user_email_set == frozenset()
+
+
+def _signed_neon_token(*, audience: str) -> tuple[str, object]:
+    issuer = "https://auth.example.com"
+    now = datetime.now(UTC)
+    private_key = Ed25519PrivateKey.generate()
+    token = auth_module.jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "iss": issuer,
+            "aud": audience,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+        },
+        private_key,
+        algorithm="EdDSA",
+    )
+    return token, private_key.public_key()
+
+
+def _use_test_jwks(monkeypatch, public_key) -> None:
+    class FakeJwksClient:
+        def __init__(self, _url: str, *, cache_keys: bool):
+            assert cache_keys is True
+
+        def get_signing_key_from_jwt(self, _token: str):
+            return SimpleNamespace(key=public_key)
+
+    monkeypatch.setattr(auth_module, "PyJWKClient", FakeJwksClient)
+
+
+def test_neon_auth_token_verifier_accepts_matching_issuer_and_audience(monkeypatch):
+    issuer = "https://auth.example.com"
+    token, public_key = _signed_neon_token(audience=issuer)
+    _use_test_jwks(monkeypatch, public_key)
+
+    verifier = auth_module.NeonAuthTokenVerifier(
+        jwks_url=f"{issuer}/neondb/auth/.well-known/jwks.json",
+        issuer=issuer,
+    )
+
+    claims = verifier.verify(token)
+
+    assert claims["iss"] == issuer
+    assert claims["aud"] == issuer
+
+
+def test_neon_auth_token_verifier_rejects_mismatched_audience(monkeypatch):
+    issuer = "https://auth.example.com"
+    token, public_key = _signed_neon_token(audience="https://other.example.com")
+    _use_test_jwks(monkeypatch, public_key)
+
+    verifier = auth_module.NeonAuthTokenVerifier(
+        jwks_url=f"{issuer}/neondb/auth/.well-known/jwks.json",
+        issuer=issuer,
+    )
+
+    with pytest.raises(auth_module.InvalidAccessToken, match="invalid bearer token"):
+        verifier.verify(token)
