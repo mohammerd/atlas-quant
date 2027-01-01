@@ -79,8 +79,8 @@ class MarketDataWorkerConfig:
             raise ValueError("max_stream_events must be between 100 and 100000")
         if not 1 <= self.reconnect_max_seconds <= 120:
             raise ValueError("reconnect_max_seconds must be between 1 and 120")
-        if not 0.25 <= self.flush_interval_seconds <= 5:
-            raise ValueError("flush_interval_seconds must be between 0.25 and 5")
+        if not 0.25 <= self.flush_interval_seconds <= 60:
+            raise ValueError("flush_interval_seconds must be between 0.25 and 60")
         if not 3 <= self.max_source_age_seconds <= 60:
             raise ValueError("max_source_age_seconds must be between 3 and 60")
         object.__setattr__(self, "symbols", normalized)
@@ -436,23 +436,33 @@ async def _flush_loop(
             try:
                 await bus.publish_exchange_batch(exchange, batch)
                 aggregator.mark_published(batch)
+                logger.info("Published %d shared %s market snapshots", len(batch), exchange)
             except MarketDataUnavailable:
                 logger.exception("Could not publish %s market snapshots", exchange)
         await asyncio.sleep(config.flush_interval_seconds)
 
 
-async def run_market_data_worker(config: MarketDataWorkerConfig) -> None:
-    """Run public venue ingestion and one bounded coalescing flush loop."""
+async def run_market_data_worker(
+    config: MarketDataWorkerConfig,
+    *,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Run public venue ingestion and one bounded coalescing flush loop.
+
+    When a stop event is supplied, all websocket and flush tasks are cancelled
+    before the Redis client is closed. This gives Vercel Daemons a clean
+    shutdown path during deployment replacement or termination.
+    """
     bus = RedisMarketDataBus.from_url(
         config.redis_url,
         max_stream_events=config.max_stream_events,
     )
     aggregator = MarketDataAggregator(max_source_age_seconds=config.max_source_age_seconds)
+    tasks: list[asyncio.Task[None]] = []
     try:
         await bus.ping()
-        tasks: list[asyncio.Task[None]] = [
-            asyncio.create_task(_flush_loop(aggregator, bus, config))
-        ]
+        logger.info("Connected to the shared market-data Redis bus")
+        tasks.append(asyncio.create_task(_flush_loop(aggregator, bus, config)))
         if "binance" in config.exchanges:
             tasks.append(
                 asyncio.create_task(
@@ -465,6 +475,14 @@ async def run_market_data_worker(config: MarketDataWorkerConfig) -> None:
                     _run_bitget(aggregator, config.symbols, config.reconnect_max_seconds)
                 )
             )
-        await asyncio.gather(*tasks)
+        try:
+            if stop_event is None:
+                await asyncio.gather(*tasks)
+            else:
+                await stop_event.wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     finally:
         await bus.close()

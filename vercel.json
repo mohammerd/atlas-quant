@@ -13,6 +13,19 @@
         }
       },
       "terminationGracePeriodSeconds": 3600
+    },
+    "atlas-market-data-worker": {
+      "root": ".",
+      "entrypoint": "Dockerfile.market-data",
+      "instances": {
+        "fra1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "1Gi"
+        }
+      },
+      "terminationGracePeriodSeconds": 60
     }
   }
 }
