@@ -20,7 +20,7 @@ research = ["numpy>=2.0", "lightgbm>=4.7,<5"]
 tinker = ["tinker>=0.43.0", "tml-renderers>=0.4.2", "torch>=2.11"]
 api = [
     "alembic>=1.20.1",
-    "cryptography>=46.0",
+    "cryptography>=51.0.1",
     "fastapi>=0.115",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",
