@@ -48,7 +48,7 @@ These are worker defaults in the container image. Project Production variables c
 Vercel daemon filesystems are ephemeral, so the worker does not treat `/tmp/atlas-agent-workspaces` as durable storage. Migration `20261231_0014` adds the Neon `agent_workspace_states` table. Apply the migration once to the target Neon branch **before deploying this worker version**:
 
 ```bash
-ATLAS_DATABASE_URL='<Neon direct connection string>' python -m alembic upgrade head
+ATLAS_DATABASE_URL='<Neon owner/migration connection string>' python -m alembic upgrade head
 ```
 
 Run migrations with a Neon migration/owner role that has the required DDL and grant privileges; do not use the runtime `atlas_api` connection for migrations. Keep connection strings out of commits, tickets and logs. The API readiness endpoint expects schema revision `20270101_0015`.
