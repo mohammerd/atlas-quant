@@ -210,13 +210,14 @@ def test_market_data_worker_config_supports_restricted_free_tier_profile():
         exchanges=("binance",),
         max_stream_events=100,
         flush_interval_seconds=14,
-        max_source_age_seconds=60,
+        max_source_age_seconds=15,
     )
 
     assert config.symbols == ("BTCUSDT",)
     assert config.exchanges == ("binance",)
     assert config.max_stream_events == 100
     assert config.flush_interval_seconds == 14
+    assert config.max_source_age_seconds == 15
 
     with pytest.raises(ValueError, match="flush_interval_seconds"):
         MarketDataWorkerConfig(
@@ -225,3 +226,37 @@ def test_market_data_worker_config_supports_restricted_free_tier_profile():
             exchanges=("binance",),
             flush_interval_seconds=60.1,
         )
+
+
+
+def test_aggregator_does_not_republish_stale_ticker_when_candle_keeps_updating():
+    aggregator = MarketDataAggregator(max_source_age_seconds=15)
+    now = 1_800_000_000_000
+    aggregator.update_ticker(
+        "binance",
+        "BTCUSDT",
+        {"last_price": 42000.0},
+        now - 16_000,
+        now - 16_000,
+    )
+    aggregator.update_candle_1m(
+        "binance",
+        "BTCUSDT",
+        {"open": 41900.0, "high": 42100.0, "low": 41800.0, "close": 42000.0},
+        now,
+        now,
+    )
+
+    assert aggregator.build_batch("binance", now_ms=now) == []
+
+    # A fresh ticker update restores eligibility without relabelling old input.
+    aggregator.update_ticker(
+        "binance",
+        "BTCUSDT",
+        {"last_price": 42010.0},
+        now,
+        now,
+    )
+    batch = aggregator.build_batch("binance", now_ms=now + 1)
+    assert len(batch) == 1
+    assert batch[0].data["ticker"]["last_price"] == 42010.0
