@@ -27,6 +27,18 @@ _DEFAULT_MAX_PROMPT_TOKENS = 32_768
 _DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 
 
+def _safe_error_category(exc: Exception) -> str:
+    """Return only a validated HTTP status or exception class, never provider text."""
+    status_code = getattr(exc, "status_code", None)
+    if (
+        isinstance(status_code, int)
+        and not isinstance(status_code, bool)
+        and 400 <= status_code <= 599
+    ):
+        return f"HTTP {status_code}"
+    return type(exc).__name__
+
+
 @dataclass(frozen=True, slots=True)
 class TinkerSamplingConfig:
     """Static Tinker sampling configuration; the API key is never repr'd."""
@@ -285,7 +297,7 @@ class TinkerSamplingProvider:
             ).result()
         except Exception as exc:
             raise AgentProviderError(
-                f"Tinker sampling request failed ({type(exc).__name__})"
+                f"Tinker sampling request failed ({_safe_error_category(exc)})"
             ) from None
 
         sequences = getattr(response, "sequences", None)
