@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from atlas_quant.agents.contracts import AgentExecution, AgentRequest
 from atlas_quant.agents.runtime import AgentExecutionCancelled, AgentRuntime
+from atlas_quant.agents.providers.openai_compatible import AgentProviderError
 from atlas_quant.api.agent_job_store import (
     cancel_claimed_agent_job,
     claim_next_agent_job,
@@ -214,7 +215,20 @@ class AgentJobWorker:
                 db.commit()
             return True
         except Exception as exc:
-            logger.warning("Atlas agent job %s failed with %s", job_id, type(exc).__name__)
+            if isinstance(exc, AgentProviderError):
+                # Provider adapters expose only fixed, sanitized diagnostics here.
+                # Never log the underlying SDK exception, response body, or credentials.
+                logger.warning(
+                    "Atlas agent job %s failed: %s",
+                    job_id,
+                    str(exc)[:256],
+                )
+            else:
+                logger.warning(
+                    "Atlas agent job %s failed with %s",
+                    job_id,
+                    type(exc).__name__,
+                )
             with self._session_factory() as db:
                 fail_agent_job(
                     db,
