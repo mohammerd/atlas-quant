@@ -15,7 +15,7 @@
       "terminationGracePeriodSeconds": 3600
     },
     "atlas-market-data-worker": {
-      "root": ".",
+      "root": "src",
       "entrypoint": "Dockerfile.market-data",
       "instances": {
         "fra1": 1

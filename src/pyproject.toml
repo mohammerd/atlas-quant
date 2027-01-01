@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atlas-quant-market-data-worker"
+version = "0.1.0"
+description = "Minimal runtime package for the Atlas Quant public market-data daemon"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.9",
+    "redis>=6.4",
+    "websockets>=14.0",
+]
+
+[project.scripts]
+atlas-market-data-worker = "atlas_quant.market_data.worker_entrypoint:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["atlas_quant"]

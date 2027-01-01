@@ -11,9 +11,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
-COPY src ./src
+COPY pyproject.toml ./
+COPY atlas_quant ./atlas_quant
 
-RUN python -m pip install --no-cache-dir ".[market-data]"
+RUN python -m pip install --no-cache-dir .
 
 CMD ["atlas-market-data-worker"]
