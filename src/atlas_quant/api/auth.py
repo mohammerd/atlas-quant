@@ -61,7 +61,8 @@ class NeonAuthTokenVerifier:
                 signing_key,
                 algorithms=["EdDSA"],
                 issuer=self._issuer,
-                options={"require": ["exp", "iat", "iss", "sub"]},
+                audience=self._issuer,
+                options={"require": ["exp", "iat", "iss", "sub", "aud"]},
                 leeway=30,
             )
         except InvalidAccessToken as exc:
